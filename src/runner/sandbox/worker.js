@@ -17,7 +17,8 @@ const NOWHERE = "https://python.invalid/";
  */
 /** @typedef {NonNullable<Parameters<typeof import("pyodide").loadPyodide>[0]>} Settings */
 /** @typedef {{ code: string, tests: string[] }} Run */
-/** @typedef {(code: string, tests: string, send: (line: string) => void) => void} RunTests */
+/** @typedef {(code: string, tests: string, send: (line: string) => void) => unknown} Call */
+/** @typedef {Call & { callPromising: Call }} RunTests */
 
 /** @type {(run: Run) => void} */
 let onRun;
@@ -62,15 +63,27 @@ async function startPython({ loader, runtime, wasm, library, harness }) {
   return /** @type {RunTests} */ (python.runPython("run"));
 }
 
-self.onmessage = async (/** @type {MessageEvent<Start>} */ { data }) => {
-  self.onmessage = (/** @type {MessageEvent<Run>} */ event) => {
-    onRun(event.data);
+/** @param {Start} start */
+async function main(start) {
+  self.onmessage = (/** @type {MessageEvent<Run>} */ { data }) => {
+    onRun(data);
   };
-  const runTests = await startPython(data);
+  const runTests = await startPython(start);
   postMessage("ready");
   const { code, tests } = await run;
-  runTests(code, JSON.stringify(tests), (line) => {
+  // Where the browser can pause WebAssembly, Python may wait for a promise, so asyncio.run() works.
+  const call = "Suspending" in WebAssembly ? runTests.callPromising : runTests;
+  await call.call(runTests, code, JSON.stringify(tests), (line) => {
     postMessage(line);
   });
   postMessage("finished");
+}
+
+self.onmessage = (/** @type {MessageEvent<Start>} */ { data }) => {
+  main(data).catch((/** @type {unknown} */ error) => {
+    // Thrown outside the promise, it reaches the frame as the worker's error event.
+    setTimeout(() => {
+      throw error;
+    });
+  });
 };

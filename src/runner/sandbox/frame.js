@@ -46,7 +46,8 @@ async function open(port, files) {
   function startWorker() {
     let isRunning = false;
     let lines = 0;
-    worker = new Worker(workerAddress, { type: "module" });
+    // Not a module: browsers refuse to start a module worker from a blob in an opaque origin.
+    worker = new Worker(workerAddress);
     const current = worker;
 
     current.onmessage = (/** @type {MessageEvent<unknown>} */ { data }) => {

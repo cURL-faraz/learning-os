@@ -13,7 +13,8 @@ const LEAVE_MS = 60_000;
 
 const look = EditorView.theme({
   "&": { color: "var(--color-ink)", backgroundColor: "var(--color-surface)" },
-  "&.cm-focused": { outline: "2px solid var(--color-focus)", outlineOffset: "2px" },
+  // The box around the editor shows the focus.
+  "&.cm-focused": { outline: "none" },
   // 16px keeps phones from zooming in on focus.
   ".cm-scroller": { fontFamily: "var(--font-mono)", fontSize: "1rem", lineHeight: "1.6", minHeight: "11rem", maxHeight: "60vh" },
   ".cm-content": { padding: "0.75rem 0", caretColor: "var(--color-focus)" },
@@ -67,7 +68,7 @@ export function CodeEditor({ handle, initialCode, onChange, onRun, label, descri
         extensions: [
           // The page's policy only allows styles with its nonce.
           EditorView.cspNonce.of(document.querySelector<HTMLScriptElement>("script[nonce]")?.nonce ?? ""),
-          EditorView.contentAttributes.of({ "aria-label": label, "aria-describedby": describedBy }),
+          EditorView.contentAttributes.of({ tabindex: "0", "aria-label": label, "aria-describedby": describedBy }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) changed(update.state.doc.toString());
           }),
@@ -125,7 +126,7 @@ export function CodeEditor({ handle, initialCode, onChange, onRun, label, descri
     },
   }));
 
-  return <div ref={parent} className="border-edge overflow-hidden rounded-lg border" />;
+  return <div ref={parent} className="border-edge has-focus-visible:outline-focus overflow-hidden rounded-lg border has-focus-visible:outline-2 has-focus-visible:outline-offset-2" />;
 }
 
 /** Indents the selected lines, or puts spaces at the cursor up to the next stop. */

@@ -87,7 +87,7 @@ function Summary({ title, text }: { title: string; text: string }) {
 export function RunDetails({ run, names }: Omit<Props, "timeLimitMs">) {
   const fix = run.ending === "finished" ? nextFix(run, names) : null;
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       {!run.problem && names.length > 1 && run.ending !== "stopped" && (
         <ul className="grid gap-2" aria-label="Tests">
           {names.map((name, index) => {

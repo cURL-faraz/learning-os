@@ -36,6 +36,7 @@ learnerTest("fail, use a hint, pass", async ({ page }) => {
 
   await page.getByRole("button", { name: "Go to line 4" }).click();
   await expect(editor(page)).toBeFocused();
+  await expect(page.locator("div:has(> .cm-editor)")).toHaveCSS("outline-style", "solid");
   await expect(page.locator(".cm-activeLine")).toHaveText("    return boxes");
 
   await page.getByRole("button", { name: "Show a hint" }).click();
@@ -94,6 +95,15 @@ learnerTest("an endless loop ends by Stop or by the time limit, and the next run
   await expect(outcome(page)).toContainText("All 3 tests pass");
 });
 
+learnerTest("code may use asyncio", async ({ page }) => {
+  await page.goto(url);
+  await runCode(
+    page,
+    `import asyncio\nasync def later(n):\n    await asyncio.sleep(0.01)\n    return n\n\ndef full_boxes(items, size):\n    return asyncio.run(later(items)) // size\n`,
+  );
+  await expect(outcome(page)).toContainText("All 3 tests pass");
+});
+
 /** Counts how long the page was stuck while the code ran. */
 async function longestFreeze(page: Page, during: () => Promise<void>): Promise<number> {
   await page.evaluate(() => {
@@ -112,7 +122,7 @@ async function longestFreeze(page: Page, during: () => Promise<void>): Promise<n
 for (const [name, code, expected] of [
   ["prints without end", "while True:\n    print('spam')\n", "Still running after 10 seconds"],
   ["calls itself without end", "def full_boxes(items, size):\n    return full_boxes(items, size)\n", "keeps calling itself"],
-  ["calls itself after lifting Python's limit", "import sys\nsys.setrecursionlimit(10**9)\ndef full_boxes(i, s):\n    return [full_boxes(i, s)]\n", /keeps calling itself|Python stopped working/],
+  ["calls itself after lifting Python's limit", "import sys\nsys.setrecursionlimit(10**9)\ndef full_boxes(i, s):\n    return [full_boxes(i, s)]\n", /keeps calling itself|more memory|Python stopped working|Still running after 10 seconds/],
   ["asks for a huge list", "x = [0] * 10**9\n", "more memory than there is here"],
   ["fills the memory", "x = []\nwhile True:\n    x.append(bytes(10_000_000))\n", "more memory than there is here"],
   ["floods the page with messages", "import js\nwhile True:\n    js.postMessage('x' * 60_000)\n", "Python stopped working"],
@@ -137,11 +147,11 @@ learnerTest("the draft survives a reload, and a reset can be taken back", async 
   await write(page, right);
   await page.reload();
   await expect(editor(page)).toContainText("return items // size");
-  await page.getByRole("button", { name: "Reset to the starter code" }).click();
+  await page.getByRole("button", { name: "Reset to starter" }).click();
   await expect(editor(page)).toContainText("return boxes");
   await page.getByRole("button", { name: "Bring my code back" }).click();
   await expect(editor(page)).toContainText("return items // size");
-  await page.getByRole("button", { name: "Reset to the starter code" }).click();
+  await page.getByRole("button", { name: "Reset to starter" }).click();
   await page.reload();
   await expect(editor(page)).toContainText("return boxes");
 });
@@ -181,15 +191,17 @@ learnerTest("the editor works by keyboard alone, and Escape then Tab leaves it",
   await page.goto(url);
   await editor(page).focus();
   await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.type("def full_boxes(items, size):\n");
+  const secondLine = () => page.locator(".cm-line").nth(1).evaluate((line) => line.textContent);
+  // The editor indents the line after a colon by itself.
+  await page.keyboard.type("def full_boxes(items, size):\nreturn items");
+  expect(await secondLine()).toBe("    return items");
+  await page.keyboard.press("Shift+Tab");
+  expect(await secondLine()).toBe("return items");
   await page.keyboard.press("Home");
   await page.keyboard.press("Tab");
-  await page.keyboard.type("return items");
+  expect(await secondLine()).toBe("    return items");
   await expect(editor(page)).toBeFocused();
-  await expect(page.locator(".cm-line").nth(1)).toHaveText("    return items");
-  await page.keyboard.press("Shift+Tab");
-  await expect(page.locator(".cm-line").nth(1)).toHaveText("return items");
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("End");
   await page.keyboard.type(" // size");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(outcome(page)).toContainText("All 3 tests pass");

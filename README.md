@@ -20,6 +20,7 @@ npm run dev
 
 | Command | Does |
 |---|---|
+| `npm run dev` | Copies Python into `public/runner` (see [ADR 8](docs/adr/0008-learner-code-in-a-sandboxed-frame.md)), then starts the app |
 | `npm run check` | Types, lint, unit tests, build |
 | `npm run e2e` | Build, then browser tests (first time: `npx playwright install chromium --only-shell`) |
 | `npm run boards -- <vault path>` | Draw every `Boards/<id>.board.yaml` of a vault as `.excalidraw`, `.light.svg` and `.dark.svg` |

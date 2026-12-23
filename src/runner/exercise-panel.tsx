@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import type { Exercise } from "@/content";
 import { PrimaryButton } from "@/ui";
 import type { EditorHandle } from "./code-editor";
@@ -84,9 +85,11 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
         },
       );
       if (runner.current !== current) return;
+      flushSync(() => {
+        setRun(finished);
+      });
       // The Stop button goes away, so do not leave the keyboard nowhere.
       if (finished.ending === "stopped") status.current?.focus();
-      setRun(finished);
       if (finished.ending !== "stopped") onAttempt?.({ passed: finished.passed, durationMs: finished.durationMs });
     } catch {
       // The runner has already said that Python could not be loaded.
@@ -114,7 +117,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
 
   return (
     <section aria-label={`Exercise: ${title}`} className="@container">
-      <div className="grid gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <div className="grid grid-cols-1 gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @3xl:grid-rows-[auto_1fr]">
         <div className="min-w-0">
           <h2 className="text-2xl font-semibold tracking-tight">{title}</h2>
           <div className="mt-3 grid gap-3">
@@ -126,7 +129,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
           </div>
         </div>
 
-        <div className="grid min-w-0 content-start gap-5 @3xl:row-span-2">
+        <div className="grid min-w-0 grid-cols-1 content-start gap-5 @3xl:row-span-2">
           <div>
             <CodeEditor
               handle={editor}
@@ -149,8 +152,8 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
               {phase === "idle" ? "Run tests" : phase === "waiting" ? "Waiting for Python…" : "Running…"}
             </PrimaryButton>
             {phase === "running" && <QuietButton onClick={() => runner.current?.stop()}>Stop</QuietButton>}
-            <QuietButton onClick={resetOrBringBack}>
-              {replaced === null ? "Reset to the starter code" : "Bring my code back"}
+            <QuietButton onClick={resetOrBringBack} isPlain>
+              {replaced === null ? "Reset to starter" : "Bring my code back"}
             </QuietButton>
           </div>
 
@@ -172,7 +175,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
           {run && <RunDetails run={run} names={names} />}
         </div>
 
-        <div className="grid min-w-0 content-start gap-4">
+        <div className="grid min-w-0 grid-cols-1 content-start gap-4">
           {hints.length > 0 && (
             <div>
               <ol aria-live="polite" className="grid gap-3 not-empty:mb-4">
@@ -235,9 +238,11 @@ interface QuietButtonProps {
   /** Still reachable, so focus stays, but does nothing. */
   isOff?: boolean;
   expands?: { id: string; isOpen: boolean };
+  /** Without a border, for what is rarely needed. */
+  isPlain?: boolean;
 }
 
-function QuietButton({ children, onClick, isOff = false, expands }: QuietButtonProps) {
+function QuietButton({ children, onClick, isOff = false, expands, isPlain = false }: QuietButtonProps) {
   return (
     <button
       type="button"
@@ -245,7 +250,7 @@ function QuietButton({ children, onClick, isOff = false, expands }: QuietButtonP
       aria-disabled={isOff || undefined}
       aria-expanded={expands?.isOpen}
       aria-controls={expands?.isOpen ? expands.id : undefined}
-      className="border-edge hover:bg-line aria-disabled:text-muted min-h-12 cursor-pointer rounded-lg border px-4 transition-colors aria-disabled:cursor-default aria-disabled:border-dashed aria-disabled:hover:bg-transparent"
+      className={`hover:bg-line min-h-12 cursor-pointer rounded-lg px-4 transition-colors aria-disabled:cursor-default aria-disabled:border-dashed aria-disabled:hover:bg-transparent ${isPlain ? "text-muted hover:text-ink" : "border-edge aria-disabled:text-muted border"}`}
     >
       {children}
     </button>
