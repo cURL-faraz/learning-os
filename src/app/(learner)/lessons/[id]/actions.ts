@@ -12,6 +12,8 @@ import type { Standing } from "./standing";
 // page names may be gone, because the lesson was edited while it was open. Then the action gives null.
 
 const id = z.string().max(300);
+/** The learner came from Review to one thing, and is not working on the lesson. */
+const isVisit = z.boolean().optional();
 
 const placeSchema = z.object({
   lessonId: id,
@@ -19,13 +21,14 @@ const placeSchema = z.object({
   step: z.object({ index: z.int().min(0), title: z.string().max(2000), isSeen: z.boolean() }),
   /** The first save after a lesson was opened. */
   isOpening: z.boolean(),
+  isVisit,
 });
 
 /** Remembers where the learner is in a lesson. */
 export async function savePlace(place: z.input<typeof placeSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
-  const { lessonId, step, isOpening } = placeSchema.parse(place);
-  const standing = await standingAfter(lessonId, (lesson) => recordStep(learner.id, lesson, step));
+  const { lessonId, step, isOpening, isVisit } = placeSchema.parse(place);
+  const standing = await standingAfter(lessonId, (lesson) => recordStep(learner.id, lesson, step, { isVisit }));
   // Makes the browser drop the screens it keeps for its Back button. Once is enough: none of them can
   // come back while the lesson is open, so the later steps need not render anything again.
   if (isOpening) revalidatePath("/", "layout");
@@ -48,6 +51,7 @@ export async function showModelAnswer(asked: z.input<typeof questionSchema>): Pr
 const answerSchema = questionSchema.extend({
   response: z.array(z.string().max(5000)).min(1).max(50),
   selfRating: z.enum(["got-it", "partly", "not-yet"]).optional(),
+  isVisit,
 });
 
 /** What the learner answered, as the page sends it. */
@@ -55,17 +59,17 @@ export type AnswerInput = z.input<typeof answerSchema>;
 
 export async function saveAnswer(answer: AnswerInput): Promise<{ feedback: Feedback; standing: Standing } | null> {
   const learner = await requireLearner();
-  const { lessonId, questionId, response, selfRating } = answerSchema.parse(answer);
+  const { lessonId, questionId, response, selfRating, isVisit } = answerSchema.parse(answer);
   return nullIfChanged(async () => {
     const lesson = await openLesson(lessonId);
-    const progress = await recordAnswer(learner.id, lesson, { questionId, response, ...(selfRating && { selfRating }) });
-    const saved = progress.answers.get(questionId);
+    const progress = await recordAnswer(learner.id, lesson, { questionId, response, ...(selfRating && { selfRating }) }, { isVisit });
+    const saved = progress.questions.get(questionId)?.answer;
     if (!saved) throw new Error("The answer was not saved.");
-    return { feedback: feedbackOn(findQuestion(lesson, questionId), saved.result), standing: standingOf(lesson, progress) };
+    return { feedback: feedbackOn(findQuestion(lesson, questionId), saved.result), standing: standingOf(progress) };
   });
 }
 
-const exerciseSchema = z.object({ lessonId: id, exerciseId: id });
+const exerciseSchema = z.object({ lessonId: id, exerciseId: id, isVisit });
 const attemptSchema = exerciseSchema.extend({
   passed: z.boolean(),
   durationMs: z.number().min(0).max(3_600_000),
@@ -73,28 +77,25 @@ const attemptSchema = exerciseSchema.extend({
 
 export async function saveAttempt(attempt: z.input<typeof attemptSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
-  const { lessonId, exerciseId, passed, durationMs } = attemptSchema.parse(attempt);
-  return standingAfter(lessonId, (lesson) => recordAttempt(learner.id, lesson, exerciseId, { passed, durationMs }));
+  const { lessonId, exerciseId, passed, durationMs, isVisit } = attemptSchema.parse(attempt);
+  return standingAfter(lessonId, (lesson) => recordAttempt(learner.id, lesson, exerciseId, { passed, durationMs }, { isVisit }));
 }
 
 export async function saveSolutionOpened(opened: z.input<typeof exerciseSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
-  const { lessonId, exerciseId } = exerciseSchema.parse(opened);
-  return standingAfter(lessonId, (lesson) => recordSolutionOpened(learner.id, lesson, exerciseId));
+  const { lessonId, exerciseId, isVisit } = exerciseSchema.parse(opened);
+  return standingAfter(lessonId, (lesson) => recordSolutionOpened(learner.id, lesson, exerciseId, { isVisit }));
 }
 
 /** From "Skip for now". */
 export async function saveSkip(skipped: z.input<typeof exerciseSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
-  const { lessonId, exerciseId } = exerciseSchema.parse(skipped);
-  return standingAfter(lessonId, (lesson) => recordSkip(learner.id, lesson, exerciseId));
+  const { lessonId, exerciseId, isVisit } = exerciseSchema.parse(skipped);
+  return standingAfter(lessonId, (lesson) => recordSkip(learner.id, lesson, exerciseId, { isVisit }));
 }
 
 function standingAfter(lessonId: string, save: (lesson: Lesson) => Promise<LessonProgress>): Promise<Standing | null> {
-  return nullIfChanged(async () => {
-    const lesson = await openLesson(lessonId);
-    return standingOf(lesson, await save(lesson));
-  });
+  return nullIfChanged(async () => standingOf(await save(await openLesson(lessonId))));
 }
 
 async function nullIfChanged<T>(action: () => Promise<T>): Promise<T | null> {

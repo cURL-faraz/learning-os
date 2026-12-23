@@ -66,7 +66,7 @@ function SessionCard({ session, minutes }: { session: LessonSession; minutes: Ti
               </span>
             )}
           </p>
-          <p className="text-muted mt-2 mb-8 max-w-[44ch]">{reason} {timing}</p>
+          <p className="text-muted mt-2 mb-8 max-w-[44ch]">{timing ? `${reason} ${timing}` : reason}</p>
           <PrimaryLink href={`/lessons/${lessonId}${isPart ? `?until=${steps.to}` : ""}`} size="large">
             {isResume ? "Resume" : "Start"}
           </PrimaryLink>
@@ -79,11 +79,11 @@ function SessionCard({ session, minutes }: { session: LessonSession; minutes: Ti
 }
 
 /** The last done lessons that can be opened, the latest first. */
-function doneLessons({ lessons, input }: LearningState): Lesson[] {
-  return [...input.progress]
-    .filter(([, { status }]) => status === "done")
-    .sort(([, a], [, b]) => b.touchedAt.getTime() - a.touchedAt.getTime())
-    .flatMap(([id]) => lessons.get(id) ?? []);
+function doneLessons({ lessons, progress }: LearningState): Lesson[] {
+  return [...progress]
+    .flatMap(([id, { doneAt }]) => (doneAt ? { id, doneAt } : []))
+    .sort((a, b) => b.doneAt.getTime() - a.doneAt.getTime())
+    .flatMap(({ id }) => lessons.get(id) ?? []);
 }
 
 const DONE_SHOWN = 3;

@@ -34,12 +34,14 @@ export default async function LessonPage({ params, searchParams }: {
   }
   const progress = await getLessonProgress(learner.id, lesson);
   const { until, step } = await searchParams;
+  const visited = readFirstStep(step, lesson.steps.length);
   return (
     <LessonPlayer
-      lesson={await viewLesson(lesson, progress.answers)}
-      initial={readFirstStep(step, lesson.steps.length) ?? progress.step}
+      lesson={await viewLesson(lesson, progress.questions)}
+      initial={visited ?? progress.step}
+      visitUntil={visited === null ? null : progress.savedStep}
       sessionEnd={readSessionEnd(until, progress)}
-      standing={standingOf(lesson, progress)}
+      standing={standingOf(progress)}
     />
   );
 }

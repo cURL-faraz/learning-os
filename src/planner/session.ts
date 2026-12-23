@@ -16,8 +16,11 @@ export interface LessonSession {
   steps: { from: number; to: number; total: number };
   /** Why this lesson, in one plain sentence. */
   reason: string;
-  /** How the chosen time compares with the lesson's time box, in one plain sentence. */
-  timing: string;
+  /**
+   * How the chosen time compares with the lesson's time box, in one plain sentence. Null when only
+   * exercises or questions are left: then the time box says little about them.
+   */
+  timing: string | null;
 }
 
 export interface NoSession {
@@ -82,7 +85,8 @@ function whyWhole(whole: Candidate, started?: Candidate, next?: Candidate): stri
 }
 
 /** Steps are never split, so one that is longer than the chosen time is a session of its own. */
-function timingOf({ outline, step, end }: Candidate, to: number, chosen: number): string {
+function timingOf({ outline, step, end, exercisesLeft, questionsLeft }: Candidate, to: number, chosen: number): string | null {
+  if (exercisesLeft + questionsLeft > 0) return null;
   const { timeBox, steps } = outline;
   const takes = minutesFor(outline, to - step);
   const have = `You have ${count(chosen, "minute")}`;

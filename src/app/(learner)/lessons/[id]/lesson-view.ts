@@ -9,7 +9,7 @@ import {
   type Scene,
   type Step,
 } from "@/content";
-import { isExerciseToReview, isQuestionToReview, type Answer, type LessonProgress } from "@/progress";
+import type { Answer, LessonProgress } from "@/progress";
 import type { Standing } from "./standing";
 
 /** What the learner may see once a question was answered. */
@@ -44,43 +44,40 @@ export interface LessonView extends Pick<Lesson, "id" | "title" | "timeBox" | "o
   steps: StepView[];
 }
 
-export function standingOf(lesson: Lesson, { status, isEndSeen, exercises, answers }: LessonProgress): Standing {
-  const standing: Standing = { isDone: status === "done", isEndSeen, exercises: {}, questions: {} };
-  for (const [id, exercise] of exercises) {
-    const state = exercise.passed ? "passed" : exercise.skipped ? "skipped" : "left";
-    standing.exercises[id] = { state, isToReview: isExerciseToReview(exercise) };
-  }
-  for (const part of lesson.steps.flatMap(({ core }) => core)) {
-    if (part.kind !== "question") continue;
-    const answer = answers.get(part.question.id);
-    standing.questions[part.question.id] = { result: answer?.result ?? null, isToReview: isQuestionToReview(answer) };
-  }
-  return standing;
+export function standingOf({ status, isEndSeen, exercises, questions }: LessonProgress): Standing {
+  return {
+    isDone: status === "done",
+    isEndSeen,
+    exercises: Object.fromEntries([...exercises].map(([id, { state, isToReview }]) => [id, { state, isToReview }] as const)),
+    questions: Object.fromEntries(
+      [...questions].map(([id, { state, answer, isToReview }]) => [id, { state, result: answer?.result ?? null, isToReview }] as const),
+    ),
+  };
 }
 
 export function feedbackOn({ answer, explanation }: Question, result: Answer["result"]): Feedback {
   return { result, answer: Array.isArray(answer) ? answer : [answer], explanation };
 }
 
-export async function viewLesson(lesson: Lesson, answers: LessonProgress["answers"]): Promise<LessonView> {
+export async function viewLesson(lesson: Lesson, questions: LessonProgress["questions"]): Promise<LessonView> {
   const { id, title, timeBox, outcome } = lesson;
   const steps = await Promise.all(
     lesson.steps.map(async (step) => ({
       ...step,
-      core: await Promise.all(step.core.map((part) => viewPart(part, answers))),
+      core: await Promise.all(step.core.map((part) => viewPart(part, questions))),
     })),
   );
   return { id, title, timeBox, outcome, steps };
 }
 
-async function viewPart(part: Part, answers: LessonProgress["answers"]): Promise<PartView> {
+async function viewPart(part: Part, questions: LessonProgress["questions"]): Promise<PartView> {
   if (part.kind === "board") return { kind: "board", result: await openBoard(part.board.id) };
   if (part.kind !== "question") return part;
-  return { kind: "question", question: viewQuestion(part.question, answers.get(part.question.id)) };
+  return { kind: "question", question: viewQuestion(part.question, questions.get(part.question.id)?.answer) };
 }
 
 /** Without an earlier answer, nothing in it tells the right one. */
-export function viewQuestion(question: Question, answer?: Answer): QuestionView {
+export function viewQuestion(question: Question, answer?: Answer | null): QuestionView {
   return {
     id: question.id,
     kind: question.kind,

@@ -11,7 +11,7 @@ vi.mock("next/font/local", () => ({ default: () => ({ className: "hand" }) }));
 const secret = "s".repeat(32);
 const lessonId = "how-queues-work";
 /** The standing of a question without an answer. */
-const nothing = { result: null, isToReview: false };
+const nothing = { state: "left", result: null, isToReview: false };
 
 beforeEach(() => {
   delete (globalThis as { learningOsVault?: unknown }).learningOsVault;
@@ -83,7 +83,7 @@ test("the page gets no answer before the learner gave one", async () => {
   const { saveAnswer, showModelAnswer } = await import("./actions");
   const lesson = await getLesson(lessonId);
   if (!lesson) throw new Error("The fixture lesson is gone.");
-  const view = async () => viewLesson(lesson, (await getLessonProgress("me", lesson)).answers);
+  const view = async () => viewLesson(lesson, (await getLessonProgress("me", lesson)).questions);
   const explanations = ["first in, first out", "two spaces in front", "joining order decides"];
 
   const before = JSON.stringify(await view());
@@ -99,7 +99,7 @@ test("the page gets no answer before the learner gave one", async () => {
     answer: ["The one who came first"],
     explanation: "A queue is first in, first out.",
   });
-  expect(saved?.standing.questions["queue-order"]).toEqual({ result: "not-yet", isToReview: true });
+  expect(saved?.standing.questions["queue-order"]).toEqual({ state: "answered", result: "not-yet", isToReview: true });
   const questions = (await view()).steps.flatMap(({ core }) => core.flatMap((part) => (part.kind === "question" ? part.question : [])));
   expect(questions.map(({ earlier }) => earlier)).toEqual([{ response, feedback }, null, null]);
 });
@@ -126,9 +126,9 @@ test("the last answer makes the lesson done, once the exercise passed or was ski
     isEndSeen: true,
     exercises: { [exerciseId]: { state: "skipped", isToReview: true } },
     questions: {
-      "queue-order": { result: "got-it", isToReview: false },
-      "queue-examples": { result: "not-yet", isToReview: true },
-      "queue-fair": { result: "partly", isToReview: true },
+      "queue-order": { state: "answered", result: "got-it", isToReview: false },
+      "queue-examples": { state: "answered", result: "not-yet", isToReview: true },
+      "queue-fair": { state: "answered", result: "partly", isToReview: true },
     },
   };
   expect(last?.standing).toEqual(done);
@@ -141,7 +141,7 @@ test("Review gives neither an earlier answer nor its feedback", async () => {
   const { saveAnswer, saveSolutionOpened } = await import("./actions");
   const { default: ReviewPage } = await import("../../review/page");
   const page = async () => JSON.stringify((await ReviewPage()).props);
-  expect(await page()).toContain("Nothing to review");
+  expect(await page()).toBe('{"lessons":[]}');
 
   await saveAnswer({ lessonId, questionId: "queue-order", response: ["The one who came last"] });
   await saveAnswer({ lessonId, questionId: "queue-examples", response: ["wait", "  go"] });

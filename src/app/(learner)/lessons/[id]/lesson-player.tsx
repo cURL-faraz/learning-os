@@ -21,6 +21,7 @@ interface Props {
   lesson: LessonView;
   initial: number;
   sessionEnd: number | null;
+  visitUntil: number | null;
   standing: Standing;
 }
 
@@ -32,10 +33,10 @@ const quiet =
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, sessionEnd, standing: known }] = useState(props);
+  const [{ lesson, initial, sessionEnd, visitUntil, standing: known }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
-  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, standing: known });
+  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, visitUntil, standing: known });
   const { step, isSeen, moves, isLast, standing, goTo, goOn, goBack } = place;
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
 
@@ -100,6 +101,7 @@ export function LessonPlayer(props: Props) {
   const hasExerciseToDo = current.core.some((part) => part.kind === "exercise" && stateOf(part.exercise.id) === "left");
   const isEndGone = isLast && isSeen && place.isPlaceSaved && isPageOutdated(steps, standing);
   const { id: lessonId } = lesson;
+  const { isVisit } = place;
 
   const showPart = (part: PartView) => {
     switch (part.kind) {
@@ -131,12 +133,12 @@ export function LessonPlayer(props: Props) {
             state={stateOf(exercise.id)}
             onAttempt={(attempt) => {
               if (attempt.passed) setDoneHere((all) => ({ ...all, [exercise.id]: "passed" }));
-              place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, ...attempt }));
+              place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, isVisit, ...attempt }));
             }}
-            onSolutionOpened={() => { place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id })); }}
+            onSolutionOpened={() => { place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id, isVisit })); }}
             onSkip={() => {
               setDoneHere((all) => ({ ...all, [exercise.id]: "skipped" }));
-              place.saveWork(() => saveSkip({ lessonId, exerciseId: exercise.id }));
+              place.saveWork(() => saveSkip({ lessonId, exerciseId: exercise.id, isVisit }));
             }}
           />
         );

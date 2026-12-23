@@ -23,6 +23,7 @@ One term per concept. Use these words in code, UI, tests and prompts.
 | **Left** | What still holds a lesson back from being done | missing, incomplete |
 | **Got it / Partly / Not yet** | The three results of an answer | correct/wrong, score |
 | **To review** | Questions whose latest answer is not "Got it", and exercises skipped or opened and not passed since. The **Review** screen shows them | mistakes, backlog |
+| **Visit** | Opening one step of a lesson from Review. It leaves the saved place as it is (ADR 9) | jump, detour |
 | **Quiz** | A set of questions served together | exam, test |
 | **Question** | One item in a quiz | quiz item, problem |
 | **Session** | What Today proposes for the time available | plan, sprint |

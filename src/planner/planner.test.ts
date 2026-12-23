@@ -165,10 +165,12 @@ test.each<[string, number, PlannerInput, object]>([
   const session = planSession(minutes, from);
   expect(session).toMatchObject(expected);
   expectCalm(session.reason);
-  if (session.kind === "lesson") expectCalm(session.timing);
+  if (session.kind === "lesson" && session.timing) expectCalm(session.timing);
 });
 
-test.each<[string, number, [timeBox: number, steps: number], Done | undefined, string]>([
+test.each<[string, number, [timeBox: number, steps: number], Done | undefined, string | null]>([
+  ["only an exercise is left", 25, [50, 10], { step: 3, lastStep: 3, exercisesLeft: 1 }, null],
+  ["more is left than fits", 10, [50, 10], { step: 3, lastStep: 9, questionsLeft: 2 }, null],
   ["the whole lesson fits", 25, [10, 5], undefined, "You have 25 minutes, and the whole lesson takes about 10."],
   ["it is split", 10, [25, 5], undefined, "You have 10 minutes, so this 25-minute lesson is split, and this part takes about 10."],
   ["a later part", 10, [50, 10], { step: 3 }, "You have 10 minutes, so this 50-minute lesson is split, and this part takes about 10."],

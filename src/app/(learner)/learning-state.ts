@@ -1,6 +1,6 @@
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
 import type { PlannerInput } from "@/planner";
-import { getChoices, getProgress, getReview, type Choices, type ReviewItem } from "@/progress";
+import { getChoices, getProgress, getReview, type Choices, type LessonRecord, type ReviewItem } from "@/progress";
 import { getToday } from "./today";
 
 export interface LearningState {
@@ -8,6 +8,8 @@ export interface LearningState {
   choices: Choices;
   /** Lessons on a roadmap that can be opened, by id. */
   lessons: ReadonlyMap<string, Lesson>;
+  /** By lesson id. */
+  progress: ReadonlyMap<string, LessonRecord>;
   input: PlannerInput;
 }
 
@@ -39,7 +41,7 @@ export async function getLearningState(learnerId: string): Promise<LearningState
     [...lessons].map(([id, { title, timeBox, steps }]) => [id, { title, timeBox, steps: steps.length }]),
   );
   const input = { roadmaps, hasBrokenRoadmap, depth: choices.depth, lessons: outlines, progress };
-  return { kind: "ready", choices, lessons, input };
+  return { kind: "ready", choices, lessons, progress, input };
 }
 
 /** Everything to review, in every lesson the learner started. Null when the vault cannot be read. */

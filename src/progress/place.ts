@@ -78,7 +78,7 @@ export function goTo(
  * the step itself is gone or renamed, the place is right after the nearest earlier step that is still
  * there. When none is, the same number of steps in.
  */
-function stepOf(lesson: Lesson, trail: readonly string[]): number {
+export function stepOf(lesson: Lesson, trail: readonly string[]): number {
   const last = lesson.steps.length - 1;
   for (let index = trail.length - 1; index >= 0; index--) {
     const found = findStep(lesson, trail[index] ?? "");
