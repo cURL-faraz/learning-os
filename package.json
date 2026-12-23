@@ -51,6 +51,7 @@
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "e2e": "npm run build && playwright test",
     "content:check": "tsx --conditions=react-server scripts/content-check.ts",
+    "tree": "tsx --conditions=react-server scripts/tree.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:update": "npm run db:generate && npm run db:migrate"

@@ -21,7 +21,7 @@ export type { ParsedFile } from "./parsed-file";
 export { parseRoadmap } from "./roadmap";
 export { folderSource } from "./folder-source";
 export { githubSource } from "./github-source";
-export type { ContentSource, Snapshot } from "./snapshot";
+export { maxKilobytes, type ContentSource, type Snapshot } from "./snapshot";
 export { ContentError, ContentSourceError, type Problem } from "./problems";
 
 // The shape of content. Quizzes and scenes share these schemas.
