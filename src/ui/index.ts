@@ -1,4 +1,4 @@
-export { slabFaces, type SlabFaces } from "./isometric";
+export { blockFaces, project, slabFaces, type FloorPoint, type SlabFaces } from "./isometric";
 export { PathAhead, type SlabLook } from "./path-ahead";
 export { PrimaryButton, PrimaryLink } from "./primary-action";
 export { parseTheme, THEME_COOKIE, type Theme } from "./theme";
