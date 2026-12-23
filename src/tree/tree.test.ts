@@ -123,6 +123,126 @@ describe("drawing characters and whitespace", () => {
   });
 });
 
+describe("section names without a mark of their own", () => {
+  const sections = [["Module 1: Soil", "Clay", "Sand"], ["Module 2: Water", "Rain"]];
+  test.each([
+    ["plain", "# Garden\n\nModule 1: Soil\n- Clay\n- Sand\n\nModule 2: Water\n- Rain"],
+    ["bold", "# Garden\n\n**Module 1: Soil**\n- Clay\n- Sand\n\n**Module 2: Water**\n- Rain"],
+    ["a blank line before each list", "# Garden\n\nModule 1: Soil\n\n- Clay\n- Sand\n\nModule 2: Water\n\n- Rain"],
+    ["numbered lists", "# Garden\n\nModule 1: Soil\n1. Clay\n2. Sand\n\n**Module 2: Water**\n1. Rain"],
+    ["after an introduction", "# Garden\n\nThe order matters.\n\nModule 1: Soil\n- Clay\n- Sand\n\nModule 2: Water\n- Rain"],
+  ])("%s", (_, input) => {
+    expect(parseTree(input).outline.title).toBe("Garden");
+    expect(shape(input)).toEqual(sections);
+  });
+
+  test("a bold line holds its list, and its number is read inside the marks", () => {
+    const tree = parseTree("# Garden\n## **Phase 1**\n\n**1. Soil basics** (40%)\n- **Clay** holds water\n\n**2. Water**\n- Rain\n## Phase 2\n1. **Seeds**");
+    expect(tree.outline.layers.map(shapeOf)).toEqual([
+      ["Phase 1", ["Soil basics", "**Clay** holds water"], ["Water", "Rain"]],
+      ["Phase 2", "Seeds"],
+    ]);
+    expect(tree.outline.layers[0]?.nodes[0]).toMatchObject({ number: "1", completion: 40, text: "**1. Soil basics** (40%)" });
+  });
+
+  test("a sentence, an introduction to a list and text inside a list are shown as skipped", () => {
+    const tree = parseTree("# Garden\n## Soil\nIn this part you learn:\n- Clay\n  and why it holds water\n  - Red clay\n\nDo this one last.\n- Sand");
+    expect(tree.outline.layers.map(shapeOf)).toEqual([["Soil", ["Clay", "Red clay"], "Sand"]]);
+    const report = describeTree(tree);
+    for (const line of ["line 3: In this part you learn:", "line 5: and why it holds water", "line 8: Do this one last."]) expect(report).toContain(line);
+    expect(shape("# Garden\nBasics:\n- Queues\nFurther:\n- Rings")).toEqual([["Basics:", "Queues"], ["Further:", "Rings"]]);
+  });
+
+  test("a plain line stands above numbers that start again below it", () => {
+    const input = "Garden\n\nPhase 1: Foundations\n1. Soil basics\n• Clay\n2. Water\n\nPhase 2: Growing (40%)\n1. Seeds\n• Sowing\n\nPhase 3: Exam";
+    expect(parseTree(input).outline.title).toBe("Garden");
+    expect(shape(input)).toEqual([["Phase 1: Foundations", ["Soil basics", "Clay"], "Water"], ["Phase 2: Growing", ["Seeds", "Sowing"]], "Phase 3: Exam"]);
+    expect(shape("1. Soil\n2. Water\n2024 in gardening\n10. Tools")).toEqual([["Roadmap", "Soil", "Water", "2024 in gardening", "Tools"]]);
+  });
+
+  test("Persian sections with Persian numbers, plain or bold", () => {
+    const sections = [["فصل اول: خاک", "خاک رس", "شن"], ["فصل دوم: آب", "آبیاری دستی"]];
+    const plain = "نقشه راه باغبانی\n\nفصل اول: خاک\n۱- خاک رس\n۲- شن\nفصل دوم: آب (۴۰٪)\n۱- آبیاری دستی";
+    const tree = parseTree(plain);
+    expect(tree.outline.title).toBe("نقشه راه باغبانی");
+    expect(tree.outline.layers.map(shapeOf)).toEqual(sections);
+    expect(tree.outline.layers[1]?.completion).toBe(40);
+    expect(shape("# باغبانی\n\n**فصل اول: خاک**\n- خاک رس\n- شن\n\n**فصل دوم: آب**\n- آبیاری دستی")).toEqual(sections);
+  });
+
+  test("lines between two rules are only front matter without a blank line", () => {
+    expect(shape("---\nBasics:\n- Queues\n- Stacks\n\n---\nFurther:\n- Rings")).toEqual([["Basics:", "Queues", "Stacks"], ["Further:", "Rings"]]);
+  });
+});
+
+describe("marks for writing direction", () => {
+  const plain = "- ۱. خاک (۵۰٪)\n  - رس [درس]\n    - رس سرخ\n- ۲. آب (۰٪)";
+  const drawn = "باغبانی\n├── ۱. خاک (۵۰٪)\n│   ├── رس [درس]\n│   └── شن\n└── ۲. آب";
+  const strip = (entry: OutlineLayer | OutlineNode): unknown => [entry.title, entry.number, entry.completion, entry.labels, entry.id, entry.nodes.map(strip)];
+  test.each([
+    ["embedding", "\u202B", "\u202C"],
+    ["override", "\u202E", "\u202C"],
+    ["isolate", "\u2067", "\u2069"],
+    ["first strong isolate", "\u2068", "\u2069"],
+    ["right-to-left mark", "\u200F", "\u200F"],
+    ["Arabic letter mark", "\u061C", "\u061C"],
+  ])("%s around lines, words and numbers changes nothing", (_, open, close) => {
+    for (const text of [plain, drawn]) {
+      const expected = parseTree(text).outline.layers.map(strip);
+      for (const wrapped of [
+        text.replace(/^.+$/gm, `${open}$&${close}`),
+        text.replace(/[^\s│├└─]+/g, `${open}$&${close}`),
+        text.replace(/[۰-۹]+/g, `${open}$&${close}`),
+      ]) {
+        const tree = parseTree(wrapped);
+        expect(tree.outline.layers.map(strip), wrapped).toEqual(expected);
+        expect(tree.lines.map((line) => line.text).join("\n")).toBe(wrapped);
+      }
+    }
+  });
+
+  test("the joiner inside Persian words stays", () => {
+    expect(shape("- آب‌دادن\n  - رس")).toEqual([["آب‌دادن", "رس"]]);
+  });
+});
+
+describe("wrapped titles in a drawn tree", () => {
+  test("a line at the text column belongs to the entry above, and the report says so", () => {
+    const tree = parseTree(
+      "Garden\n├── 1. Everything you need to know about soil before\n│      you start\n│      digging (40%)\n│   ├── Clay soils and how they hold on to\n│   │   water [Lesson]\n│   └── Sand\n└── Water",
+    );
+    expect(tree.outline.layers.map(shapeOf)).toEqual([
+      ["Everything you need to know about soil before you start digging", "Clay soils and how they hold on to water", "Sand"],
+      "Water",
+    ]);
+    expect(tree.outline.layers[0]).toMatchObject({ line: 2, number: "1", completion: 40, nodes: [{ line: 5, labels: ["Lesson"] }, {}] });
+    expect(tree.lines[2]).toMatchObject({ as: "joined", to: 2 });
+    expect(tree.warnings).toEqual([]);
+    const report = describeTree(tree);
+    expect(report).toContain("3 joined");
+    expect(report).toContain("line 4, to line 2: digging (40%)");
+  });
+
+  test.each([
+    ["a note below a short title", "Garden\n├── Soil\n│   Remember the clay test\n└── Water", 3],
+    ["a title that has ended", "Garden\n├── Everything about soil [Lesson]\n│   and clay\n└── Water", 3],
+    ["another column", "Garden\n├── Everything about garden soil\n│     and clay\n└── Water", 3],
+    ["a gap", "Garden\n├── Everything about garden soil\n│\n│   and clay\n└── Water", 4],
+    ["a number", "Garden\n├── Everything about garden soil\n│   2. Clay\n└── Water", 3],
+  ])("%s: the line is kept, with a warning", (_, input, line) => {
+    const tree = parseTree(input);
+    expect(tree.lines[line - 1]).toMatchObject({ as: "node" });
+    expect(tree.warnings).toMatchObject([{ line }]);
+    expect(describeTree(tree)).toContain(`line ${line}: ${tree.lines[line - 1]?.text.replace("│", "").trim()}`);
+  });
+
+  test("files that Windows lists four columns further in need no warning", () => {
+    const tree = parseTree("Garden\n│   notes\n│\n├───Soil\n│   │   clay\n│   │   sand\n│   │\n│   └───Deep\n│           rock\n└───Water\n        rain");
+    expect(tree.outline.layers.map(shapeOf)).toEqual(["notes", ["Soil", "clay", "sand", ["Deep", "rock"]], ["Water", "rain"]]);
+    expect(tree.warnings).toEqual([]);
+  });
+});
+
 describe("the words of an entry", () => {
   const read = (text: string) => {
     const { title, number, labels, completion, checked } = entriesOf(parseTree(`- Before\n  - ${text}`))[1] ?? {};
@@ -147,6 +267,10 @@ describe("the words of an entry", () => {
     ["Two  spaces\u00a0stay", { title: "Two  spaces\u00a0stay" }],
     ["[Lesson]", { title: "[Lesson]" }],
     ["(50%)", { title: "(50%)" }],
+    ["**Queues**", { title: "Queues" }],
+    ["[x] 2. **Queues (50%)**", { title: "Queues", number: "2", completion: 50, checked: true }],
+    ["**Queues** and **stacks**", { title: "**Queues** and **stacks**" }],
+    ["__init__", { title: "__init__" }],
   ])("%s", (text, expected) => {
     expect(read(text)).toEqual({ ...none, ...expected });
   });
@@ -194,6 +318,33 @@ describe("header and title", () => {
   });
 });
 
+describe("the title and the lines around it", () => {
+  test("every header line is printed", () => {
+    const report = describeTree(parseTree("Own a spade first.\n\n# Garden (40%)\n\nMade for beginners.\n\n## Soil\n- Clay"));
+    expect(report).toContain("  header: 3\n    line 1: Own a spade first.\n    line 3: # Garden (40%)\n    line 5: Made for beginners.");
+  });
+
+  test("the first loose line above a drawn tree is the title, and a section stays a layer", () => {
+    const many = parseTree("Garden\nPrerequisites\nOwn a spade\nTools\n├── Spade\n│   └── Handle\n└── Rake");
+    expect(many.outline).toMatchObject({ title: "Garden", layers: [{ title: "Tools", line: 4 }] });
+    expect(describeTree(many)).toContain("line 2: Prerequisites\n    line 3: Own a spade");
+
+    const sections = "Soil\n├── Clay\n│   └── Red clay\n└── Sand\n";
+    expect(parseTree(`Welcome\n\n${sections}`).outline).toMatchObject({ title: "Welcome", layers: [{ title: "Soil" }] });
+    expect(parseTree(`Welcome\n\n${sections}\nWater\n└── Rain`).outline).toMatchObject({ title: "Welcome", layers: [{ title: "Soil" }, { title: "Water" }] });
+    expect(parseTree(sections).outline).toMatchObject({ title: "Soil", layers: [{ title: "Clay" }, { title: "Sand" }] });
+  });
+
+  test("a line that introduces the tree or only counts is not its title", () => {
+    const tree = "Garden\n├── Soil\n│   └── Clay\n└── Water";
+    for (const before of ["Here it is:\n\n", "My notes\n```\n", "3 Lessons\n"]) {
+      expect(parseTree(before + tree).outline, before).toMatchObject({ title: "Garden", layers: [{ title: "Soil" }, { title: "Water" }] });
+    }
+    expect(parseTree("Garden\n3 Lessons\n├── Soil\n│   └── Clay\n└── Water").outline).toMatchObject({ title: "Garden", layers: [{ title: "Soil" }, { title: "Water" }] });
+    expect(parseTree("Here is a plan:\n\n## Soil\n- Clay\n## Water\n- Rain", { name: "notes" }).outline.title).toBe("notes");
+  });
+});
+
 describe("ids", () => {
   test("a repeated title gets its parent in front, wherever it stands", () => {
     const soil = "Soil\n  Quiz\n  Clay\n";
@@ -211,6 +362,7 @@ describe("ids", () => {
   });
 
   test("titles that differ only in symbols, scripts without Latin spelling, emoji and long titles", () => {
+    for (const title of ["Почва", "Χώμα", "אדמה"]) expect(idsOf(`X\n  ${title}`)[1]).toMatch(/^node-[a-z0-9]{7}$/);
     expect(idsOf("X\n  C\n  C++\n  C#\n  Café & Crème").slice(1)).toEqual(["c", "c-plus-plus", "c-sharp", "cafe-creme"]);
     const [, chinese, mixed, emoji, long, longer] = idsOf(`X\n  队列\n  队列 FIFO\n  🌱\n  ${"word ".repeat(400)}a\n  ${"word ".repeat(400)}b`);
     expect(chinese).toMatch(/^node-[a-z0-9]{7}$/);
@@ -235,6 +387,13 @@ describe("the roadmap file", () => {
 
   test("comments keep what a roadmap has no field for", () => {
     expect(roadmapYaml(fixture("drawn.txt").outline)).toContain("# line 8, under What Is Soil?: Clay [Lesson]\n");
+    expect(roadmapYaml(parseTree("# Garden (40%)\n- Soil").outline)).toContain('# line 1: Garden (40%)\ntitle: "Garden"\n');
+  });
+
+  test("a long title above many nodes is shortened, and a file that grows too large is refused early", () => {
+    const { outline } = parseTree(`T\n A\n  ${"w".repeat(50_000)}\n${"   x\n".repeat(19_000)}`);
+    expect(roadmapYaml(outline).length).toBeLessThan(5_000_000);
+    expect(() => roadmapYaml(outline, { maxKilobytes: 256 })).toThrow(expect.objectContaining({ code: "too-large", message: expect.stringContaining("256 KB") as string }) as Error);
   });
 });
 
@@ -296,21 +455,27 @@ describe("any file", () => {
   const words = ["Quiz", "Soil", "خاک", "آب‌دادن", "队列", "🌱", "C++", "a: b", '"q"', "# x", "l'eau", "\u2028", "&a", "*b", "{c}", "%d", "\ud7ff", "Q\u00a0R"];
 
   test("no line is lost, order is kept, ids are unique and the roadmap is valid", () => {
-    const pieces = [...words, "├── ", "│   ", "└─", "|-- ", "- ", "* ", "#", "## ", "\t", "  ", " ", "1. ", "1.2 ", "[Lesson]", "(50%)", "[ ] ", "---", "```", "===", "", "5 Lessons"];
+    const pieces = [...words, "\u202B", "\u2069", "**", "Soil:", "Clay.", "\n", "├── Everything about garden soil\n│   ", "├── ", "│   ", "└─", "|-- ", "- ", "* ", "#", "## ", "\t", "  ", " ", "1. ", "1.2 ", "[Lesson]", "(50%)", "[ ] ", "---", "```", "===", "", "5 Lessons"];
     for (let seed = 1; seed <= 400; seed += 1) {
       const next = numbers(seed);
       const pick = () => pieces[Math.floor(next() * pieces.length)] ?? "";
-      const texts = Array.from({ length: 1 + Math.floor(next() * 25) }, () => Array.from({ length: Math.floor(next() * 5) }, pick).join(""));
-      const input = [...texts, "- end"].join("\n");
+      const drafts = Array.from({ length: 1 + Math.floor(next() * 25) }, () => Array.from({ length: Math.floor(next() * 5) }, pick).join(""));
+      const input = [...drafts, "- end"].join("\n");
       const tree = parseTree(input);
       const entries = entriesOf(tree);
       const lines = entries.flatMap(({ line }) => line ?? []);
 
       expect(tree.lines.map(({ text }) => text).join("\n"), input).toBe(input);
       expect(lines, input).toEqual(tree.lines.filter(({ as }) => as === "layer" || as === "node").map(({ line }) => line));
-      for (const { line, text } of entries) if (line !== null) expect(tree.lines[line - 1]?.text, input).toContain(text);
-      for (const line of tree.lines) {
-        if (line.as === "skipped" && (line.reason === "blank" || line.reason === "only drawing")) expect(line.text, input).not.toMatch(/[\p{L}\p{N}]/u);
+      // What a line says is in the outline, or the report shows that line.
+      const wordsOf = (text: string) => text.match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+      const said = new Map<number, string[]>();
+      for (const { line, text } of entries) if (line !== null) said.set(line, wordsOf(text));
+      const report = describeTree(tree).split("\n");
+      for (const { line, text } of tree.lines) {
+        const own = wordsOf(text);
+        const isShown = report.some((shown) => shown.startsWith(`    line ${line}`) && shown.endsWith(`: ${text.trim()}`));
+        if (own.length && !isShown) expect(said.get(line)?.slice(0, own.length), `line ${line} of ${input}`).toEqual(own);
       }
       const { value, problems } = roadmapOf(tree);
       expect(problems, input).toEqual([]);
