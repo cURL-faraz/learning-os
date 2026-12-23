@@ -1,0 +1,108 @@
+/* Text written in the vault: HTML made on the server, so it is styled by element. */
+@layer components {
+  .prose {
+    overflow-wrap: break-word;
+
+    > * + * {
+      margin-top: 1rem;
+    }
+    strong {
+      font-weight: 600;
+    }
+    a {
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+    h3,
+    h4,
+    h5,
+    h6 {
+      font-weight: 600;
+      font-size: 1.15em;
+    }
+    hr {
+      border-color: var(--color-line);
+    }
+
+    ul,
+    ol {
+      padding-left: 1.6rem;
+    }
+    ul {
+      list-style: disc;
+    }
+    ol {
+      list-style: decimal;
+    }
+    li + li,
+    li > * + * {
+      margin-top: 0.5rem;
+    }
+    ::marker {
+      color: var(--color-muted);
+    }
+    /* The marks of right-to-left items stand on the right. */
+    :is(ul, ol):has(> li:dir(rtl)) {
+      padding-right: 1.6rem;
+    }
+
+    blockquote {
+      border-left: 3px solid var(--color-edge);
+      padding: 0.1rem 1.1rem;
+    }
+    blockquote:has(> :dir(rtl)) {
+      border-left: 0;
+      border-right: 3px solid var(--color-edge);
+    }
+
+    /* Every space counts: lessons teach with a space in front of a word. */
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.92em;
+      white-space: pre-wrap;
+      background: var(--color-store-soft);
+      border-radius: 0.25rem;
+      padding: 0.1em 0.3em;
+      box-decoration-break: clone;
+      -webkit-box-decoration-break: clone;
+    }
+    pre {
+      overflow-x: auto;
+      background: var(--color-surface);
+      border: 1px solid var(--color-line);
+      border-radius: 0.5rem;
+      padding: 0.9rem 1rem;
+      line-height: 1.6;
+    }
+    pre code {
+      white-space: pre;
+      background: none;
+      padding: 0;
+    }
+
+    div[data-scrolls] {
+      overflow-x: auto;
+    }
+    table {
+      border-collapse: collapse;
+      min-width: min(100%, 20rem);
+      font-variant-numeric: tabular-nums;
+    }
+    th,
+    td {
+      border-bottom: 1px solid var(--color-line);
+      padding: 0.55rem 1.5rem 0.55rem 0;
+      text-align: start;
+      overflow-wrap: normal;
+    }
+    :is(th, td):dir(rtl) {
+      padding: 0.55rem 0 0.55rem 1.5rem;
+    }
+    th {
+      color: var(--color-muted);
+      font-weight: 500;
+      white-space: nowrap;
+      border-bottom-color: var(--color-edge);
+    }
+  }
+}

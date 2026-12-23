@@ -1,14 +1,24 @@
 @import "tailwindcss";
 @import "./tokens.css";
+@import "./prose.css";
 
 @theme inline {
   --font-sans: var(--font-plex-sans), "Helvetica Neue", Arial, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, Menlo, monospace;
+
+  /* The next step slides in. Only the place changes, so text keeps its contrast. */
+  --animate-step-in: step-in 180ms ease-out;
+  @keyframes step-in {
+    from {
+      transform: translateX(16px);
+    }
+  }
 }
 
 @layer base {
   /* No choice made: follow the device. */
   :root {
+    --page: 64rem;
     color-scheme: light dark;
   }
   :root[data-theme="light"] {
@@ -16,6 +26,11 @@
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
+  }
+
+  /* A lesson puts a visual and its text side by side. */
+  :root:has([data-wide]) {
+    --page: 80rem;
   }
 
   body {
