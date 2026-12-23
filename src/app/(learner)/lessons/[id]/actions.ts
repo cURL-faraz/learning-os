@@ -6,15 +6,22 @@ import { requireLearner } from "@/auth";
 import { getLesson } from "@/content";
 import { recordStep } from "@/progress";
 
-const placeSchema = z.object({ lessonId: z.string(), step: z.int().min(0) });
+const placeSchema = z.object({
+  lessonId: z.string(),
+  /** The step as the open page shows it. The lesson may have been edited since. */
+  step: z.object({ index: z.int().min(0), title: z.string() }),
+  /** The first save after a lesson was opened. */
+  isOpening: z.boolean(),
+});
 
 /** Remembers where the learner is in a lesson. */
 export async function savePlace(place: z.input<typeof placeSchema>): Promise<void> {
   const { id } = await requireLearner();
-  const { lessonId, step } = placeSchema.parse(place);
+  const { lessonId, step, isOpening } = placeSchema.parse(place);
   const lesson = await getLesson(lessonId);
   if (!lesson) throw new Error("There is no such lesson.");
   await recordStep(id, lesson, step);
-  // Today and Roadmap show it, also when the learner goes back to them with the browser's button.
-  revalidatePath("/", "layout");
+  // Makes the browser drop the screens it keeps for its Back button. Once is enough: none of them can
+  // come back while the lesson is open, so the later steps need not render anything again.
+  if (isOpening) revalidatePath("/", "layout");
 }
