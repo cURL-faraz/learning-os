@@ -26,6 +26,9 @@ learnerTest("fail, use a hint, pass", async ({ page }) => {
   });
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url);
+  // Screen readers hear the result only if they know its place before it is filled.
+  await expect(outcome(page)).toHaveCount(1);
+  await expect(outcome(page)).toBeEmpty();
   await runButton(page).click();
   await expect(outcome(page)).toContainText("1 of 3 tests pass");
   await expect(outcome(page)).toContainText("Fix this one firstleaves the rest out7 items fill 2 boxes of 3. Expected 2, but got 0");
@@ -87,7 +90,10 @@ learnerTest("an endless loop ends by Stop or by the time limit, and the next run
   await expect(page.getByRole("region", { name: "Printed by your code" })).toHaveText("before");
 
   await runCode(page, "def full_boxes(items, size):\n    while items:\n        pass\n    return 0\n");
+  await page.getByRole("button", { name: "Stop", exact: true }).focus();
   await expect(outcome(page)).toContainText("Still running after 10 seconds", { timeout: 20_000 });
+  await expect(outcome(page)).toBeFocused();
+  await expect(page.getByRole("list", { name: "Tests" }).getByRole("listitem")).toHaveText([/passes$/, /did not finish$/, /did not run$/]);
   await expect(outcome(page)).toContainText("busy with the test “leaves the rest out”");
   await expect(events(page)).toHaveText(["attempt failed timed"]);
 
@@ -173,6 +179,49 @@ learnerTest("the draft survives a reload, and a reset can be taken back", async 
   await expect(editor(page)).toContainText("return boxes");
 });
 
+learnerTest("a changed starter is shown, and the earlier code can be brought back", async ({ page }) => {
+  await page.goto(url);
+  await page.evaluate((code) => {
+    localStorage.setItem("exercise-draft:count-boxes", JSON.stringify({ starter: "pass\n", code }));
+  }, right);
+  await page.reload();
+  await expect(editor(page)).toContainText("return boxes");
+  await expect(page.getByText("This exercise has changed")).toBeVisible();
+  await page.getByRole("button", { name: "Bring my code back" }).click();
+  await expect(editor(page)).toContainText("return items // size");
+  await expect(page.getByText("This exercise has changed")).toBeHidden();
+  await page.reload();
+  await expect(editor(page)).toContainText("return items // size");
+});
+
+learnerTest("code that is too long to save is said, and still runs", async ({ page }) => {
+  await page.goto(url);
+  await write(page, `${right}#${"x".repeat(100_000)}`);
+  await expect(page.getByText("could not be saved on this device")).toBeVisible();
+  await runButton(page).click();
+  await expect(outcome(page)).toContainText("All 3 tests pass");
+  await write(page, right);
+  await expect(page.getByText("could not be saved on this device")).toBeHidden();
+});
+
+learnerTest("an attempt that cannot be saved is not hidden, and the result still shows", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(`${url}#cannot-save`);
+  await runCode(page, right);
+  await expect(outcome(page)).toContainText("All 3 tests pass");
+  await expect.poll(() => errors).toEqual(["The attempt could not be saved."]);
+  await expect(runButton(page)).toBeVisible();
+});
+
+learnerTest("much Persian text and emoji can be printed", async ({ page }) => {
+  await page.goto(url);
+  await runCode(page, `${right}print('سلام ' * 2000)\nprint('🎉' * 3000)\nfor i in range(3000):\n    print(i, flush=True)\n`);
+  await expect(outcome(page)).toContainText("All 3 tests pass");
+  await expect(page.getByRole("region", { name: "Printed by your code" })).toContainText("سلام سلام");
+  await expect(page.getByText("There was more. Only the first part is shown.")).toBeVisible();
+});
+
 learnerTest("everything works when the browser refuses storage", async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(window, "localStorage", {
@@ -184,6 +233,7 @@ learnerTest("everything works when the browser refuses storage", async ({ page }
   await page.goto(url);
   await runCode(page, right);
   await expect(outcome(page)).toContainText("All 3 tests pass");
+  await expect(page.getByText("could not be saved on this device")).toBeVisible();
 });
 
 learnerTest("the solution can be opened at any time and is reported once", async ({ page }) => {

@@ -15,6 +15,7 @@ export function ExampleExercise({ exercise }: { exercise: Exercise }) {
       <ExercisePanel
         exercise={exercise}
         onAttempt={({ passed, durationMs }) => {
+          if (location.hash === "#cannot-save") throw new Error("The attempt could not be saved.");
           add(`attempt ${passed ? "passed" : "failed"} ${Number.isFinite(durationMs) && durationMs > 0 ? "timed" : "untimed"}`);
         }}
         onSolutionOpened={() => {
