@@ -14,7 +14,7 @@ One term per concept. Use these words in code, UI, tests and prompts.
 | **Step** | One short idea in a lesson, with at most one visual | slide, section |
 | **Scene** | An animated or interactive HTML/SVG visual | animation, demo, viz |
 | **Board** | A hand-drawn style diagram generated from a board description | diagram, whiteboard, drawing |
-| **Stage** | One reveal increment of a board | frame, build |
+| **Stage** | One reveal increment of a board. On the screen it is called a scene ("Scene 1 of 6"); code, tests and commits say stage | frame, build |
 | **Core / Under the hood / Source** | The three reading layers inside a step | basic/advanced, appendix |
 | **Exercise** | A coding task with tests, hints and a solution | problem, challenge |
 | **Attempt** | One run of an exercise's tests by the learner | submission |

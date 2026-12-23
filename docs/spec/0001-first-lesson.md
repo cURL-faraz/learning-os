@@ -25,7 +25,7 @@ A private web app. The learner opens **Today**, says how much time they have, an
 13. Each step shows one short idea and at most one visual.
 14. I open "Under the hood" when I want depth, and see its reading time first.
 15. I see the source with book, chapter and page.
-16. A board reveals stage by stage as I press Next, then shows the whole map.
+16. A board reveals stage by stage as I press Next, and I can open its whole map at any stage.
 17. A scene lets me change something and see the effect.
 18. I write Python, run the tests, and see which failed and why.
 19. I get hints one at a time, and can always open the solution.
