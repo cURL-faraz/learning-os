@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { BoardViewer, type BoardControls, type BoardMoves } from "@/boards";
+import { BoardViewer, nextLabel, unknownMoves, type BoardControls, type BoardMoves } from "@/boards";
 import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
@@ -23,7 +23,7 @@ interface Props {
   standing: Standing;
 }
 
-/** These use the arrow keys themselves. A scene's drawing scrolls with them; a board's moves with the lesson. */
+/** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map; a board's stages move with the lesson. */
 const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls], pre";
 const quiet =
   "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
@@ -42,7 +42,7 @@ export function LessonPlayer(props: Props) {
   const start = useRef<HTMLHeadingElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const board = useRef<BoardControls>(null);
-  const [boardMoves, setBoardMoves] = useState<BoardMoves>({ canGoBack: false, canGoOn: true });
+  const [boardMoves, setBoardMoves] = useState<BoardMoves>(unknownMoves);
   const visual = useVisual(board);
   /** Finished since the lesson was opened, saved or not. */
   const [finishedHere, setFinishedHere] = useState<readonly string[]>([]);
@@ -62,13 +62,12 @@ export function LessonPlayer(props: Props) {
   );
 
   const onNext = () => {
-    if (visual.bringBack()) return;
     if (board.current) board.current.goOn();
-    else goOn();
+    else if (!visual.bringBack()) goOn();
   };
   const onPrevious = () => {
-    if (!board.current?.canGoBack) goBack();
-    else if (!visual.bringBack()) board.current.goBack();
+    if (board.current) board.current.goBack();
+    else goBack();
   };
 
   const current = steps[step];
@@ -107,7 +106,14 @@ export function LessonPlayer(props: Props) {
       case "board":
         return part.result.ok ? (
           <div ref={visual.watch} className="scroll-mt-4">
-            <BoardViewer board={part.result.board} controls={board} onPassed={isLast ? undefined : goOn} onMoved={setBoardMoves} />
+            <BoardViewer
+              board={part.result.board}
+              controls={board}
+              bringBack={visual.bringBack}
+              onPassed={isLast ? undefined : goOn}
+              onLeft={step === 0 ? undefined : goBack}
+              onMoved={setBoardMoves}
+            />
           </div>
         ) : (
           <div className="border-edge rounded-xl border border-dashed p-6">
@@ -195,7 +201,7 @@ export function LessonPlayer(props: Props) {
         {isSeen && (
           <div className="border-line flex justify-between gap-3 border-t py-3">
             <button type="button" aria-disabled={step === 0 && !boardMoves.canGoBack} onClick={onPrevious} className={quiet}>Previous</button>
-            {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>Next</PrimaryButton>}
+            {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>{nextLabel(hasBoard && boardMoves.hasStageLeft)}</PrimaryButton>}
           </div>
         )}
       </div>

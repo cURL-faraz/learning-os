@@ -5,7 +5,8 @@ import type { Locator, Page } from "@playwright/test";
 import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
 
 const lesson = "/lessons/how-queues-work";
-const next = (page: Page) => page.getByRole("button", { name: "Next", exact: true });
+/** The bar's button, which says what it does. A board has its own two. */
+const next = (page: Page) => page.locator("[data-bar]").getByRole("button", { name: /^Next (scene|step)$/ });
 const previous = (page: Page) => page.getByRole("button", { name: "Previous", exact: true });
 const stepTitle = (page: Page, name: string) => page.getByRole("heading", { level: 2, name });
 /** What the eye should go to: at most one at a time. */
@@ -13,7 +14,7 @@ const mainButtons = (page: Page) => page.locator("main").locator("button, a").an
 const panel = (page: Page) => page.getByRole("region", { name: "Exercise: Take the next item" });
 const scene = (page: Page) => page.getByRole("region", { name: "Tokenizer" });
 const editor = (page: Page) => page.getByRole("textbox", { name: "Your code" });
-const stage = (page: Page, name: string) => page.getByText(name, { exact: true });
+const stage = (page: Page, count: string) => page.getByText(`Scene ${count}`, { exact: true });
 const rightCode = "def take_next(items):\n    return items[0] if items else None\n";
 
 /** Lets the app's saves fail, as without a connection. Only those whose data matches, if given. */
@@ -48,15 +49,15 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
   expect(await response?.text()).not.toContain("first in, first out");
   await expect(page.getByText("About 10 minutes in all.")).toBeVisible();
 
-  // The board's two stages and its whole map come first, and then the next step.
-  await expect(page.getByText("1 of 2", { exact: true })).toBeVisible();
+  // The board's two stages come first, and then the next step.
+  await expect(stage(page, "1 of 2")).toBeVisible();
   await next(page).click();
-  await expect(page.getByText("2 of 2", { exact: true })).toBeVisible();
+  await expect(stage(page, "2 of 2")).toBeVisible();
   await previous(page).click();
-  await expect(page.getByText("1 of 2", { exact: true })).toBeVisible();
+  await expect(stage(page, "1 of 2")).toBeVisible();
+  await expect(next(page)).toHaveText("Next scene");
   await next(page).click();
-  await next(page).click();
-  await expect(page.getByText("Whole map", { exact: true }).last()).toBeVisible();
+  await expect(next(page)).toHaveText("Next step");
   await expect(stepTitle(page, "Wait your turn")).toBeVisible();
   await next(page).click();
   await expect(stepTitle(page, "Spaces count")).toBeFocused();
@@ -76,7 +77,7 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
   await editor(page).fill(rightCode);
   await page.getByRole("button", { name: "Run tests" }).click();
   await expect(panel(page)).toContainText("All 2 tests pass");
-  await expect(mainButtons(page)).toHaveText(["Next"]);
+  await expect(mainButtons(page)).toHaveText(["Next step"]);
   await expect.poll(() => databaseQuery("select passed from exercise_attempt order by attempted_at")).toEqual([{ passed: false }, { passed: true }]);
   await next(page).click();
 
@@ -141,7 +142,7 @@ test("with an exercise left, the end says so and leads to it", async ({ page }) 
   // The solution counts too, and the lesson is done without a reload.
   await expect(mainButtons(page)).toHaveText(["Run tests"]);
   await page.getByRole("button", { name: "Show solution" }).click();
-  await expect(mainButtons(page)).toHaveText(["Next"]);
+  await expect(mainButtons(page)).toHaveText(["Next step"]);
   await next(page).click();
   await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
 
@@ -165,17 +166,14 @@ test("the whole lesson works with the keyboard alone", async ({ page }) => {
   await page.goto(lesson);
   await page.waitForLoadState("networkidle");
   const press = (key: string) => page.keyboard.press(key);
-  for (const shown of ["2 of 2", "Whole map"]) {
-    await press("ArrowRight");
-    await expect(page.locator("main [aria-live] p").first()).toHaveText(shown);
-  }
+  await press("ArrowRight");
+  await expect(stage(page, "2 of 2")).toBeVisible();
   await press("ArrowRight");
   await expect(stepTitle(page, "Spaces count")).toBeFocused();
   await press("ArrowLeft");
   await expect(stepTitle(page, "Wait your turn")).toBeFocused();
-  await press("Tab");
-  await press("Tab");
-  await press("Tab");
+  // The drawing and the board's three buttons come first.
+  for (let stop = 0; stop < 5; stop++) await press("Tab");
   await expect(page.locator("summary", { hasText: "Under the hood" })).toBeFocused();
   await press("Enter");
   await expect(page.getByText("moves every other item")).toBeVisible();
@@ -265,8 +263,8 @@ test("on a phone, wide tables scroll inside, Next goes to a board below the text
     await expect(drawing).not.toBeInViewport();
     await next(page).click();
     await expect(drawing).toBeInViewport({ ratio: 1 });
-    await expect(page.getByText("1 of 2", { exact: true })).toBeVisible();
-    for (let press = 1; press <= 3; press++) await next(page).click();
+    await expect(stage(page, "1 of 2")).toBeVisible();
+    for (let press = 1; press <= 2; press++) await next(page).click();
     await expect(page.getByText("This board can’t be shown")).toBeVisible();
     await next(page).click();
     await expect(page.getByText("Step 4 of 4")).toBeVisible();
@@ -287,8 +285,6 @@ test("the arrow keys play every stage of a board on a later step, and go back", 
     await expect(stepTitle(page, "Board")).toBeVisible();
     await press("ArrowRight");
     await expect(stage(page, "2 of 2")).toBeVisible();
-    await press("ArrowRight");
-    await expect(page.getByRole("button", { name: "Whole map" })).toHaveAttribute("aria-pressed", "true");
     await press("ArrowRight");
     await expect(stepTitle(page, "Last")).toBeFocused();
     await press("ArrowLeft");
@@ -324,7 +320,7 @@ for (const way of ["button", "arrow keys"] as const) {
       await expect(stage(page, "2 of 2")).toBeVisible();
       await back();
       await expect(stage(page, "1 of 2")).toBeVisible();
-      for (let press = 1; press <= 3; press++) await goOn();
+      for (let press = 1; press <= 2; press++) await goOn();
 
       await expect(stepTitle(page, "Scene")).toBeFocused();
       const shown = scene(page);
@@ -466,7 +462,7 @@ test("an exercise result that cannot be saved stays known until Try again saves 
   const message = page.getByText("Your progress on the exercise could not be saved.");
   await expect(message).toBeVisible();
   // It passed all the same, so going on is the next thing to do. Saving the place does not hide the message.
-  await expect(mainButtons(page)).toHaveText(["Next"]);
+  await expect(mainButtons(page)).toHaveText(["Next step"]);
   await next(page).click();
   await expect(page.getByRole("heading", { name: "1 exercise left" })).toBeVisible();
   await expect(message).toBeVisible();
@@ -592,12 +588,10 @@ test("on the last step, Next goes away once the board has shown everything", asy
     await page.goto("/lessons/sample-board-end");
     await page.waitForLoadState("networkidle");
     await goToStep(page, 2);
-    await next(page).click();
-    await expect(stage(page, "2 of 2")).toBeVisible();
     await next(page).press("Enter");
-    const map = page.getByRole("button", { name: "Whole map" });
-    await expect(map).toHaveAttribute("aria-pressed", "true");
+    await expect(stage(page, "2 of 2")).toBeVisible();
     await expect(next(page)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Next scene" })).toHaveAttribute("aria-disabled", "true");
     // The button took no focus with it, and the right arrow has nothing left to do.
     await expect(page.locator("main :focus")).toHaveCount(1);
     await page.evaluate(() => {
@@ -606,7 +600,7 @@ test("on the last step, Next goes away once the board has shown everything", asy
     await page.keyboard.press("ArrowRight");
     expect(await page.evaluate(() => (window as unknown as { wasUsed: boolean }).wasUsed)).toBe(false);
     await page.keyboard.press("ArrowLeft");
-    await expect(stage(page, "2 of 2")).toBeVisible();
+    await expect(stage(page, "1 of 2")).toBeVisible();
     await expect(next(page)).toBeVisible();
   });
 });
@@ -724,14 +718,16 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
       const shown: string[] = [];
       for (const [index, id] of boards.entries()) {
         await goToStep(page, index + 1);
-        const stages = Number((await page.getByText(/^1 of \d$/).textContent())?.slice(-1));
+        const stages = Number((await page.getByText(/^Scene 1 of \d$/).textContent())?.slice(-1));
         for (let at = 1; at <= stages; at++) {
           await expect(stage(page, `${at} of ${stages}`)).toBeVisible();
           await expect.poll(title, `${id}, stage ${at}`).not.toBe("cut");
           shown.push(await title());
-          await next(page).click();
+          if (at < stages) await next(page).click();
         }
-        await expect(page.getByRole("button", { name: "Whole map" })).toHaveAttribute("aria-pressed", "true");
+        await page.getByRole("button", { name: "Whole map" }).click();
+        // The map opens large enough to read, so a long title is moved over like the rest of it.
+        await page.getByRole("button", { name: "Fit", exact: true }).press("Enter");
         await expect.poll(title, `${id}, whole map`).toBe("whole");
       }
       // Where there is room for it next to what is new, it shows.
@@ -909,3 +905,108 @@ for (const width of [375, 1280]) {
     }
   });
 }
+
+const scenePart = "## First\n\nText.\n\n## Board\n\n" + boardBlock + "\n## Last\n\nText.\n";
+const boardButton = (page: Page, name: string) => page.getByRole("region", { name: /^Board:/ }).getByRole("button", { name });
+
+test("a board's own buttons move the lesson the way the bar does", async ({ page }) => {
+  await withVaultFiles(page, sample("sample-own", scenePart), async () => {
+    await page.goto("/lessons/sample-own");
+    await page.waitForLoadState("networkidle");
+    await expect(next(page)).toHaveText("Next step");
+    await next(page).click();
+    await expect(next(page)).toHaveText("Next scene");
+    await boardButton(page, "Next scene").click();
+    await expect(stage(page, "2 of 2")).toBeVisible();
+    await expect(next(page)).toHaveText("Next step");
+    await boardButton(page, "Previous scene").click();
+    await expect(stage(page, "1 of 2")).toBeVisible();
+    await boardButton(page, "Next scene").click();
+    await boardButton(page, "Next step").click();
+    await expect(stepTitle(page, "Last")).toBeFocused();
+    await previous(page).click();
+    await expect(stage(page, "1 of 2")).toBeVisible();
+    await boardButton(page, "Previous step").click();
+    await expect(stepTitle(page, "First")).toBeFocused();
+  });
+});
+
+test("from the whole map, the last scene still goes to the next step in one press", async ({ page }) => {
+  await withVaultFiles(page, sample("sample-map", scenePart), async () => {
+    await page.goto("/lessons/sample-map");
+    await page.waitForLoadState("networkidle");
+    await next(page).click();
+    await next(page).click();
+    await expect(stage(page, "2 of 2")).toBeVisible();
+    await boardButton(page, "Whole map").click();
+    await expect(boardButton(page, "Back to scenes")).toBeFocused();
+    await expect(next(page)).toHaveText("Next step");
+    await next(page).click();
+    await expect(stepTitle(page, "Last")).toBeFocused();
+  });
+});
+
+for (const [width, height] of [[1280, 800], [375, 812]] as const) {
+  test(`at ${width}px, a board shows together with its buttons, count and hint, above the bar`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const ids = ["agent-loop", "two-searches", "queue-flow"];
+    const steps = ids.map((id) => `## The ${id}\n\n${boardBlock.replace("queue-flow", id)}\n`).join("");
+    await withVaultFiles(page, sample("sample-together", steps), async () => {
+      await page.goto("/lessons/sample-together");
+      await page.waitForLoadState("networkidle");
+      for (const [index, id] of ids.entries()) {
+        await goToStep(page, index + 1);
+        const board = page.getByRole("region", { name: /^Board:/ });
+        // As the step opens, without a scroll.
+        const bar = (await page.locator("[data-bar]").boundingBox())?.y ?? 0;
+        const parts = {
+          drawing: board.getByRole("group", { name: "Drawing" }),
+          previous: board.getByRole("button", { name: /^Previous/ }),
+          count: board.getByText(/^Scene 1 of \d$/),
+          next: board.getByRole("button", { name: /^Next/ }),
+          hint: board.getByText(/^Use the buttons/).filter({ visible: true }),
+        };
+        for (const [name, part] of Object.entries(parts)) {
+          const box = await part.boundingBox();
+          expect(box?.y, `${name} of ${id}`).toBeGreaterThanOrEqual(0);
+          expect((box?.y ?? NaN) + (box?.height ?? NaN), `${name} of ${id}`).toBeLessThanOrEqual(bar);
+        }
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    });
+  });
+}
+
+test("a board's own buttons bring a drawing back before its stage changes", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 500 });
+  await withVaultFiles(page, sample("sample-hidden", `## Board\n\n${boardBlock}\n${longText}`), async () => {
+    await page.goto("/lessons/sample-hidden");
+    await page.waitForLoadState("networkidle");
+    const drawing = page.getByRole("group", { name: "Drawing" });
+    await boardButton(page, "Next scene").evaluate((button) => { button.scrollIntoView({ block: "start" }); });
+    await expect(drawing).not.toBeInViewport();
+    await boardButton(page, "Next scene").click();
+    await expect(drawing).toBeInViewport({ ratio: 1 });
+    await expect(stage(page, "1 of 2")).toBeVisible();
+    await boardButton(page, "Next scene").click();
+    await expect(stage(page, "2 of 2")).toBeVisible();
+  });
+});
+
+test("arrow keys on the zoomed drawing of the whole map move over it, and elsewhere move the lesson", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(lesson);
+  await page.waitForLoadState("networkidle");
+  await boardButton(page, "Whole map").click();
+  const drawing = page.getByRole("group", { name: "Drawing" });
+  await drawing.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => drawing.evaluate((view) => view.scrollLeft)).toBeGreaterThan(10);
+  await expect(boardButton(page, "Back to scenes")).toBeVisible();
+  await boardButton(page, "Zoom in").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(stage(page, "2 of 2")).toBeVisible();
+  // The button went away with the map, and the focus went to the drawing.
+  await expect(drawing).toBeFocused();
+});

@@ -8,25 +8,24 @@ const url = "/examples/boards/agent-loop";
 const shown = (page: Page) =>
   page.locator("svg g[data-stage]").evaluateAll((stages) => stages.filter((stage) => getComputedStyle(stage).visibility === "visible").length);
 
-learnerTest("a board reveals its stages, then the whole map, then lets the step go on", async ({ page }) => {
+learnerTest("a board reveals its stages, then lets the step go on", async ({ page }) => {
   const errors: string[] = [];
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });
   await page.goto(url);
-  const next = page.getByRole("button", { name: "Next" });
-  await expect(page.getByText("1 of 4")).toBeVisible();
+  const next = page.getByRole("button", { name: /^Next (scene|step)$/ });
+  await expect(page.getByText("Scene 1 of 4")).toBeVisible();
   expect(await shown(page)).toBe(1);
   for (const [i, title] of ["The agent uses a tool", 'A check asks "done?"', "Done means reply"].entries()) {
     await next.click();
     await expect(page.getByText(title)).toBeVisible();
-    await expect(page.getByText(`${i + 2} of 4`)).toBeVisible();
+    await expect(page.getByText(`Scene ${i + 2} of 4`)).toBeVisible();
     await expect.poll(() => shown(page)).toBe(i + 2);
   }
   await expect(page.getByText("Arrow from Done? to Reply: yes.")).toBeAttached();
-  await next.click();
-  await expect(page.getByRole("button", { name: "Whole map" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("The step goes on.")).toBeHidden();
+  await expect(next).toHaveText("Next step");
   await next.click();
   await expect(page.getByText("The step goes on.")).toBeVisible();
   expect(errors).toEqual([]);
@@ -42,24 +41,188 @@ learnerTest("the arrow keys move through a board, and leave other controls alone
   });
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByText("2 of 4")).toBeVisible();
+  await expect(page.getByText("Scene 2 of 4")).toBeVisible();
   await page.keyboard.press("ArrowLeft");
-  await expect(page.getByText("1 of 4")).toBeVisible();
+  await expect(page.getByText("Scene 1 of 4")).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { used: boolean[] }).used)).toEqual([false, true, true]);
 
   await page.getByRole("radio", { name: "Same as device" }).focus();
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByText("1 of 4")).toBeVisible();
+  await expect(page.getByText("Scene 1 of 4")).toBeVisible();
 });
 
-learnerTest("the whole map can be opened at any stage and closed again", async ({ page }) => {
+const map = (page: Page) => page.getByRole("button", { name: "Whole map" });
+const drawing = (page: Page) => page.getByRole("group", { name: "Drawing" });
+const zoom = (page: Page, name: "Zoom in" | "Zoom out" | "Fit") => page.getByRole("button", { name, exact: true });
+/** The size of the smallest text of the drawing, in screen pixels. */
+const smallestText = (page: Page) =>
+  page.locator("section svg").evaluate((svg) => {
+    const scale = (svg as SVGSVGElement).getScreenCTM()?.a ?? 0;
+    return Math.min(...[...svg.querySelectorAll("text")].map((text) => Number(text.getAttribute("font-size")) * scale));
+  });
+const isAllInView = (page: Page) =>
+  drawing(page).evaluate((view) => view.scrollWidth <= view.clientWidth && view.scrollHeight <= view.clientHeight);
+/** Rounding of the browser's own sizes. */
+const readable = 11.99;
+
+learnerTest("the whole map opens at any stage, and goes back to the one that was left", async ({ page }) => {
   await page.goto(url);
-  const map = page.getByRole("button", { name: "Whole map" });
-  await map.click();
+  await page.getByRole("button", { name: "Next scene" }).click();
+  await map(page).click();
   await expect.poll(() => shown(page)).toBe(4);
-  await map.click();
-  await expect(page.getByText("1 of 4")).toBeVisible();
-  await expect.poll(() => shown(page)).toBe(1);
+  await expect(map(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Back to scenes" }).click();
+  await expect(page.getByText("Scene 2 of 4")).toBeVisible();
+  await expect(map(page)).toBeFocused();
+  await expect.poll(() => shown(page)).toBe(2);
+});
+
+for (const [width, height] of [[1280, 800], [375, 812]] as const) {
+  learnerTest(`at ${width}px the whole map opens readable, and zooms from all of it to large`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    for (const id of ["agent-loop", "queue-flow", "two-searches"]) {
+      await page.goto(`/examples/boards/${id}`);
+      await map(page).click();
+      await expect.poll(() => smallestText(page), id).toBeGreaterThanOrEqual(readable);
+      for (const button of await page.locator("section button").all()) {
+        const { width: w = 0, height: h = 0 } = (await button.boundingBox()) ?? {};
+        expect(Math.min(w, h), (await button.textContent()) ?? "").toBeGreaterThanOrEqual(44);
+      }
+
+      // A small drawing already shows whole, and then this button is off.
+      await zoom(page, "Fit").press("Enter");
+      await expect.poll(() => isAllInView(page), id).toBe(true);
+      await expect(zoom(page, "Fit")).toHaveAttribute("aria-disabled", "true");
+      await expect(zoom(page, "Zoom out")).toHaveAttribute("aria-disabled", "true");
+      const fitted = await smallestText(page);
+      const place = await zoom(page, "Zoom in").boundingBox();
+
+      // More presses than there are sizes; the last ones do nothing.
+      for (let press = 0; press < 8; press++) await zoom(page, "Zoom in").press("Enter");
+      await expect(zoom(page, "Zoom in")).toHaveAttribute("aria-disabled", "true");
+      expect(await smallestText(page)).toBeGreaterThanOrEqual(readable);
+      expect(await smallestText(page)).toBeGreaterThan(fitted);
+      // The buttons stay where they are, so a second press does what the first did.
+      expect(await zoom(page, "Zoom in").boundingBox()).toEqual(place);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await zoom(page, "Zoom out").click();
+      await expect(zoom(page, "Zoom in")).not.toHaveAttribute("aria-disabled", "true");
+    }
+  });
+}
+
+for (const reducedMotion of ["no-preference", "reduce"] as const) {
+  learnerTest(`with ${reducedMotion} for reduced motion, zooming keeps the middle, and a mouse can drag the whole map`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(url);
+    await map(page).click();
+    const scrolled = () => drawing(page).evaluate((view) => ({ x: view.scrollLeft, y: view.scrollTop }));
+    const middle = () =>
+      page.locator("section svg").evaluate((svg) => {
+        const view = svg.closest("[role=group]")?.getBoundingClientRect() ?? new DOMRect();
+        const point = new DOMPoint(view.x + view.width / 2, view.y + view.height / 2).matrixTransform((svg as SVGSVGElement).getScreenCTM()?.inverse());
+        return point.x;
+      });
+    expect(await scrolled()).toEqual({ x: 0, y: 0 });
+    const box = await drawing(page).boundingBox();
+    if (!box) throw new Error("There is no drawing.");
+    await page.mouse.move(box.x + 300, box.y + 100);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 100, box.y + 100, { steps: 4 });
+    await page.mouse.up();
+    expect((await scrolled()).x).toBeCloseTo(200, -1);
+    // With the button up, it stays.
+    await page.mouse.move(box.x + 50, box.y + 100);
+    expect((await scrolled()).x).toBeCloseTo(200, -1);
+    const before = await middle();
+    await zoom(page, "Zoom in").click();
+    await expect.poll(async () => Math.abs((await middle()) - before)).toBeLessThan(3);
+  });
+}
+
+learnerTest("with a mouse, the hint names the buttons and the arrow keys", async ({ page }) => {
+  await page.goto(url);
+  await expect(page.getByText("Use the buttons, or the left and right arrow keys.")).toBeVisible();
+  await expect(page.getByText(/swipe/i)).toBeHidden();
+});
+
+learnerTest.describe("on a touch screen", () => {
+  learnerTest.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
+
+  /** A finger that goes over the drawing, as the browser itself sees it, so that it also scrolls. */
+  async function swipe(page: Page, by: { x?: number; y?: number }) {
+    const box = await drawing(page).boundingBox();
+    if (!box) throw new Error("There is no drawing.");
+    const client = await page.context().newCDPSession(page);
+    const from = { x: box.x + box.width / 2 - (by.x ?? 0) / 2, y: box.y + box.height / 2 - (by.y ?? 0) / 2 };
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", part: number) =>
+      client.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x: from.x + (by.x ?? 0) * part, y: from.y + (by.y ?? 0) * part }],
+      });
+    await send("touchStart", 0);
+    for (let move = 1; move <= 8; move++) await send("touchMove", move / 8);
+    await send("touchEnd", 1);
+    await client.detach();
+  }
+  const left = (page: Page) => drawing(page).evaluate((view) => view.scrollLeft);
+  const scrollTo = async (page: Page, end: "left" | "right") => {
+    await drawing(page).evaluate((view, to) => { view.scrollTo({ left: to === "left" ? 0 : view.scrollWidth, behavior: "instant" }); }, end);
+  };
+
+  learnerTest("the hint names swiping and no arrow keys", async ({ page }) => {
+    await page.goto(url);
+    await expect(page.getByText("Use the buttons, or swipe the drawing.")).toBeVisible();
+    await expect(page.getByText(/arrow keys/)).toBeHidden();
+  });
+
+  learnerTest("a swipe scrolls a wide drawing first, and changes the scene only at its edge", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(url);
+    await page.waitForLoadState("networkidle");
+    await scrollTo(page, "left");
+    await swipe(page, { x: -200 });
+    await expect.poll(() => left(page)).toBeGreaterThan(100);
+    await expect(page.getByText("Scene 1 of 4")).toBeVisible();
+
+    await scrollTo(page, "right");
+    await swipe(page, { x: -200 });
+    await expect(page.getByText("Scene 2 of 4")).toBeVisible();
+
+    await scrollTo(page, "right");
+    await swipe(page, { x: 200 });
+    await expect.poll(() => left(page)).toBeGreaterThan(0);
+    await expect(page.getByText("Scene 2 of 4")).toBeVisible();
+    await scrollTo(page, "left");
+    await swipe(page, { x: 200 });
+    await expect(page.getByText("Scene 1 of 4")).toBeVisible();
+  });
+
+  learnerTest("a short, an upright or a whole-map swipe changes no scene", async ({ page }) => {
+    await page.goto(url);
+    await page.waitForLoadState("networkidle");
+    await scrollTo(page, "right");
+    await swipe(page, { x: -25 });
+    await swipe(page, { x: -60, y: -160 });
+    await expect(page.getByText("Scene 1 of 4")).toBeVisible();
+    await map(page).click();
+    await zoom(page, "Fit").click();
+    await swipe(page, { x: -200 });
+    await expect(page.getByRole("button", { name: "Back to scenes" })).toBeVisible();
+    await page.getByRole("button", { name: "Back to scenes" }).click();
+    await expect(page.getByText("Scene 1 of 4")).toBeVisible();
+  });
+
+  learnerTest("a swipe on the last scene lets the step go on, as Next does", async ({ page }) => {
+    await page.goto(url);
+    for (let press = 0; press < 3; press++) await page.getByRole("button", { name: "Next scene" }).click();
+    await expect(page.getByText("Scene 4 of 4")).toBeVisible();
+    await page.waitForTimeout(600);
+    await scrollTo(page, "right");
+    await swipe(page, { x: -200 });
+    await expect(page.getByText("The step goes on.")).toBeVisible();
+  });
 });
 
 const phone = { width: 375, height: 812 };
@@ -95,7 +258,7 @@ for (const id of ["agent-loop", "queue-flow", "two-searches"]) {
     const stages = [...file.matchAll(/data-parts="([^"]+)"/g)].map(([, parts = ""]) => parts.split(","));
     expect(stages.length).toBeGreaterThan(1);
     for (const [i, parts] of stages.entries()) {
-      await expect(page.getByText(`${i + 1} of ${stages.length}`)).toBeVisible();
+      await expect(page.getByText(`Scene ${i + 1} of ${stages.length}`)).toBeVisible();
       let missing = new Set(parts);
       await expect(async () => {
         const { outside, smallest } = await newOutOfView(page, i + 1, parts);
@@ -113,11 +276,10 @@ for (const id of ["agent-loop", "queue-flow", "two-searches"]) {
         }).toPass({ timeout: 5000 });
       }
       expect([...missing], `stage ${i + 1}`).toEqual([]);
-      await page.getByRole("button", { name: "Next" }).click();
+      if (i + 1 < stages.length) await page.getByRole("button", { name: "Next scene" }).click();
     }
+    await map(page).click();
     await expect(more(page)).toHaveCount(0);
-    const svg = await page.locator("section svg").boundingBox();
-    expect(svg?.width).toBeLessThanOrEqual(375);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   });
 }
@@ -127,12 +289,12 @@ learnerTest("the button to a hidden shape is large enough, reachable by keyboard
   await page.goto("/examples/boards/two-searches");
   await expect(more(page)).toHaveText("More to the right");
   expect((await more(page).boundingBox())?.height).toBeGreaterThanOrEqual(44);
-  await page.getByRole("button", { name: "Whole map" }).focus();
+  await map(page).focus();
   await page.keyboard.press("Tab");
   await expect(more(page)).toBeFocused();
   // Pressing it moves the drawing, not the stage.
   await page.keyboard.press("Enter");
-  await expect(page.getByText("1 of 3")).toBeVisible();
+  await expect(page.getByText("Scene 1 of 3")).toBeVisible();
   await expect(more(page)).toBeFocused();
 });
 
@@ -140,8 +302,8 @@ learnerTest("keyboard focus stays on the board when the button to a hidden shape
   await page.setViewportSize(phone);
   await page.goto("/examples/boards/two-searches");
   await more(page).focus();
-  // On to the whole map, where nothing is hidden.
-  for (let press = 0; press < 3; press++) await page.keyboard.press("ArrowRight");
+  // The whole map has its own ways to move.
+  await map(page).dispatchEvent("click");
   await expect(more(page)).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Drawing" })).toBeFocused();
 });
@@ -152,7 +314,7 @@ learnerTest("a small board is not blown up on a wide screen", async ({ page }) =
   const width = Number((await svg.getAttribute("viewBox"))?.split(" ")[2]);
   const drawn = async () => ((await svg.boundingBox())?.width ?? 0) / width;
   expect(await drawn()).toBeLessThanOrEqual(1.151);
-  await page.getByRole("button", { name: "Whole map" }).click();
+  await map(page).click();
   expect(await drawn()).toBeLessThanOrEqual(1.151);
 });
 
@@ -190,7 +352,9 @@ learnerTest("a board passes axe in both themes, and reduced motion stops the fad
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.goto(url);
-    await page.getByRole("button", { name: "Next" }).click();
+    await page.getByRole("button", { name: "Next scene" }).click();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await map(page).click();
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations).toEqual([]);
   }

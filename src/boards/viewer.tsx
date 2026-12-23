@@ -6,6 +6,9 @@ import { centre, contains, grow, union, type Box } from "./geometry";
 import type { Colour } from "./palette";
 import { phone } from "./phone";
 import type { Board, Piece, Stage } from "./read-board";
+import { largestScale, useMap } from "./use-map";
+import { useSwipe } from "./use-swipe";
+import { lookAt, viewBox } from "./view-box";
 
 // Whole class names, so Tailwind finds them.
 const strokes: Record<Colour, string> = {
@@ -31,43 +34,47 @@ const fills: Record<Colour, string> = {
   storeSoft: "fill-store-soft",
 };
 
-const largestScale = 1.15;
-
 interface Props {
   board: Board;
-  /** Called when the learner goes on from the whole map, which follows the last stage. */
+  /** Called when the learner goes on from the last stage. */
   onPassed?: (() => void) | undefined;
-  /**
-   * For a lesson with its own Previous, Next and arrow keys: they move the board. It shows no such buttons
-   * and does not listen for keys. The drawing is lower and its words come right under it, so both show
-   * above the lesson's buttons.
-   */
+  /** Called when the learner goes back from the first stage. */
+  onLeft?: (() => void) | undefined;
+  /** For a lesson with its own Next, Previous and arrow keys: they move the board, which then does not listen for keys. */
   controls?: Ref<BoardControls>;
+  /** Asked before any move. True when the drawing had to be brought to the screen first, and that was all. */
+  bringBack?: () => boolean;
   /** Told each time one of them changes, for the buttons that show it. */
   onMoved?: (can: BoardMoves) => void;
 }
 
 export interface BoardMoves {
-  /** False at the first stage. */
+  /** False at the first stage, unless there is an `onLeft`. */
   canGoBack: boolean;
-  /** False at the whole map after the last stage, unless there is an `onPassed`. */
+  /** False at the last stage, unless there is an `onPassed`. */
   canGoOn: boolean;
+  /** Going on shows another stage, and does not leave the board. */
+  hasStageLeft: boolean;
 }
 
 export interface BoardControls {
   goOn: () => void;
   goBack: () => void;
-  /** False at the first stage. */
-  canGoBack: boolean;
   /** The box the board is drawn in, without its words. */
   drawing: () => HTMLElement | null;
 }
 
+/** What a board can do before it has said so itself. */
+export const unknownMoves: BoardMoves = { canGoBack: false, canGoOn: true, hasStageLeft: true };
+
+/** A stage is called a scene on the screen. */
+export const nextLabel = (hasStageLeft: boolean) => (hasStageLeft ? "Next scene" : "Next step");
+
 /**
- * Shows a board stage by stage, then as a whole map. Buttons and the left and right arrow keys move
- * through it, or the lesson around it does with `controls`.
+ * Shows a board stage by stage. Its buttons, a swipe and the left and right arrow keys all move through
+ * it the same way. The whole map can be opened at any stage, and goes back to that stage.
  */
-export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
+export function BoardViewer({ board, onPassed, onLeft, controls, bringBack, onMoved }: Props) {
   const last = board.stages.length;
   const [stage, setStage] = useState(1);
   const [isMap, setIsMap] = useState(false);
@@ -83,31 +90,37 @@ export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
 
   // The title comes first, with a line under it. The source follows.
   const titleEnd = board.always.findIndex((piece) => "d" in piece) + 1;
-  const canGoBack = isMap || stage > 1;
-  const canGoOn = !isMap || stage < last || onPassed !== undefined;
+  const hasStageLeft = stage < last;
+  const canGoBack = isMap || stage > 1 || onLeft !== undefined;
+  const canGoOn = hasStageLeft || onPassed !== undefined;
+  const map = useMap({ view: scroller, svg: drawing, board, isMap });
 
   function goOn() {
-    if (!isMap && stage === last) setIsMap(true);
-    else if (stage < last) {
+    if (!canGoOn || bringBack?.()) return;
+    if (hasStageLeft) {
       setIsMap(false);
       setStage(stage + 1);
     } else onPassed?.();
   }
 
   function goBack() {
-    if (isMap) setIsMap(false);
-    else if (stage > 1) setStage(stage - 1);
+    // Leaving to the step before passes over nothing.
+    if (!isMap && stage === 1) onLeft?.();
+    else if (bringBack?.()) return;
+    else if (isMap) setIsMap(false);
+    else setStage(stage - 1);
   }
-  useImperativeHandle(controls, () => ({ goOn, goBack, canGoBack, drawing: () => scroller.current }));
+  useImperativeHandle(controls, () => ({ goOn, goBack, drawing: () => scroller.current }));
+  const swipe = useSwipe({ onForward: goOn, onBack: goBack });
 
   useEffect(() => {
-    onMoved?.({ canGoBack, canGoOn });
-    return () => onMoved?.({ canGoBack: false, canGoOn: true });
-  }, [canGoBack, canGoOn, onMoved]);
+    onMoved?.({ canGoBack, canGoOn, hasStageLeft });
+    return () => onMoved?.(unknownMoves);
+  }, [canGoBack, canGoOn, hasStageLeft, onMoved]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], [role=slider]")) return;
+    if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], [role=slider], [data-scrolls]")) return;
     if (event.key === "ArrowRight" && canGoOn) goOn();
     else if (event.key === "ArrowLeft" && canGoBack) goBack();
     else return;
@@ -143,7 +156,7 @@ export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
       const seen = viewBox(view, svg, board.width);
       const fits = ({ w, h }: Box) => w <= seen.w && h <= seen.h;
       const withTitle = union([boxOf(heading), current.whole]);
-      lookAt(view, svg, board.width, fits(withTitle) ? withTitle : fits(current.whole) ? current.whole : current.focus);
+      lookAt(view, svg, board.width, centre(fits(withTitle) ? withTitle : fits(current.whole) ? current.whole : current.focus));
       findHidden();
     });
     observer.observe(view);
@@ -159,7 +172,7 @@ export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
   function showHidden() {
     if (!hidden || !scroller.current || !drawing.current) return;
     lastPart.current = hidden.index;
-    lookAt(scroller.current, drawing.current, board.width, hidden.box);
+    lookAt(scroller.current, drawing.current, board.width, centre(hidden.box));
   }
 
   // Runs while a button that is about to go still has the focus, which would otherwise be lost.
@@ -170,44 +183,6 @@ export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
     [],
   );
 
-  const buttons = (
-    <div className="mt-4 flex flex-wrap items-center gap-2">
-      {!controls && (
-        <>
-          <Control onPress={goBack} isOff={!canGoBack}>
-            Previous
-          </Control>
-          <Control onPress={goOn} isOff={!canGoOn}>
-            Next
-          </Control>
-        </>
-      )}
-      <Control
-        onPress={() => {
-          setIsMap(!isMap);
-        }}
-        isPressed={isMap}
-      >
-        Whole map
-      </Control>
-      {hidden && !isMap && (
-        <Control ref={keepFocus} onPress={showHidden}>
-          {hidden.label}
-        </Control>
-      )}
-    </div>
-  );
-  const caption = (
-    <div aria-live="polite" className="mt-3 max-w-[60ch]">
-      <p className="text-muted text-sm">{isMap ? "Whole map" : `${stage} of ${last}`}</p>
-      <p className="font-medium">{isMap ? board.goal : current?.title}</p>
-      {!isMap && <p>{current?.text}</p>}
-      <p id={detailId} className="sr-only">
-        {isMap ? board.stages.map(({ detail }) => detail).join(" ") : current?.detail}
-      </p>
-    </div>
-  );
-
   return (
     <section aria-label={`Board: ${board.title}`}>
       <div
@@ -215,7 +190,11 @@ export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
         role="group"
         aria-label="Drawing"
         tabIndex={0}
-        className={`bg-surface border-line overflow-auto scroll-smooth rounded-xl border ${controls ? "max-h-[50svh]" : "max-h-[60svh] sm:max-h-[72svh]"}`}
+        // The whole map has more to see than its view, so the arrow keys move over it while it has the focus.
+        data-scrolls={(isMap && map.canZoomOut) || undefined}
+        {...(isMap ? map.drag : swipe)}
+        style={{ height: isMap ? map.viewHeight : undefined }}
+        className={`bg-surface border-line overflow-auto overscroll-x-contain scroll-smooth rounded-xl border ${controls ? "max-h-[50svh]" : "max-h-[60svh] sm:max-h-[72svh]"} ${isMap ? "grid cursor-grab select-none active:cursor-grabbing" : ""}`}
       >
         <svg
           viewBox={`0 0 ${board.width} ${board.height}`}
@@ -226,8 +205,9 @@ export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
           aria-label={board.title}
           aria-describedby={detailId}
           ref={drawing}
-          className={`${handDrawn.className} mx-auto block w-full ${isMap ? (controls ? "max-h-[49svh]" : "max-h-[59svh] sm:max-h-[71svh]") : ""}`}
-          style={{ maxWidth: board.width * largestScale, minWidth: isMap ? undefined : board.width * phone.usual }}
+          // No transition: the short one that reduced motion gives everything would hide its new size from the code that scrolls to a place on it.
+          className={`${handDrawn.className} block transition-none ${isMap ? "m-auto" : "mx-auto w-full"}`}
+          style={isMap ? { width: map.drawingWidth } : { maxWidth: board.width * largestScale, minWidth: board.width * phone.usual }}
         >
           <g ref={title} className={`transition-opacity duration-500 ${isTitleCut && !isMap ? "invisible opacity-0" : ""}`}>
             <Pieces pieces={board.always.slice(0, titleEnd)} />
@@ -240,9 +220,57 @@ export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
           ))}
         </svg>
       </div>
-      {!controls && buttons}
-      {caption}
-      {controls && buttons}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        {isMap ? (
+          <>
+            <Control ref={keepFocus} onPress={map.zoomOut} isOff={!map.canZoomOut}>
+              Zoom out
+            </Control>
+            <Control ref={keepFocus} onPress={map.fit} isOff={!map.canZoomOut}>
+              Fit
+            </Control>
+            <Control ref={keepFocus} onPress={map.zoomIn} isOff={!map.canZoomIn}>
+              Zoom in
+            </Control>
+          </>
+        ) : (
+          <div className="flex items-center justify-between gap-2 max-sm:w-full sm:gap-3">
+            <Control onPress={goBack} isOff={!canGoBack}>
+              {stage === 1 && onLeft ? "Previous step" : "Previous scene"}
+            </Control>
+            <p aria-live="polite" className="text-muted text-sm whitespace-nowrap tabular-nums">
+              Scene {stage} of {last}
+            </p>
+            <Control onPress={goOn} isOff={!canGoOn}>
+              {nextLabel(hasStageLeft || !onPassed)}
+            </Control>
+          </div>
+        )}
+        <Control
+          onPress={() => {
+            map.reset();
+            setIsMap(!isMap);
+          }}
+        >
+          {isMap ? "Back to scenes" : "Whole map"}
+        </Control>
+        {hidden && !isMap && (
+          <Control ref={keepFocus} onPress={showHidden}>
+            {hidden.label}
+          </Control>
+        )}
+      </div>
+      <p className="text-muted mt-2 text-sm">
+        <span className="pointer-coarse:hidden">{isMap ? "Drag or scroll to move around." : "Use the buttons, or the left and right arrow keys."}</span>
+        <span className="hidden pointer-coarse:inline">{isMap ? "Drag to move around." : "Use the buttons, or swipe the drawing."}</span>
+      </p>
+      <div aria-live="polite" className="mt-3 max-w-[60ch]">
+        <p className="font-medium">{isMap ? board.goal : current?.title}</p>
+        {!isMap && <p>{current?.text}</p>}
+        <p id={detailId} className="sr-only">
+          {isMap ? board.stages.map(({ detail }) => detail).join(" ") : current?.detail}
+        </p>
+      </div>
     </section>
   );
 }
@@ -258,15 +286,6 @@ function boxOf(group: SVGGElement): Box {
   return { x, y, w: width, h: height };
 }
 
-/** The part of the drawing that shows, in board units. */
-function viewBox(view: HTMLElement, svg: SVGSVGElement, boardWidth: number): Box {
-  const { left, width } = svg.getBoundingClientRect();
-  const scale = width / boardWidth;
-  // A small board is centred in a wide view, so it can start to the right of it.
-  const x = (view.getBoundingClientRect().left + view.clientLeft - left) / scale;
-  return { x, y: view.scrollTop / scale, w: view.clientWidth / scale, h: view.clientHeight / scale };
-}
-
 /**
  * The least scale to draw at: the usual one, or a smaller one that is still readable when that shows
  * everything new at once. A wide view draws larger, up to `largestScale`.
@@ -276,12 +295,6 @@ function stageScale(view: HTMLElement, { whole }: Stage): number {
   const largest = parseFloat(getComputedStyle(view).maxHeight);
   const fitting = Math.min(view.clientWidth / w, largest / h);
   return fitting >= phone.least ? Math.min(fitting, phone.usual) : phone.usual;
-}
-
-function lookAt(view: HTMLElement, svg: SVGSVGElement, boardWidth: number, box: Box) {
-  const scale = svg.getBoundingClientRect().width / boardWidth;
-  const { x, y } = centre(box);
-  view.scrollTo({ left: x * scale - view.clientWidth / 2, top: y * scale - view.clientHeight / 2 });
 }
 
 /** The first new part after the last one shown that is not fully in view, and where it is. */
@@ -326,20 +339,18 @@ interface ControlProps {
   children: ReactNode;
   onPress: () => void;
   isOff?: boolean;
-  isPressed?: boolean;
   ref?: Ref<HTMLButtonElement>;
 }
 
 /** Stays focusable when it is off, so keyboard focus is not lost at either end. */
-function Control({ children, onPress, isOff = false, isPressed, ref }: ControlProps) {
+function Control({ children, onPress, isOff = false, ref }: ControlProps) {
   return (
     <button
       ref={ref}
       type="button"
       aria-disabled={isOff || undefined}
-      aria-pressed={isPressed}
       onClick={isOff ? undefined : onPress}
-      className="border-edge text-ink aria-pressed:bg-line min-h-11 cursor-pointer rounded-lg border px-4 font-medium transition-colors aria-disabled:cursor-default aria-disabled:opacity-50"
+      className="border-edge text-ink hover:border-focus aria-disabled:border-edge min-h-11 min-w-11 cursor-pointer rounded-lg border px-4 font-medium whitespace-nowrap transition-colors max-sm:px-3 max-sm:text-sm aria-disabled:cursor-default aria-disabled:opacity-50"
     >
       {children}
     </button>
