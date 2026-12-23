@@ -21,7 +21,7 @@ export function describeLayers(map: MappedRoadmap, lessons: ReadonlyMap<string, 
   return map.layers.map(({ id, title, done, total, nodes }) => ({
     id,
     title,
-    progress: done === total ? `All ${total} done` : `${done} of ${total}`,
+    progress: done === total ? "Done" : `${done} of ${total}`,
     isDone: done === total,
     isHere: nodes.some((node) => node.id === map.hereId),
     nodes: nodes.map((node) => ({
