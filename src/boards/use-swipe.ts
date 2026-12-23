@@ -34,7 +34,8 @@ export function useSwipe({ onForward, onBack }: Swipe) {
     onTouchEnd: ({ changedTouches }: TouchEvent<HTMLElement>) => {
       const [from, touch] = [start.current, changedTouches[0]];
       forget();
-      if (!from || !touch) return;
+      // On a page made larger, one finger moves over the page.
+      if (!from || !touch || (window.visualViewport?.scale ?? 1) > 1.01) return;
       const [x, y] = [touch.clientX - from.x, touch.clientY - from.y];
       if (Math.abs(x) < least || Math.abs(x) < 2 * Math.abs(y)) return;
       if (x < 0 && from.isAtEnd) onForward();

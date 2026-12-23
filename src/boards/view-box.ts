@@ -15,4 +15,3 @@ export function lookAt(view: HTMLElement, svg: SVGSVGElement, boardWidth: number
   const scale = svg.getBoundingClientRect().width / boardWidth;
   view.scrollTo({ left: x * scale - view.clientWidth / 2, top: y * scale - view.clientHeight / 2, behavior });
 }
-

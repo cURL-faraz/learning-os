@@ -141,6 +141,36 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
   });
 }
 
+learnerTest("a held arrow key moves a board once, and scrolls a map only when it is wider than its view", async ({ page }) => {
+  await page.goto(url);
+  await page.waitForLoadState("networkidle");
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.down("ArrowRight");
+  await page.keyboard.up("ArrowRight");
+  await expect(page.getByText("Scene 2 of 4")).toBeVisible();
+  await map(page).click();
+  await zoom(page, "Fit").press("Enter");
+  await expect(page.getByText(/^Drag/).filter({ visible: true })).toHaveCount(0);
+  await drawing(page).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByText("Scene 3 of 4")).toBeVisible();
+});
+
+learnerTest("a drag that the map's closing cut short does not go on in the next map", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(url);
+  await map(page).click();
+  const box = await drawing(page).boundingBox();
+  if (!box) throw new Error("There is no drawing.");
+  await page.mouse.move(box.x + 200, box.y + 100);
+  await page.mouse.down();
+  await page.getByRole("button", { name: "Back to scenes" }).press("Enter");
+  await page.mouse.up();
+  await map(page).press("Enter");
+  await page.mouse.move(box.x + 50, box.y + 100);
+  expect(await drawing(page).evaluate((view) => view.scrollLeft)).toBe(0);
+});
+
 learnerTest("with a mouse, the hint names the buttons and the arrow keys", async ({ page }) => {
   await page.goto(url);
   await expect(page.getByText("Use the buttons, or the left and right arrow keys.")).toBeVisible();
@@ -211,6 +241,26 @@ learnerTest.describe("on a touch screen", () => {
     await swipe(page, { x: -200 });
     await expect(page.getByRole("button", { name: "Back to scenes" })).toBeVisible();
     await page.getByRole("button", { name: "Back to scenes" }).click();
+    await expect(page.getByText("Scene 1 of 4")).toBeVisible();
+  });
+
+  learnerTest("while the page is zoomed in with two fingers, moving over it changes no scene", async ({ page }) => {
+    await page.goto(url);
+    await page.waitForLoadState("networkidle");
+    await scrollTo(page, "right");
+    await drawing(page).evaluate((view) => {
+      view.scrollIntoView({ block: "start" });
+      view.addEventListener("touchend", () => { view.setAttribute("data-touched", ""); });
+    });
+    const client = await page.context().newCDPSession(page);
+    await client.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+    await expect.poll(() => page.evaluate(() => window.visualViewport?.scale)).toBe(2);
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", x: number) =>
+      client.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y: 200 }] });
+    await send("touchStart", 340);
+    for (let x = 310; x >= 60; x -= 25) await send("touchMove", x);
+    await send("touchEnd", 60);
+    await expect(drawing(page)).toHaveAttribute("data-touched");
     await expect(page.getByText("Scene 1 of 4")).toBeVisible();
   });
 

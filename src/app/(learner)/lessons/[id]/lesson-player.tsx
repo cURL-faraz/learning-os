@@ -72,6 +72,8 @@ export function LessonPlayer(props: Props) {
 
   const current = steps[step];
   const hasBoard = current?.core.some((part) => part.kind === "board" && part.result.ok) ?? false;
+  // The first press may only bring the board to the screen.
+  const nextText = hasBoard && visual.isBoardAway ? "See the board" : nextLabel(hasBoard && boardMoves.hasStageLeft);
   const hasNext = !isLast || (hasBoard && boardMoves.canGoOn);
 
   // The one listener for the arrow keys: they do what Previous and Next do.
@@ -109,7 +111,7 @@ export function LessonPlayer(props: Props) {
             <BoardViewer
               board={part.result.board}
               controls={board}
-              bringBack={visual.bringBack}
+              page={visual.page}
               onPassed={isLast ? undefined : goOn}
               onLeft={step === 0 ? undefined : goBack}
               onMoved={setBoardMoves}
@@ -163,7 +165,8 @@ export function LessonPlayer(props: Props) {
   return (
     // At least as high as the screen below its scroll margin, and with nothing under the bar: so Next is
     // always at the bottom of the screen, however short the step.
-    <div ref={top} data-wide className="-mb-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
+    // On a wide screen it starts higher than other pages, so that a board there shows with its words as the lesson opens.
+    <div ref={top} data-wide className="-mb-10 lg:-mt-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 sm:mb-10">
         <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{lesson.title}</h1>
         {isSeen && <StepRail titles={titles} step={step} isDone={standing.isDone} onPick={goTo} />}
@@ -201,7 +204,7 @@ export function LessonPlayer(props: Props) {
         {isSeen && (
           <div className="border-line flex justify-between gap-3 border-t py-3">
             <button type="button" aria-disabled={step === 0 && !boardMoves.canGoBack} onClick={onPrevious} className={quiet}>Previous</button>
-            {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>{nextLabel(hasBoard && boardMoves.hasStageLeft)}</PrimaryButton>}
+            {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>{nextText}</PrimaryButton>}
           </div>
         )}
       </div>

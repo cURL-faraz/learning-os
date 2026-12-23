@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
 import { centre, type Point } from "./geometry";
 import { phone } from "./phone";
 import { lookAt, viewBox } from "./view-box";
@@ -25,27 +25,32 @@ export function useMap({ view, svg, board, isMap }: Place) {
   const middle = useRef<Point>(undefined);
   const dragged = useRef<{ x: number; y: number }>(undefined);
 
-  useEffect(() => {
+  // Again when the map opens or closes, because that can change the width of the view and its greatest height.
+  useLayoutEffect(() => {
     const element = view.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
       const border = 2 * element.clientLeft;
       // Not clientWidth, which a scrollbar makes smaller. A pixel less, or rounding brings a scrollbar.
       const w = Math.floor(element.getBoundingClientRect().width - border) - 1;
       const h = Math.floor(parseFloat(getComputedStyle(element).maxHeight) - border) - 1;
       setRoom((known) => (known.w === w && known.h === h ? known : { w, h }));
-    });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => {
       observer.disconnect();
     };
-  }, [view]);
+  }, [isMap, view]);
 
   const fitting = Math.min(room.w / width, room.h / height, largestScale);
   const opening = Math.max(fitting, phone.usual);
   const scale = Math.max(fitting, Math.min(zoom ?? opening, largestZoom));
 
   useLayoutEffect(() => {
+    // A drag that the closing cut short is over.
+    dragged.current = undefined;
     if (isMap) view.current?.scrollTo({ left: 0, top: 0, behavior: "instant" });
   }, [isMap, view]);
   useLayoutEffect(() => {
@@ -61,6 +66,9 @@ export function useMap({ view, svg, board, isMap }: Place) {
   return {
     canZoomIn: scale < largestZoom,
     canZoomOut: scale > fitting,
+    /** There is more of it than the view shows. */
+    isWider: width * scale > room.w + 1,
+    isHigher: height * scale > room.h + 1,
     zoomIn: () => { zoomTo(Math.min(scale * zoomStep, largestZoom)); },
     zoomOut: () => { zoomTo(Math.max(scale / zoomStep, fitting)); },
     fit: () => { zoomTo(0); },

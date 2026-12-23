@@ -6,7 +6,7 @@ import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } 
 
 const lesson = "/lessons/how-queues-work";
 /** The bar's button, which says what it does. A board has its own two. */
-const next = (page: Page) => page.locator("[data-bar]").getByRole("button", { name: /^Next (scene|step)$/ });
+const next = (page: Page) => page.locator("[data-bar]").getByRole("button", { name: /^(Next (scene|step)|See the board)$/ });
 const previous = (page: Page) => page.getByRole("button", { name: "Previous", exact: true });
 const stepTitle = (page: Page, name: string) => page.getByRole("heading", { level: 2, name });
 /** What the eye should go to: at most one at a time. */
@@ -38,6 +38,7 @@ const questionBlock = (options: string, prompt = "Pick one.", explanation = "Bec
 const longText = "Words that fill the screen.\n\n".repeat(24);
 
 test("the lesson goes from its first step to done, and a wrong answer does not block", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   test.slow();
   const errors: string[] = [];
   page.on("console", (message) => {
@@ -163,6 +164,7 @@ test("the learner may go on from an exercise without doing it", async ({ page })
 });
 
 test("the whole lesson works with the keyboard alone", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(lesson);
   await page.waitForLoadState("networkidle");
   const press = (key: string) => page.keyboard.press(key);
@@ -809,6 +811,7 @@ test("long words without a space fit a phone", async ({ page }) => {
 });
 
 test("Previous is off at the very start of a lesson, until its board has moved", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(lesson);
   await expect(previous(page)).toHaveAttribute("aria-disabled", "true");
   await next(page).click();
@@ -946,37 +949,125 @@ test("from the whole map, the last scene still goes to the next step in one pres
   });
 });
 
-for (const [width, height] of [[1280, 800], [375, 812]] as const) {
-  test(`at ${width}px, a board shows together with its buttons, count and hint, above the bar`, async ({ page }) => {
+const threeBoards = ["agent-loop", "two-searches", "queue-flow"];
+/** What of the board is cut off by the top of the screen or the bar. */
+const cutOff = (page: Page) =>
+  page.getByRole("region", { name: /^Board:/ }).evaluate((board) => {
+    const bar = document.querySelector("[data-bar]")?.getBoundingClientRect().top ?? 0;
+    const count = [...board.querySelectorAll("p")].find((line) => /^Scene \d of \d$/.test(line.textContent));
+    const parts = { drawing: board.querySelector("[role=group]"), buttons: count?.parentElement, words: [...board.querySelectorAll("[aria-live]")].at(-1) };
+    return Object.entries(parts).flatMap(([name, part]) => {
+      const { top, bottom } = part?.getBoundingClientRect() ?? { top: NaN, bottom: NaN };
+      return top >= 0 && bottom <= bar + 1 ? [] : [`${name}: ${top} to ${bottom}, bar at ${bar}`];
+    });
+  });
+
+for (const [width, height] of [[375, 667], [390, 664], [375, 812], [1280, 800]] as const) {
+  test(`at ${width}x${height}, every scene shows its drawing, buttons and words together above the bar`, async ({ page }) => {
+    test.slow();
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const ids = ["agent-loop", "two-searches", "queue-flow"];
-    const steps = ids.map((id) => `## The ${id}\n\n${boardBlock.replace("queue-flow", id)}\n`).join("");
+    const steps = threeBoards.map((id, index) => `## The ${id}\n\n${"Words to read before it.\n\n".repeat(index * 3 + 1)}${boardBlock.replace("queue-flow", id)}\n`).join("");
     await withVaultFiles(page, sample("sample-together", steps), async () => {
       await page.goto("/lessons/sample-together");
       await page.waitForLoadState("networkidle");
-      for (const [index, id] of ids.entries()) {
+      for (const [index, id] of threeBoards.entries()) {
         await goToStep(page, index + 1);
-        const board = page.getByRole("region", { name: /^Board:/ });
-        // As the step opens, without a scroll.
-        const bar = (await page.locator("[data-bar]").boundingBox())?.y ?? 0;
-        const parts = {
-          drawing: board.getByRole("group", { name: "Drawing" }),
-          previous: board.getByRole("button", { name: /^Previous/ }),
-          count: board.getByText(/^Scene 1 of \d$/),
-          next: board.getByRole("button", { name: /^Next/ }),
-          hint: board.getByText(/^Use the buttons/).filter({ visible: true }),
-        };
-        for (const [name, part] of Object.entries(parts)) {
-          const box = await part.boundingBox();
-          expect(box?.y, `${name} of ${id}`).toBeGreaterThanOrEqual(0);
-          expect((box?.y ?? NaN) + (box?.height ?? NaN), `${name} of ${id}`).toBeLessThanOrEqual(bar);
+        const stages = Number((await page.getByText(/^Scene 1 of \d$/).textContent())?.slice(-1));
+        if ((await cutOff(page)).length) {
+          await expect(next(page)).toHaveText("See the board");
+          await next(page).click();
         }
+        for (let at = 1; at <= stages; at++) {
+          await expect(stage(page, `${at} of ${stages}`)).toBeVisible();
+          await expect.poll(() => cutOff(page), `${id}, scene ${at}`).toEqual([]);
+          await expect(next(page)).toHaveCount(at === stages && index === 2 ? 0 : 1);
+          if (at < stages) {
+            await expect(next(page)).toHaveText("Next scene");
+            await next(page).click();
+          }
+        }
+        if (height > 700) await expect(page.getByText(/^Use the buttons/).filter({ visible: true })).toBeInViewport({ ratio: 1 });
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     });
   });
 }
+
+test("at 1280x800 a lesson that opens on a board shows its words at once, for every board", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  for (const id of threeBoards) {
+    await withVaultFiles(page, sample("sample-first", `## Board\n\nText.\n\n${boardBlock.replace("queue-flow", id)}\n## Last\n\nText.\n`), async () => {
+      await page.goto("/lessons/sample-first");
+      await page.waitForLoadState("networkidle");
+      expect(await cutOff(page), id).toEqual([]);
+      await expect(next(page)).toHaveText("Next scene");
+    });
+  }
+});
+
+for (const way of ["button", "arrow key"] as const) {
+  test(`a lesson that opens on a board on a phone first shows scene 1 with its words, with the ${way}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 667 });
+    await page.goto(lesson);
+    await page.waitForLoadState("networkidle");
+    const goOn = () => (way === "button" ? next(page).click() : page.keyboard.press("ArrowRight"));
+    await expect(next(page)).toHaveText("See the board");
+    await goOn();
+    await expect(stage(page, "1 of 2")).toBeVisible();
+    await expect.poll(() => cutOff(page)).toEqual([]);
+    await expect(next(page)).toHaveText("Next scene");
+    await goOn();
+    await expect(stage(page, "2 of 2")).toBeVisible();
+    await expect.poll(() => cutOff(page)).toEqual([]);
+  });
+}
+
+test("a screen too low for a board and its words does not hold the learner", async ({ page }) => {
+  await page.setViewportSize({ width: 667, height: 330 });
+  await page.goto(lesson);
+  await page.waitForLoadState("networkidle");
+  await next(page).click();
+  await expect(next(page)).toHaveText("Next scene");
+  await next(page).click();
+  await expect(stage(page, "2 of 2")).toBeVisible();
+});
+
+test("on a wide screen the whole map takes the lesson's width and shows whole, and gives both back", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const steps = threeBoards.map((id) => `## The ${id}\n\n${longText}\n${boardBlock.replace("queue-flow", id)}\n`).join("");
+  await withVaultFiles(page, sample("sample-wide-map", steps), async () => {
+    await page.goto("/lessons/sample-wide-map");
+    await page.waitForLoadState("networkidle");
+    const drawing = page.getByRole("group", { name: "Drawing" });
+    for (const [index, id] of threeBoards.entries()) {
+      await goToStep(page, index + 1);
+      const before = await drawing.boundingBox();
+      await page.evaluate(() => { window.scrollBy(0, 60); });
+      const place = await page.evaluate(() => window.scrollY);
+      await boardButton(page, "Whole map").press("Enter");
+      const map = await drawing.evaluate((view) => {
+        const svg = view.querySelector("svg");
+        const scale = svg?.getScreenCTM()?.a ?? 0;
+        const sizes = [...view.querySelectorAll("text")].map((text) => Number(text.getAttribute("font-size")) * scale);
+        return { isWhole: view.scrollWidth <= view.clientWidth && view.scrollHeight <= view.clientHeight, smallest: Math.min(...sizes), width: view.getBoundingClientRect().width };
+      });
+      expect(map.isWhole, id).toBe(true);
+      expect(map.smallest, id).toBeGreaterThanOrEqual(11.99);
+      expect(map.width).toBeGreaterThan(1200);
+      const [shown, bar, title] = [await drawing.boundingBox(), await page.locator("[data-bar]").boundingBox(), await stepTitle(page, `The ${id}`).boundingBox()];
+      const bottom = (shown?.y ?? NaN) + (shown?.height ?? NaN);
+      expect(shown?.y).toBeGreaterThanOrEqual(0);
+      expect(bottom).toBeLessThan(bar?.y ?? 0);
+      expect(title?.y).toBeGreaterThan(bottom);
+      await expect(page.getByText(/^Drag/).filter({ visible: true })).toHaveCount(0);
+      await boardButton(page, "Back to scenes").press("Enter");
+      expect(await page.evaluate(() => window.scrollY)).toBe(place);
+      expect((await drawing.boundingBox())?.width).toBeCloseTo(before?.width ?? 0, 0);
+      expect((await stepTitle(page, `The ${id}`).boundingBox())?.x).toBeGreaterThan(800);
+    }
+  });
+});
 
 test("a board's own buttons bring a drawing back before its stage changes", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 500 });

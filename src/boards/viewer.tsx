@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { flushSync } from "react-dom";
 import { handDrawn } from "./font";
 import { centre, contains, grow, union, type Box } from "./geometry";
 import type { Colour } from "./palette";
@@ -42,10 +43,21 @@ interface Props {
   onLeft?: (() => void) | undefined;
   /** For a lesson with its own Next, Previous and arrow keys: they move the board, which then does not listen for keys. */
   controls?: Ref<BoardControls>;
-  /** Asked before any move. True when the drawing had to be brought to the screen first, and that was all. */
-  bringBack?: () => boolean;
+  /** The page around a board in a lesson, which keeps it on the screen. */
+  page?: BoardPage;
   /** Told each time one of them changes, for the buttons that show it. */
   onMoved?: (can: BoardMoves) => void;
+}
+
+export interface BoardPage {
+  /** Asked before any move. True when the board had to be brought to the screen first, and that was all. */
+  bringBack: () => boolean;
+  /** Told while the page is still as it was. */
+  onMapOpening: () => void;
+  /** These are told once the page shows the change. */
+  onMapOpened: () => void;
+  onMapClosed: () => void;
+  onStage: () => void;
 }
 
 export interface BoardMoves {
@@ -62,6 +74,8 @@ export interface BoardControls {
   goBack: () => void;
   /** The box the board is drawn in, without its words. */
   drawing: () => HTMLElement | null;
+  /** What the stage, or the whole map, says in words. */
+  words: () => HTMLElement | null;
 }
 
 /** What a board can do before it has said so itself. */
@@ -74,13 +88,14 @@ export const nextLabel = (hasStageLeft: boolean) => (hasStageLeft ? "Next scene"
  * Shows a board stage by stage. Its buttons, a swipe and the left and right arrow keys all move through
  * it the same way. The whole map can be opened at any stage, and goes back to that stage.
  */
-export function BoardViewer({ board, onPassed, onLeft, controls, bringBack, onMoved }: Props) {
+export function BoardViewer({ board, onPassed, onLeft, controls, page, onMoved }: Props) {
   const last = board.stages.length;
   const [stage, setStage] = useState(1);
   const [isMap, setIsMap] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGSVGElement>(null);
   const title = useRef<SVGGElement>(null);
+  const words = useRef<HTMLDivElement>(null);
   /** The camera of a stage would cut the title of the drawing. */
   const [isTitleCut, setTitleCut] = useState(false);
   /** Which new part the learner was last taken to, so that every one gets its turn. */
@@ -96,21 +111,34 @@ export function BoardViewer({ board, onPassed, onLeft, controls, bringBack, onMo
   const map = useMap({ view: scroller, svg: drawing, board, isMap });
 
   function goOn() {
-    if (!canGoOn || bringBack?.()) return;
-    if (hasStageLeft) {
-      setIsMap(false);
-      setStage(stage + 1);
-    } else onPassed?.();
+    if (!canGoOn || page?.bringBack()) return;
+    if (hasStageLeft) show(stage + 1);
+    else onPassed?.();
   }
 
   function goBack() {
     // Leaving to the step before passes over nothing.
     if (!isMap && stage === 1) onLeft?.();
-    else if (bringBack?.()) return;
-    else if (isMap) setIsMap(false);
-    else setStage(stage - 1);
+    else if (!page?.bringBack()) show(isMap ? stage : stage - 1);
   }
-  useImperativeHandle(controls, () => ({ goOn, goBack, drawing: () => scroller.current }));
+
+  /** Leaves the whole map, too. At once, because the page can only be put right around what already shows. */
+  function show(next: number) {
+    flushSync(() => {
+      setIsMap(false);
+      setStage(next);
+    });
+    if (isMap) page?.onMapClosed();
+    if (next !== stage) page?.onStage();
+  }
+
+  function openMap() {
+    page?.onMapOpening();
+    map.reset();
+    flushSync(() => { setIsMap(true); });
+    page?.onMapOpened();
+  }
+  useImperativeHandle(controls, () => ({ goOn, goBack, drawing: () => scroller.current, words: () => words.current }));
   const swipe = useSwipe({ onForward: goOn, onBack: goBack });
 
   useEffect(() => {
@@ -119,7 +147,7 @@ export function BoardViewer({ board, onPassed, onLeft, controls, bringBack, onMo
   }, [canGoBack, canGoOn, hasStageLeft, onMoved]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], [role=slider], [data-scrolls]")) return;
     if (event.key === "ArrowRight" && canGoOn) goOn();
     else if (event.key === "ArrowLeft" && canGoBack) goBack();
@@ -139,7 +167,8 @@ export function BoardViewer({ board, onPassed, onLeft, controls, bringBack, onMo
   }, [usesKeys]);
 
   const current = board.stages[stage - 1];
-  useEffect(() => {
+  // Before the browser paints, so that the drawing has its height when the page is put right around it.
+  useLayoutEffect(() => {
     const [view, svg, heading] = [scroller.current, drawing.current, title.current];
     if (!view || !svg || !heading || !current || isMap) return;
     lastPart.current = 0;
@@ -150,15 +179,16 @@ export function BoardViewer({ board, onPassed, onLeft, controls, bringBack, onMo
       // Scrolling asks again and again; mostly the answer stays the same.
       setHidden((known) => (JSON.stringify(known) === JSON.stringify(next) ? known : next));
     };
-    // Runs when the drawing is first measured, too.
-    const observer = new ResizeObserver(() => {
+    const place = () => {
       svg.style.minWidth = `${board.width * stageScale(view, current)}px`;
       const seen = viewBox(view, svg, board.width);
       const fits = ({ w, h }: Box) => w <= seen.w && h <= seen.h;
       const withTitle = union([boxOf(heading), current.whole]);
       lookAt(view, svg, board.width, centre(fits(withTitle) ? withTitle : fits(current.whole) ? current.whole : current.focus));
       findHidden();
-    });
+    };
+    place();
+    const observer = new ResizeObserver(place);
     observer.observe(view);
     // Its size changes when its font comes.
     observer.observe(heading);
@@ -184,17 +214,17 @@ export function BoardViewer({ board, onPassed, onLeft, controls, bringBack, onMo
   );
 
   return (
-    <section aria-label={`Board: ${board.title}`}>
+    <section aria-label={`Board: ${board.title}`} data-map={isMap || undefined}>
       <div
         ref={scroller}
         role="group"
         aria-label="Drawing"
         tabIndex={0}
-        // The whole map has more to see than its view, so the arrow keys move over it while it has the focus.
-        data-scrolls={(isMap && map.canZoomOut) || undefined}
+        // A map wider than its view: the arrow keys move over it while it has the focus.
+        data-scrolls={(isMap && map.isWider) || undefined}
         {...(isMap ? map.drag : swipe)}
         style={{ height: isMap ? map.viewHeight : undefined }}
-        className={`bg-surface border-line overflow-auto overscroll-x-contain scroll-smooth rounded-xl border ${controls ? "max-h-[50svh]" : "max-h-[60svh] sm:max-h-[72svh]"} ${isMap ? "grid cursor-grab select-none active:cursor-grabbing" : ""}`}
+        className={`bg-surface border-line overflow-auto overscroll-x-contain scroll-smooth rounded-xl border ${controls ? `max-h-[50svh] ${isMap ? "lg:max-h-[max(50svh,100svh-16rem)]" : ""}` : "max-h-[60svh] sm:max-h-[72svh]"} ${isMap ? "grid cursor-grab select-none active:cursor-grabbing" : ""}`}
       >
         <svg
           viewBox={`0 0 ${board.width} ${board.height}`}
@@ -246,30 +276,27 @@ export function BoardViewer({ board, onPassed, onLeft, controls, bringBack, onMo
             </Control>
           </div>
         )}
-        <Control
-          onPress={() => {
-            map.reset();
-            setIsMap(!isMap);
-          }}
-        >
-          {isMap ? "Back to scenes" : "Whole map"}
-        </Control>
-        {hidden && !isMap && (
-          <Control ref={keepFocus} onPress={showHidden}>
-            {hidden.label}
-          </Control>
-        )}
       </div>
-      <p className="text-muted mt-2 text-sm">
-        <span className="pointer-coarse:hidden">{isMap ? "Drag or scroll to move around." : "Use the buttons, or the left and right arrow keys."}</span>
-        <span className="hidden pointer-coarse:inline">{isMap ? "Drag to move around." : "Use the buttons, or swipe the drawing."}</span>
-      </p>
-      <div aria-live="polite" className="mt-3 max-w-[60ch]">
+      <div ref={words} aria-live="polite" className="mt-3 max-w-[60ch]">
         <p className="font-medium">{isMap ? board.goal : current?.title}</p>
         {!isMap && <p>{current?.text}</p>}
         <p id={detailId} className="sr-only">
           {isMap ? board.stages.map(({ detail }) => detail).join(" ") : current?.detail}
         </p>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Control onPress={isMap ? () => { show(stage); } : openMap}>{isMap ? "Back to scenes" : "Whole map"}</Control>
+        {hidden && !isMap && (
+          <Control ref={keepFocus} onPress={showHidden}>
+            {hidden.label}
+          </Control>
+        )}
+        {(!isMap || map.isWider || map.isHigher) && (
+          <p className="text-muted text-sm sm:ml-1">
+            <span className="pointer-coarse:hidden">{isMap ? "Drag or scroll to move around." : "Use the buttons, or the left and right arrow keys."}</span>
+            <span className="hidden pointer-coarse:inline">{isMap ? "Drag to move around." : "Use the buttons, or swipe the drawing."}</span>
+          </p>
+        )}
       </div>
     </section>
   );
