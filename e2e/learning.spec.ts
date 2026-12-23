@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { databaseQuery, expect, learnerTest as test, withVaultFiles } from "./support/test";
+import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
 
 const start = (page: Page) => page.getByRole("link", { name: "Start", exact: true });
 const resume = (page: Page) => page.getByRole("link", { name: "Resume", exact: true });
@@ -21,8 +21,7 @@ test("choose time, start, come back, resume at the same step", async ({ page }) 
   expect((await opened).headers()["x-action-revalidated"]).toBeDefined();
   for (const step of [2, 3]) {
     const answer = saved();
-    await page.getByRole("button", { name: "Next" }).click();
-    await expect(page.getByText(`Step ${step} of 5`)).toBeVisible();
+    await goToStep(page, step);
     // Saving a step does not render the screens again.
     expect((await answer).headers()["x-action-revalidated"]).toBeUndefined();
   }
@@ -38,9 +37,8 @@ test("choose time, start, come back, resume at the same step", async ({ page }) 
 
 test("leaving a lesson and going back to it opens the step that was left", async ({ page }) => {
   await page.goto("/lessons/how-queues-work");
-  await page.getByRole("button", { name: "Next" }).click();
-  await page.getByRole("button", { name: "Next" }).click();
-  await expect(page.getByText("Step 3 of 5")).toBeVisible();
+  await goToStep(page, 2);
+  await goToStep(page, 3);
   // At once, before the last step can have been saved.
   await page.getByRole("link", { name: "Roadmap", exact: true }).click();
   await expect(node(page, "You are here Queues Started, 6 min left")).toBeVisible();
@@ -102,8 +100,7 @@ test("each part session goes on where the last one ended", async ({ page }) => {
 test("at the end of a part session the learner can keep going", async ({ page }) => {
   await page.goto("/lessons/how-queues-work?until=2");
   const next = page.getByRole("button", { name: "Next" });
-  await next.click();
-  await expect(page.getByText("Step 2 of 5")).toBeVisible();
+  await goToStep(page, 2);
   await next.click();
   await expect(page.getByText("This session ends here.")).toBeVisible();
   await page.getByRole("button", { name: "Keep going" }).click();
@@ -116,9 +113,7 @@ test("at the end of a part session the learner can keep going", async ({ page })
 
 test("when only the exercise is left, Today says so and opens it", async ({ page }) => {
   await page.goto("/lessons/how-queues-work");
-  const next = page.getByRole("button", { name: "Next" });
-  for (let step = 2; step <= 5; step++) await next.click();
-  await expect(page.getByText("Step 5 of 5")).toBeVisible();
+  await goToStep(page, 5);
   await page.waitForLoadState("networkidle");
   await page.goto("/");
   await page.getByRole("button", { name: "10 minutes" }).click();
@@ -130,8 +125,7 @@ test("when only the exercise is left, Today says so and opens it", async ({ page
 
 test("the time choice is remembered, and changing it keeps the place", async ({ page }) => {
   await page.goto("/lessons/how-queues-work");
-  await page.getByRole("button", { name: "Next" }).click();
-  await expect(page.getByText("Step 2 of 5")).toBeVisible();
+  await goToStep(page, 2);
   await page.waitForLoadState("networkidle");
   await page.goto("/");
   await page.getByRole("button", { name: "50 minutes" }).click();

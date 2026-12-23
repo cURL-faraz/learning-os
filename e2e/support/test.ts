@@ -42,6 +42,14 @@ export async function withVaultFiles(page: Page, files: Record<string, string>, 
   }
 }
 
+/** Opens a step of a lesson, counted from 1, through the list of steps. */
+export async function goToStep(page: Page, step: number) {
+  const steps = page.getByRole("navigation", { name: "Steps" });
+  await steps.getByRole("button", { name: /^Step \d+ of/ }).click();
+  await steps.getByRole("listitem").nth(step - 1).getByRole("button").click();
+  await base.expect(page.getByText(`Step ${step} of`)).toBeVisible();
+}
+
 /** Replaces the learner with a fresh one and creates their login session, straight in the database. */
 async function logIn(context: BrowserContext, baseURL: string) {
   const client = new Client({ connectionString: process.env["E2E_DATABASE_URL"] });
