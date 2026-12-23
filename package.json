@@ -20,6 +20,7 @@
     "@vercel/functions": "3.12.2",
     "better-auth": "1.7.30",
     "drizzle-orm": "0.45.4",
+    "gpt-tokenizer": "4.1.2",
     "markdown-it": "15.0.3",
     "next": "16.5.1",
     "pg": "8.23.1",
