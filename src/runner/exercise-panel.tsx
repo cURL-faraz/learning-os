@@ -105,6 +105,8 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinishe
     });
     if (runner.current !== current) return;
     if (losesFocus) status.current?.focus();
+    // On a phone it is below the editor, out of view.
+    status.current?.scrollIntoView({ block: "nearest" });
     if (!isStopped) onAttempt?.({ passed: finished.passed, durationMs: finished.durationMs });
   }
 

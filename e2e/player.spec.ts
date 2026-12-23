@@ -381,6 +381,8 @@ test("a place that cannot be saved on the last step is saved by Try again", asyn
     await again.click();
     await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
     await expect(page.getByText("could not be saved")).toHaveCount(0);
+    // The message leaves no empty box behind.
+    await expect(page.locator("[data-bar] [role=status]")).toHaveCSS("padding-top", "0px");
   });
 });
 
@@ -549,6 +551,22 @@ test("an exercise on the last step makes the lesson done right there", async ({ 
     await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
     await expect(mainButtons(page)).toHaveText(["Go to Today"]);
   });
+});
+
+test("on a phone, what a run says shows above the bar without scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto(lesson);
+  await goToStep(page, 4);
+  await expect(page.getByText(/Getting Python ready|Starting Python/)).toBeHidden({ timeout: 30_000 });
+  // Not a real click, before which Playwright may scroll by itself.
+  await page.getByRole("button", { name: "Run tests" }).dispatchEvent("click");
+  await expect(panel(page)).toContainText("Fix this one first");
+  const covered = () =>
+    page.evaluate(() => {
+      const bottom = document.querySelector("section [role=status]")?.getBoundingClientRect().bottom ?? Infinity;
+      return bottom - (document.querySelector("[data-bar]")?.getBoundingClientRect().top ?? 0);
+    });
+  await expect.poll(covered).toBeLessThanOrEqual(0);
 });
 
 for (const width of [375, 1280]) {

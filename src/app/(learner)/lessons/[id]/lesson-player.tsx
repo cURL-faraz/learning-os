@@ -208,27 +208,27 @@ function Messages({ place, isEndGone }: { place: ReturnType<typeof usePlace>; is
     [],
   );
   const what = [unsaved.place && "place", unsaved.work && "progress on the exercise"].filter(Boolean).join(" and your ");
+  const hasChanged = place.hasChanged || isEndGone;
   return (
     <div
       ref={box}
       role="status"
       tabIndex={-1}
-      className="not-empty:border-line flex flex-wrap items-center gap-x-4 gap-y-2 outline-none not-empty:border-t not-empty:py-3"
+      className={`flex items-center gap-4 outline-none ${hasChanged || what ? "border-line border-t py-3" : ""}`}
     >
-      {place.hasChanged || isEndGone ? (
+      {hasChanged && (
         <>
           <span>This lesson has changed.</span>
           <PrimaryButton isQuiet={!isEndGone} onClick={() => { window.location.reload(); }}>Open it again</PrimaryButton>
         </>
-      ) : (
-        what && (
-          <>
-            <span>Your {what} could not be saved.</span>
-            <button ref={keepFocus} type="button" aria-disabled={isTrying} onClick={() => void tryAgain()} className={quiet}>
-              {isTrying ? "Trying again…" : "Try again"}
-            </button>
-          </>
-        )
+      )}
+      {!hasChanged && what !== "" && (
+        <>
+          <span>Your {what} could not be saved.</span>
+          <button ref={keepFocus} type="button" aria-disabled={isTrying} onClick={() => void tryAgain()} className={`${quiet} shrink-0`}>
+            {isTrying ? "Trying again…" : "Try again"}
+          </button>
+        </>
       )}
     </div>
   );

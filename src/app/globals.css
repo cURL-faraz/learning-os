@@ -37,7 +37,7 @@
   :root:has([data-bar]) {
     scroll-padding-bottom: 6rem;
   }
-  :root:has([data-bar] [role="status"]:not(:empty)) {
+  :root:has([data-bar] [role="status"] > *) {
     scroll-padding-bottom: 12rem;
   }
   /* The bar's own buttons always show, so the page need not move for them. */
