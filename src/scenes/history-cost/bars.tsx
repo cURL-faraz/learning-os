@@ -7,6 +7,8 @@ interface Props {
   sent: readonly number[];
   /** What each call would send with long tool results, if that is more. */
   full: readonly number[] | undefined;
+  /** Keeps room for the words about `full`, so that nothing moves under the learner's finger when it comes. */
+  canBeShort: boolean;
   /** The number of tokens at the top of the drawing. */
   top: number;
 }
@@ -17,7 +19,7 @@ const without = "border-edge border border-dashed";
 const columns = "grid grid-cols-20 gap-x-0.5 sm:gap-x-1";
 
 /** One bar for each call, in a place for every call there can be, so that a new one never moves the others. */
-export function Bars({ sent, full, top }: Props) {
+export function Bars({ sent, full, canBeShort, top }: Props) {
   const last = sent.at(-1) ?? 0;
   const height = (amount: number) => `${(amount / top) * 100}%`;
   const label = `${count(sent.length, "bar")}, one for each call. Call 1 sends ${tokens(sent[0] ?? 0)}${sent.length > 1 ? `, call ${sent.length} sends ${inDigits(last)}` : ""}.`;
@@ -49,7 +51,11 @@ export function Bars({ sent, full, top }: Props) {
       <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm">
         <Key look={fresh}>New in this call</Key>
         <Key look={again}>Sent again</Key>
-        {full && <Key look={without}>With long tool results</Key>}
+        {canBeShort && (
+          <Key look={without} isHidden={!full}>
+            With long tool results
+          </Key>
+        )}
       </ul>
       <p className="mt-2">
         Call {sent.length} alone sends {tokens(last)}.
@@ -58,9 +64,9 @@ export function Bars({ sent, full, top }: Props) {
   );
 }
 
-function Key({ look, children }: { look: string; children: string }) {
+function Key({ look, isHidden = false, children }: { look: string; isHidden?: boolean; children: string }) {
   return (
-    <li className="flex items-center gap-2">
+    <li className={`flex items-center gap-2 ${isHidden ? "invisible" : ""}`}>
       <span aria-hidden="true" className={`size-3.5 rounded-sm ${look}`} />
       {children}
     </li>

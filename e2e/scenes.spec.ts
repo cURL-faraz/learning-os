@@ -600,7 +600,10 @@ learnerTest("a growing history shows exact totals, and its sliders work with the
 
   const short = scene.getByRole("checkbox", { name: "Keep tool results short" });
   await expect(scene.getByText("Then a call adds at most 300 tokens.")).toBeVisible();
+  await short.focus();
+  const before = await short.boundingBox();
   await short.press("Space");
+  expect(await short.boundingBox()).toEqual(before);
   await expect(whole).toHaveText("16,500 tokens");
   await expect(once).toHaveText("3,000 tokens");
   await expect(scene.getByText("This saves 38,500 tokens: 16,500 instead of 55,000.")).toBeVisible();
@@ -618,10 +621,16 @@ learnerTest("without a number for short tool results there is no such option", a
 
 learnerTest.describe("with a finger", () => {
   learnerTest.use({ hasTouch: true, viewport: { width: 375, height: 812 } });
-  learnerTest("a drag moves a slider and nothing else", async ({ page }) => {
+  learnerTest("a drag moves a slider and nothing else, and the option stays under the finger", async ({ page }) => {
     await page.goto(sent);
     await goToStep(page, 3);
     const calls = history(page).getByRole("slider", { name: "Number of calls" });
+    const short = history(page).getByRole("checkbox");
+    const placeOf = () => short.evaluate((element) => element.getBoundingClientRect().top + scrollY);
+    const before = await placeOf();
+    await short.check();
+    expect(await placeOf()).toBe(before);
+    await short.uncheck();
     await calls.scrollIntoViewIfNeeded();
     const box = await calls.boundingBox();
     if (!box) throw new Error("The slider is not there.");

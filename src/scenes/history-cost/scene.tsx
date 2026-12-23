@@ -38,20 +38,24 @@ export function HistoryCostScene({ calls: startCalls, tokensPerCall, shortTokens
       <Bars
         sent={cost.sent}
         full={isKeptShort ? full.sent : undefined}
+        canBeShort={shortTokensPerCall !== undefined}
         // Room to grow at first; past it, the scale grows with the bars.
         top={Math.max(limits.calls * tokensPerCall, calls * added)}
       />
       <div className="space-y-3">
-        <Slider name="Number of calls" value={calls} words={inDigits(calls)} min={1} max={limits.calls} step={1} onChange={setCalls} />
-        <Slider
-          name="Tokens each call adds"
-          value={added}
-          words={isKeptShort ? `${inDigits(added)}, kept to ${inDigits(most)}` : inDigits(added)}
-          min={limits.fewestTokens}
-          max={limits.mostTokens}
-          step={limits.tokenStep}
-          onChange={setAdded}
-        />
+        {/* Side by side, the option below them still shows on a small laptop. */}
+        <div className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
+          <Slider name="Number of calls" value={calls} words={inDigits(calls)} min={1} max={limits.calls} step={1} onChange={setCalls} />
+          <Slider
+            name="Tokens each call adds"
+            value={added}
+            words={isKeptShort ? `${inDigits(added)}, kept to ${inDigits(most)}` : inDigits(added)}
+            min={limits.fewestTokens}
+            max={limits.mostTokens}
+            step={limits.tokenStep}
+            onChange={setAdded}
+          />
+        </div>
         {shortTokensPerCall !== undefined && (
           <div>
             <label className="flex min-h-11 cursor-pointer items-center gap-3">
