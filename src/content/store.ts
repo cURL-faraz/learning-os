@@ -34,8 +34,9 @@ function openSource(settings: VaultSettings): ContentSource {
   return settings.kind === "folder" ? folderSource(settings.folder) : githubSource(settings);
 }
 
-async function loadCurrent(): Promise<Current> {
+async function loadCurrent(): Promise<Current | null> {
   const settings = getEnv().vault;
+  if (!settings) return null;
   const source = openSource(settings);
   let row = await readRow(source.name);
   // A folder can change while the app is off, so it is read again at every start.
@@ -111,29 +112,38 @@ async function readSnapshot(source: string): Promise<Snapshot | undefined> {
   return row && { version: row.version, files: new Map(JSON.parse(row.files) as [string, string][]) };
 }
 
-/** Every readable roadmap. Broken ones are in `getContentStatus().problems`; if all are broken this throws. */
+/**
+ * Every readable roadmap. Broken ones are in the status; if all are broken this throws. Without a
+ * vault there are none, and `getContentStatus` gives null.
+ */
 export async function getRoadmaps(): Promise<Roadmap[]> {
-  return (await currentForRequest()).vault.roadmaps();
+  return (await currentForRequest())?.vault.roadmaps() ?? [];
 }
 
 export async function getRoadmap(id: string): Promise<Roadmap | undefined> {
-  return (await currentForRequest()).vault.roadmap(id);
+  return (await currentForRequest())?.vault.roadmap(id);
 }
 
 export async function getLesson(id: string): Promise<Lesson | undefined> {
-  return (await currentForRequest()).vault.lesson(id);
+  return (await currentForRequest())?.vault.lesson(id);
 }
 
 export async function getBoard(id: string): Promise<Board | undefined> {
-  return (await currentForRequest()).vault.board(id);
+  return (await currentForRequest())?.vault.board(id);
 }
 
-export async function getContentStatus(): Promise<ContentStatus> {
-  return (await currentForRequest()).status;
+/** Null when no vault is connected. */
+export async function getContentStatus(): Promise<ContentStatus | null> {
+  return (await currentForRequest())?.status ?? null;
 }
 
-/** Reads the vault again now. If that fails, the last good content stays and `failure` says why. */
-export async function refreshContent(): Promise<ContentStatus> {
-  await refresh(openSource(getEnv().vault));
-  return (await loadCurrent()).status;
+/**
+ * Reads the vault again now. If that fails, the last good content stays and `failure` says why.
+ * Null when no vault is connected.
+ */
+export async function refreshContent(): Promise<ContentStatus | null> {
+  const { vault } = getEnv();
+  if (!vault) return null;
+  await refresh(openSource(vault));
+  return (await loadCurrent())?.status ?? null;
 }

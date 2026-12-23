@@ -36,6 +36,11 @@ beforeEach(async () => {
 
 const titles = async (app: Awaited<ReturnType<typeof newInstance>>) =>
   (await app.getRoadmaps()).map(({ title }) => title);
+const statusOf = async (app: Awaited<ReturnType<typeof newInstance>>) => {
+  const status = await app.getContentStatus();
+  if (!status) throw new Error("no vault");
+  return status;
+};
 const down = { match: "", respond: () => new Response("", { status: 500 }) };
 
 describe("reading", () => {
@@ -59,7 +64,7 @@ describe("reading", () => {
     await expect(app.getLesson("x")).rejects.toThrow(app.ContentError);
     await expect(app.getRoadmap("bad")).rejects.toThrow('Roadmaps/bad.yaml:1 "title" is missing.');
     expect(await titles(app)).toEqual(["Good"]);
-    expect((await app.getContentStatus()).problems.length).toBeGreaterThan(2);
+    expect((await statusOf(app)).problems.length).toBeGreaterThan(2);
   });
 
   test("only broken roadmaps is an error, not an empty list", async () => {
@@ -72,6 +77,18 @@ describe("reading", () => {
     const app = await newInstance({ VAULT_FOLDER: await writeVault(files) });
     expect((await app.getBoard("b"))?.light).toBe(svg);
   });
+});
+
+test("without a vault there is no content, no status and no webhook, and nothing fails", async () => {
+  const app = await newInstance({ VAULT_FOLDER: "" });
+  expect(await app.getRoadmaps()).toEqual([]);
+  expect(await app.getRoadmap("r")).toBeUndefined();
+  expect(await app.getLesson("x")).toBeUndefined();
+  expect(await app.getBoard("b")).toBeUndefined();
+  expect(await app.getContentStatus()).toBeNull();
+  expect(await app.refreshContent()).toBeNull();
+  const push = new Request("http://localhost:3000/api/content/webhook", { method: "POST", body: "{}" });
+  expect((await app.receivePush(push)).status).toBe(404);
 });
 
 describe("refreshing", () => {
@@ -103,22 +120,22 @@ describe("refreshing", () => {
 
   test("a failed refresh keeps the last good content and says why, until one succeeds", async () => {
     const app = await onGitHub();
-    const before = await app.getContentStatus();
+    const before = await statusOf(app);
     expect(before.failure).toBeNull();
     github.push(roadmap("Second"));
     github.failure = down;
     const failed = await app.refreshContent();
     expect(failed).toMatchObject({ version: before.version, refreshedAt: before.refreshedAt });
-    expect(failed.failure).toContain("status 500");
+    expect(failed?.failure).toContain("status 500");
 
     const restarted = await onGitHub();
     expect(await titles(restarted)).toEqual(["First"]);
-    expect((await restarted.getContentStatus()).failure).toContain("status 500");
+    expect((await statusOf(restarted)).failure).toContain("status 500");
     expect(log).toHaveBeenCalledOnce();
     expect(JSON.stringify(log.mock.calls)).not.toContain(FakeGitHub.token);
 
     github.failure = undefined;
-    expect((await restarted.refreshContent()).failure).toBeNull();
+    expect((await restarted.refreshContent())?.failure).toBeNull();
     expect(await titles(restarted)).toEqual(["Second"]);
   });
 

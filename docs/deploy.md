@@ -70,6 +70,28 @@ On the same page, check that **Enable access to System Environment Variables** i
 
 If GitHub says the redirect address does not match, compare the callback URL (step 4) with `BETTER_AUTH_URL`, letter by letter. If the app refuses you, check `ALLOWED_GITHUB_ID`.
 
+## Connect the vault
+
+Do this when your vault is a private GitHub repository. Until then the app runs without lessons and the Roadmap screen says **No vault connected yet**.
+
+1. On GitHub: your picture > **Settings** > **Developer settings** > **Personal access tokens** > **Fine-grained tokens** > **Generate new token**. Under **Repository access** choose **Only select repositories** and pick the vault. Under **Permissions** add **Contents** with **Read-only** access. Copy the token.
+2. Make a secret in a terminal: `openssl rand -hex 32`
+3. In the Vercel project, open **Environment Variables** and add these three for **Production** only. A deployment stops if only some of them are set.
+
+| Name | Value |
+|---|---|
+| `VAULT_REPOSITORY` | The vault as `owner/name` |
+| `VAULT_READ_TOKEN` | The token from step 1 |
+| `VAULT_WEBHOOK_SECRET` | The secret from step 2 |
+
+   Add `VAULT_BRANCH` only if the vault does not use `main`. Do not set `VAULT_FOLDER`; it is for a laptop.
+
+4. Redeploy, as in step 6 above.
+5. In the vault repository: **Settings** > **Webhooks** > **Add webhook**. **Payload URL**: the site address followed by `/api/content/webhook`. **Content type**: `application/json`. **Secret**: the one from step 2. Keep **Just the push event**.
+6. Open the Roadmap screen. It says when the vault was last read and lists anything to fix.
+
+When the token expires, the app keeps the last content it read and says so on the Roadmap screen.
+
 ## What happens on each deployment
 
 - **Only `main` is deployed.** Branches that contain `vercel.json` get no preview: without a login there is nothing to see. The database variables are for Production only, so a preview started by hand cannot reach your data.

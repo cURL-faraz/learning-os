@@ -10,7 +10,7 @@ const pushSchema = z.object({ ref: z.string() });
 /** Answers GitHub's push webhook. Public, so nothing happens before the signature is checked. */
 export async function receivePush(request: Request): Promise<Response> {
   const { vault } = getEnv();
-  if (vault.kind !== "github") return Response.json({ error: "Not found." }, { status: 404 });
+  if (vault?.kind !== "github") return Response.json({ error: "Not found." }, { status: 404 });
 
   const body = await readBody(request);
   if (!body) return Response.json({ error: "The body is too large." }, { status: 413 });
@@ -25,7 +25,9 @@ export async function receivePush(request: Request): Promise<Response> {
 
   // GitHub lists this answer next to the delivery, so it says what happened, without lesson content.
   try {
-    const { version, failure, problems } = await refreshContent();
+    const status = await refreshContent();
+    if (!status) return Response.json({ refreshed: false });
+    const { version, failure, problems } = status;
     if (failure) return Response.json({ error: failure }, { status: 502 });
     return Response.json({ refreshed: true, version, problems: problems.length });
   } catch (error) {
