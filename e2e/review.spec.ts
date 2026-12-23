@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
+import { answerFixtureQuestions, databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
 
 const lesson = "/lessons/how-queues-work";
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
@@ -82,6 +82,7 @@ test("fail, skip, answer wrong, done with a summary, review, answer right, nothi
 
   await page.goto("/review");
   await expect(heading(page)).toHaveText("Nothing to review");
+  await expect(page.getByText("Answers that were “Partly” or “Not yet” come here")).toBeVisible();
   await page.getByRole("link", { name: "Go to Today" }).click();
   await expect(page.getByRole("link", { name: "Go to Review" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Review lesson How does a queue work?" })).toBeVisible();
@@ -115,8 +116,122 @@ test("a question that changed while Review was open says so", async ({ page, con
       await pick(page, "Pick one.", ["old"]);
       await expect(page.getByText("This question has changed.")).toBeVisible();
       await page.getByRole("button", { name: "Open Review again" }).click();
-      // The old answer no longer fits, so the question counts as not answered.
-      await expect(heading(page)).toHaveText("Nothing to review");
+      // The old answer no longer fits, but it was not right, so the question stays, as it is now.
+      await expect(question(page, "Pick one.").getByLabel("new")).toBeVisible();
+      await pick(page, "Pick one.", ["other"]);
+      await expect(page.getByText("Nothing left to review.")).toBeVisible();
     });
   });
+});
+
+test("a visit from Review leaves the place and the lesson to resume as they were", async ({ page }) => {
+  const steps = Array.from({ length: 9 }, (_, index) => `Part ${index + 1}`);
+  const exercise = "```los:exercise\nid: sample-visit\ntitle: A small task\nprompt: Do it.\nstarter: x = 0\ntests: [{ name: works, code: assert x }]\nsolution: x = 1\n```\n";
+  const quiz = "```los:question\nid: sample-visit-question\nkind: single\nprompt: Pick one.\noptions: [this, that]\nanswer: this\nexplanation: E\n```\n";
+  const parts: Record<number, string> = { 1: exercise, 2: quiz };
+  const files = {
+    "Lessons/sample-visit/lesson.md": `---\nid: sample-visit\ntitle: A visited sample\nsummary: S\ntimeBox: 9\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n${steps.map((title, index) => `## ${title}\n\n${parts[index] ?? "Text.\n"}`).join("\n")}`,
+    "Roadmaps/sample-visit-path.yaml": JSON.stringify({
+      id: "sample-visit-path",
+      title: "Sample visit path",
+      layers: [{ id: "one", title: "One", nodes: [{ id: "visited", title: "Visited", lesson: "sample-visit", depth: "job-ready", minutes: 9, difficulty: 1 }] }],
+    }),
+  };
+  await databaseQuery(
+    `insert into lesson_progress (learner_id, lesson_id, trail, touched_at) select id, 'sample-visit', '{${steps.slice(0, 8).join(",")}}', now() - interval '1 day' from learner`,
+  );
+  await databaseQuery("insert into lesson_progress (learner_id, lesson_id, trail, touched_at) select id, 'how-queues-work', '{a}', now() - interval '1 hour' from learner");
+  await databaseQuery("insert into opened_solution (learner_id, lesson_id, exercise_id, before_passing) select id, 'sample-visit', 'sample-visit', true from learner");
+  await databaseQuery(
+    `insert into question_answer (learner_id, lesson_id, question_id, node_ids, response, result) select id, 'sample-visit', 'sample-visit-question', '{}', '["that"]', 'not-yet' from learner`,
+  );
+  const next = page.getByRole("button", { name: "Next", exact: true });
+  const visit = async () => {
+    await page.goto("/review");
+    await page.getByRole("link", { name: "Open step 2: A small task" }).click();
+    await expect(page.getByText("Step 2 of 9")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+  };
+  const today = async () => {
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("link", { name: "Today", exact: true }).click();
+    await expect(heading(page)).toBeVisible();
+  };
+  await withVaultFiles(page, files, async () => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "25 minutes" }).click();
+    await expect(heading(page)).toHaveText("How does a queue work?");
+
+    await visit();
+    await today();
+    await expect(heading(page)).toHaveText("How does a queue work?");
+    await page.goto("/review");
+    await pick(page, "Pick one.", ["this"]);
+    await expect(page.getByText("1 exercise to review.")).toBeVisible();
+    await today();
+    await expect(heading(page)).toHaveText("How does a queue work?");
+    await databaseQuery("delete from lesson_progress where lesson_id = 'how-queues-work'");
+    await page.reload();
+    await expect(heading(page)).toHaveText("A visited sample");
+    await expect(page.getByText("steps 8 to 9 of 9")).toBeVisible();
+
+    // Skipping there and going through steps that were seen before changes nothing either.
+    await visit();
+    await page.getByRole("button", { name: "Skip for now" }).click();
+    await next.click();
+    await next.click();
+    await expect(page.getByText("Step 4 of 9")).toBeVisible();
+    await today();
+    await expect(page.getByText("steps 8 to 9 of 9")).toBeVisible();
+
+    // Once back at the saved place, the place follows the learner again.
+    await visit();
+    for (let step = 3; step <= 8; step++) await next.click();
+    await expect(page.getByText("Step 8 of 9")).toBeVisible();
+    await page.getByRole("button", { name: "Previous", exact: true }).click();
+    await today();
+    await expect(page.getByText("steps 7 to 9 of 9")).toBeVisible();
+
+    // Done lessons are in the order they were done, also when one was opened again later.
+    await databaseQuery("update lesson_progress set done_at = now() - interval '2 days', touched_at = now()");
+    await databaseQuery("insert into lesson_progress (learner_id, lesson_id, trail, touched_at, done_at) select id, 'how-queues-work', '{a}', now() - interval '1 day', now() - interval '1 day' from learner");
+    await page.reload();
+    await expect(page.getByRole("region", { name: "Done lessons" }).getByRole("listitem")).toHaveText([/How does a queue work/, /A visited sample/]);
+  });
+});
+
+test("Review takes in what was still being saved, and leaves the question being answered alone", async ({ page }) => {
+  await databaseQuery(
+    "insert into lesson_progress (learner_id, lesson_id, trail, end_trail, done_at) select id, 'how-queues-work', '{a}', '{a}', now() from learner",
+  );
+  await answerFixtureQuestions();
+  await page.goto(lesson);
+  await goToStep(page, 5);
+  await page.waitForLoadState("networkidle");
+  const { promise: released, resolve: release } = Promise.withResolvers<undefined>();
+  let held = 0;
+  await page.route("**/lessons/**", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    held++;
+    await released;
+    return route.continue();
+  });
+  // Right before, wrong now, and at once to Review.
+  await question(page, "Three people join a queue.").getByRole("button", { name: "Answer again" }).click();
+  await pick(page, "Three people join a queue.", ["The one who came last"]);
+  await expect.poll(() => held).toBe(1);
+  await page.getByRole("link", { name: "Go to Review" }).click();
+  await expect(page.getByText("2 questions to review.")).toBeVisible();
+  const text = question(page, "Why does a queue feel fair?").getByRole("textbox");
+  await text.fill("Being written");
+  // Solved elsewhere meanwhile.
+  await databaseQuery(
+    `insert into question_answer (learner_id, lesson_id, question_id, node_ids, response, result) select id, 'how-queues-work', 'queue-examples', '{}', '["wait", "  go"]', 'got-it' from learner`,
+  );
+  release(undefined);
+  await expect(question(page, "Three people join a queue.")).toBeVisible();
+  await expect(question(page, "Which of these")).toHaveCount(0);
+  await expect(page.getByText("2 questions to review.")).toBeVisible();
+  await expect(text).toHaveValue("Being written");
+  await expect(text).toBeFocused();
 });

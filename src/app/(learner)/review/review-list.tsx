@@ -8,6 +8,7 @@ import { amounts, listOf } from "@/words";
 import { saveAnswer, type AnswerInput } from "../lessons/[id]/actions";
 import type { QuestionView } from "../lessons/[id]/lesson-view";
 import { openQuestion, QuestionCard, type QuestionState } from "../lessons/[id]/question-card";
+import { takeIn } from "./take-in";
 
 export interface ReviewLesson {
   id: string;
@@ -17,10 +18,14 @@ export interface ReviewLesson {
   exercises: { id: string; title: string; step: number; wasSkipped: boolean }[];
 }
 
-/** What was there when Review was opened. A question that is right now stays to be read, but no longer counts. */
+/** A question answered here stays to be read, but no longer counts once it is right. */
 export function ReviewList(props: { lessons: ReviewLesson[] }) {
-  const [lessons] = useState(props.lessons);
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
+  const [{ lessons, from }, setShown] = useState({ lessons: props.lessons, from: props.lessons });
+  // Newer data comes when something the learner did just before was still being saved.
+  if (from !== props.lessons) {
+    setShown({ lessons: takeIn(lessons, props.lessons, (id) => id in questions), from: props.lessons });
+  }
   /** How each question went that was answered here, also while it is being answered once more. */
   const [results, setResults] = useState<Readonly<Record<string, string>>>({});
   const [hasChanged, setChanged] = useState(false);
@@ -32,7 +37,7 @@ export function ReviewList(props: { lessons: ReviewLesson[] }) {
   useEffect(() => () => { void saving.current.then(() => { router.refresh(); }); }, [router]);
 
   const save = async (answer: AnswerInput) => {
-    const sent = saveAnswer(answer);
+    const sent = saveAnswer({ ...answer, isVisit: true });
     saving.current = Promise.allSettled([saving.current, sent]);
     const saved = await sent;
     if (!saved) return null;
@@ -42,6 +47,17 @@ export function ReviewList(props: { lessons: ReviewLesson[] }) {
 
   const questionsLeft = lessons.flatMap((lesson) => lesson.questions).filter(({ id }) => results[id] !== "got-it").length;
   const left = amounts(lessons.flatMap(({ exercises }) => exercises).length, questionsLeft);
+  if (!lessons.length) {
+    return (
+      <>
+        <h1>Nothing to review</h1>
+        <p className="text-muted mt-5 mb-8 max-w-[42ch] text-xl leading-normal">
+          Answers that were “Partly” or “Not yet” come here, and exercises you skipped or whose solution you opened before they passed.
+        </p>
+        <PrimaryLink href="/">Go to Today</PrimaryLink>
+      </>
+    );
+  }
   return (
     <div className="mx-auto max-w-[42rem]">
       <h1>Review</h1>

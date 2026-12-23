@@ -13,10 +13,13 @@ export default async function ReviewPage() {
   const { id } = await requireLearner();
   const items = await getToReview(id);
   if (items === null) {
-    return <Message title="The vault could not be read" text="Your progress is safe. Reading it again often helps." href="/roadmap#vault" link="See what to do" />;
-  }
-  if (!items.length) {
-    return <Message title="Nothing to review" text="Questions you want another go at and exercises you skipped come here." href="/" link="Go to Today" />;
+    return (
+      <>
+        <h1>The vault could not be read</h1>
+        <p className="text-muted mt-5 mb-8 max-w-[38ch] text-xl leading-normal">Your progress is safe. Reading it again often helps.</p>
+        <PrimaryLink href="/roadmap#vault">See what to do</PrimaryLink>
+      </>
+    );
   }
   return <ReviewList lessons={byLesson(items)} />;
 }
@@ -31,14 +34,4 @@ function byLesson(items: ReviewItem[]): ReviewLesson[] {
     else lesson.exercises.push({ id: item.exercise.id, title: item.exercise.title, step: item.step + 1, wasSkipped: item.wasSkipped });
   }
   return [...lessons.values()];
-}
-
-function Message({ title, text, href, link }: { title: string; text: string; href: string; link: string }) {
-  return (
-    <>
-      <h1>{title}</h1>
-      <p className="text-muted mt-5 mb-8 max-w-[38ch] text-xl leading-normal">{text}</p>
-      <PrimaryLink href={href}>{link}</PrimaryLink>
-    </>
-  );
 }
