@@ -120,7 +120,7 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
   await page.getByRole("link", { name: "Go to Today" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("You are up to date");
   await page.getByRole("link", { name: "Roadmap", exact: true }).click();
-  await expect(page.getByRole("listitem").getByRole("button", { name: "Queues Done" })).toBeVisible();
+  await expect(page.getByRole("listitem").getByRole("button", { name: "How does a queue work? Queues · Done" })).toBeVisible();
   expect(errors).toEqual([]);
 
   // The answers are still there.
@@ -1146,4 +1146,21 @@ test("arrow keys on the zoomed drawing of the whole map move over it, and elsewh
   await expect(stage(page, "2 of 2")).toBeVisible();
   // The button went away with the map, and the focus went to the drawing.
   await expect(drawing).toBeFocused();
+});
+
+test("in the list of steps every number stays on one line", async ({ page }) => {
+  const steps = Array.from({ length: 12 }, (_, index) => `## Sample step ${index + 1}\n\nText.\n`).join("\n");
+  await withVaultFiles(page, sample("sample-twelve", steps), async () => {
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      await page.goto("/lessons/sample-twelve");
+      const list = page.getByRole("navigation", { name: "Steps" });
+      await list.getByRole("button", { name: "Step 1 of 12" }).click();
+      const heights = await list.getByRole("listitem").evaluateAll((items) =>
+        items.map((item) => item.querySelector("span")?.getBoundingClientRect().height),
+      );
+      expect(heights).toHaveLength(12);
+      expect(new Set(heights).size, `${width}px: ${heights.join(", ")}`).toBe(1);
+    }
+  });
 });
