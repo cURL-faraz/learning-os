@@ -9,6 +9,7 @@ const stepTitle = (page: Page, name: string) => page.getByRole("heading", { leve
 /** What the eye should go to: at most one at a time. */
 const mainButtons = (page: Page) => page.locator("main").locator("button, a").and(page.locator(".bg-focus"));
 const panel = (page: Page) => page.getByRole("region", { name: "Exercise: Take the next item" });
+const scene = (page: Page) => page.getByRole("region", { name: "Tokenizer" });
 const editor = (page: Page) => page.getByRole("textbox", { name: "Your code" });
 const stage = (page: Page, name: string) => page.getByText(name, { exact: true });
 const rightCode = "def take_next(items):\n    return items[0] if items else None\n";
@@ -58,6 +59,7 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
   await next(page).click();
   await expect(stepTitle(page, "Spaces count")).toBeFocused();
   await expect(page.getByText("in all.")).toHaveCount(0);
+  await expect(page.getByText("o200k_base")).toBeVisible();
   await next(page).click();
   await next(page).click();
 
@@ -297,8 +299,8 @@ test("the arrow keys play every stage of a board on a later step, and go back", 
 for (const way of ["button", "arrow keys"] as const) {
   test(`with the ${way}, a visual out of view is brought back before anything moves`, async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    const scene = '```los:scene\ntype: tokenizer\nprops: { text: "a scene" }\n```\n';
-    const steps = `## Board\n\n${boardBlock}\n${longText}\n## Scene\n\n${longText}\n${scene}\n## Last\n\nText.\n`;
+    const sceneBlock = '```los:scene\ntype: tokenizer\nprops: { text: "a scene" }\n```\n';
+    const steps = `## Board\n\n${boardBlock}\n${longText}\n## Scene\n\n${longText}\n${sceneBlock}\n## Last\n\nText.\n`;
     const goOn = () => (way === "button" ? next(page).click() : page.keyboard.press("ArrowRight"));
     const back = () => (way === "button" ? previous(page).click() : page.keyboard.press("ArrowLeft"));
     const toEnd = () => page.evaluate(() => { window.scrollTo(0, document.body.scrollHeight); });
@@ -323,10 +325,10 @@ for (const way of ["button", "arrow keys"] as const) {
       for (let press = 1; press <= 3; press++) await goOn();
 
       await expect(stepTitle(page, "Scene")).toBeFocused();
-      const shown = page.getByRole("region", { name: "Scene" });
+      const shown = scene(page);
       await expect(shown).not.toBeInViewport();
       await goOn();
-      await expect(shown).toBeInViewport({ ratio: 0.9 });
+      await expect(shown).toBeInViewport({ ratio: 0.5 });
       await expect(stepTitle(page, "Scene")).toBeAttached();
       // Once seen, it does not hold the learner back again.
       await page.evaluate(() => { window.scrollTo(0, 0); });
@@ -364,6 +366,68 @@ test("arrow keys inside a control that uses them never move the lesson", async (
     for (const key of ["ArrowRight", "ArrowLeft", "ArrowLeft"]) await page.keyboard.press(key);
     await expect(stepTitle(page, "Write it yourself")).toBeVisible();
   }
+});
+
+test("arrow keys in the scene's text field and in its focused drawing stay there", async ({ page }) => {
+  await page.goto(lesson);
+  await goToStep(page, 2);
+  await page.getByRole("button", { name: "See how it was cut" }).click();
+  for (const control of [scene(page).getByRole("textbox"), scene(page).getByRole("group", { name: "Drawing" })]) {
+    await control.focus();
+    for (const key of ["ArrowRight", "ArrowLeft", "ArrowLeft"]) {
+      await page.keyboard.press(key);
+      await expect(page.getByText("Step 2 of 5")).toBeVisible();
+    }
+    await expect(control).toBeFocused();
+  }
+  // Its buttons have no use for them.
+  await page.getByRole("button", { name: "Next merge" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByText("Step 3 of 5")).toBeVisible();
+});
+
+test("a scene and its data load only on the step that shows it", async ({ page }) => {
+  // Only the tokenizer's data is a script this large.
+  const large: string[] = [];
+  page.on("response", (response) => {
+    if (!response.url().endsWith(".js")) return;
+    void response.body().then((body) => body.length > 500_000 && large.push(response.url()), () => undefined);
+  });
+  await page.goto(lesson);
+  for (const step of [3, 4, 5, 1]) {
+    await goToStep(page, step);
+    await page.waitForLoadState("networkidle");
+    await expect(scene(page)).toHaveCount(0);
+  }
+  expect(large).toEqual([]);
+  await goToStep(page, 2);
+  await expect(page.getByText("o200k_base")).toBeVisible();
+  await expect.poll(() => large.length).toBe(1);
+  await goToStep(page, 3);
+  await expect(scene(page)).toHaveCount(0);
+});
+
+test("on a phone, a scene that still loads below the text does not count as seen", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const { promise: released, resolve: release } = Promise.withResolvers<undefined>();
+  const steps = `## First\n\nText.\n\n## Scene\n\n${"Words above it.\n\n".repeat(10)}\`\`\`los:scene\ntype: tokenizer\nprops: { text: "a scene" }\n\`\`\`\n\n## Last\n\nText.\n`;
+  await withVaultFiles(page, sample("sample-slow", steps), async () => {
+    await page.goto("/lessons/sample-slow");
+    await page.waitForLoadState("networkidle");
+    await page.route("**/_next/static/**/*.js", async (route) => {
+      await released;
+      await route.continue();
+    });
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByText("Getting the scene…")).toBeInViewport({ ratio: 1 });
+    release(undefined);
+    await expect(page.getByText("o200k_base")).toBeAttached();
+    await expect(scene(page)).not.toBeInViewport({ ratio: 0.4 });
+    await page.keyboard.press("ArrowRight");
+    await expect(scene(page)).toBeInViewport({ ratio: 0.5 });
+    await page.keyboard.press("ArrowRight");
+    await expect(stepTitle(page, "Last")).toBeFocused();
+  });
 });
 
 test("a place that cannot be saved on the last step is saved by Try again", async ({ page }) => {
@@ -446,9 +510,11 @@ test("a lesson that got another step while it was open does not end in nothing",
 test("the bar with Next never covers the control that has the focus", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 500 });
   await page.goto(lesson);
-  for (const step of [1, 4, 5]) {
+  for (const step of [1, 2, 4, 5]) {
     await goToStep(page, step);
     await expect(page.locator(".cm-editor")).toHaveCount(step === 4 ? 1 : 0);
+    // What still loads would push the focused control down.
+    if (step === 2) await expect(page.getByText("o200k_base")).toBeVisible();
     const covered: string[] = [];
     for (let press = 0; press < 25; press++) {
       await page.keyboard.press("Tab");

@@ -1,22 +1,16 @@
-import type { Scene } from "@/content";
+"use client";
 
-/** A stand-in that says what the scene will show. Ticket 11 replaces it. */
+import type { Scene, SceneProps } from "@/content";
+import { registry } from "./registry";
+
+type KnownScene = { [Type in keyof SceneProps]: { type: Type; props: SceneProps[Type] } }[keyof SceneProps];
+
+/** Reading the lesson checked the props against the schema of this type, so only the type is left to look up. */
+const isKnown = (scene: Scene): scene is KnownScene => Object.hasOwn(registry, scene.type);
+
+/** Shows one scene of a lesson. */
 export function SceneView({ scene }: { scene: Scene }) {
-  const { text } = scene.props;
-  return (
-    <section
-      aria-label="Scene"
-      className="border-edge grid min-h-56 content-center gap-3 rounded-xl border border-dashed p-6 sm:p-10"
-    >
-      <p className="text-xl font-semibold">
-        {scene.type === "tokenizer" ? "See this text cut into tokens" : `A scene: ${scene.type}`}
-      </p>
-      {typeof text === "string" && (
-        <p dir="auto" className="bg-surface border-line rounded-lg border px-4 py-3 font-mono break-words whitespace-pre-wrap">
-          {text}
-        </p>
-      )}
-      <p className="text-muted">This scene is not built yet. The lesson works without it.</p>
-    </section>
-  );
+  if (!isKnown(scene)) return <p>This scene cannot be shown: the app does not know the type “{scene.type}”.</p>;
+  const Component = registry[scene.type];
+  return <Component {...scene.props} />;
 }

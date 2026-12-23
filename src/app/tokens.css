@@ -29,4 +29,15 @@
   --color-result-soft: light-dark(#b2f2bb, #14532f);
   --color-agent-soft: light-dark(#fcc2d7, #6b2149);
   --color-store-soft: light-dark(#e9ecef, #2c3a54);
+
+  /* Pieces of text side by side, such as tokens. The colours only tell neighbours apart. Ink goes
+     on the first of each pair; the side is for the faces and edges of a block. */
+  --color-piece-1: light-dark(#cfe2ff, #1c3f75);
+  --color-piece-1-side: light-dark(#6f9fe8, #4f86d9);
+  --color-piece-2: light-dark(#ffe3a6, #5a420c);
+  --color-piece-2-side: light-dark(#d99a1c, #b98a24);
+  --color-piece-3: light-dark(#e4d8ff, #44307a);
+  --color-piece-3-side: light-dark(#a487ea, #8a6bd6);
+  --color-piece-4: light-dark(#bfeee0, #0d4a40);
+  --color-piece-4-side: light-dark(#3fb598, #2a9a80);
 }

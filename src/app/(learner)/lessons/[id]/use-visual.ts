@@ -13,6 +13,9 @@ function isInView(element: HTMLElement): boolean {
   return Math.min(bottom, room) - Math.max(top, 0) >= Math.min(height, room) / 2;
 }
 
+/** A scene that is still loading is only a line of text, and grows when it comes. */
+const hasLoaded = (place: HTMLElement) => place.querySelector("section") !== null;
+
 /** The step's board or scene, so that no stage and no scene passes unseen. */
 export function useVisual(board: RefObject<BoardControls | null>) {
   const place = useRef<HTMLDivElement>(null);
@@ -23,7 +26,7 @@ export function useVisual(board: RefObject<BoardControls | null>) {
     wasSeen.current = false;
     const observer = new IntersectionObserver(
       () => {
-        wasSeen.current ||= isInView(element);
+        wasSeen.current ||= hasLoaded(element) && isInView(element);
       },
       { threshold: Array.from({ length: 21 }, (_, index) => index / 20) },
     );
@@ -41,7 +44,7 @@ export function useVisual(board: RefObject<BoardControls | null>) {
   const bringBack = (): boolean => {
     if (!place.current) return false;
     const drawing = board.current?.drawing();
-    const isHidden = drawing ? !isInView(drawing) : !wasSeen.current;
+    const isHidden = drawing ? !isInView(drawing) : !wasSeen.current && !isInView(place.current);
     const top = drawing?.getBoundingClientRect().top ?? 0;
     // A board that shows only in part, or without its words, is moved up as well.
     if (isHidden || top < 0 || top > window.innerHeight * 0.3) place.current.scrollIntoView({ block: "start" });

@@ -23,8 +23,8 @@ interface Props {
   standing: Standing;
 }
 
-/** These use the arrow keys themselves. */
-const usesArrows = "input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls], pre";
+/** These use the arrow keys themselves. A scene's drawing scrolls with them; a board's moves with the lesson. */
+const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls], pre";
 const quiet =
   "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
 
@@ -113,7 +113,7 @@ export function LessonPlayer(props: Props) {
         );
       case "scene":
         return (
-          <div ref={visual.watch} className="scroll-mt-4">
+          <div ref={visual.watch} data-scene className="scroll-mt-4">
             <SceneView scene={part.scene} />
           </div>
         );
