@@ -210,7 +210,8 @@ for (const width of [375, 1280]) {
   test(`every step fits ${width}px and passes axe in both themes`, async ({ page }) => {
     test.slow();
     await passExercise();
-    await page.setViewportSize({ width, height: 812 });
+    // Tall, because axe skips what the bar with Next covers.
+    await page.setViewportSize({ width, height: 2400 });
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
