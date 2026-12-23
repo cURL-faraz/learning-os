@@ -1,11 +1,15 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { getEnv } from "@/env";
+import { parseJson } from "./json";
 import { ContentSourceError } from "./problems";
 import { refreshContent } from "./store";
 
-const MAX_BODY_BYTES = 1_000_000;
-const pushSchema = z.object({ ref: z.string() });
+// A push with many commits is large. Vercel itself refuses bodies above 4.5 MB.
+const MAX_BODY_BYTES = 4_000_000;
+const RETRY_AFTER_MS = 1_000;
+/** `after` is the commit the branch now points to. */
+const pushSchema = z.object({ ref: z.string(), after: z.string().optional() });
 
 /** Answers GitHub's push webhook. Public, so nothing happens before the signature is checked. */
 export async function receivePush(request: Request): Promise<Response> {
@@ -19,16 +23,21 @@ export async function receivePush(request: Request): Promise<Response> {
   }
 
   if (request.headers.get("x-github-event") !== "push") return Response.json({ refreshed: false });
-  const push = pushSchema.safeParse(parseJson(body)).data;
+  const push = pushSchema.safeParse(parseJson(body.toString("utf8"))).data;
   if (!push) return Response.json({ error: "This is not a push in JSON." }, { status: 400 });
   if (push.ref !== `refs/heads/${vault.branch}`) return Response.json({ refreshed: false });
 
   // GitHub lists this answer next to the delivery, so it says what happened, without lesson content.
   try {
-    const status = await refreshContent();
+    let status = await refreshContent();
+    if (push.after && status?.version !== push.after) {
+      // GitHub can answer with the commit before for a moment after a push.
+      await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS));
+      status = await refreshContent();
+    }
     if (!status) return Response.json({ refreshed: false });
     const { version, failure, problems } = status;
-    if (failure) return Response.json({ error: failure }, { status: 502 });
+    if (failure && version !== push.after) return Response.json({ error: failure }, { status: 502 });
     return Response.json({ refreshed: true, version, problems: problems.length });
   } catch (error) {
     if (!(error instanceof ContentSourceError)) throw error;
@@ -52,12 +61,4 @@ function isSigned(body: Buffer, header: string | null, secret: string): boolean 
   const expected = Buffer.from(`sha256=${createHmac("sha256", secret).update(body).digest("hex")}`);
   const given = Buffer.from(header ?? "");
   return given.byteLength === expected.byteLength && timingSafeEqual(given, expected);
-}
-
-function parseJson(body: Buffer): unknown {
-  try {
-    return JSON.parse(body.toString("utf8"));
-  } catch {
-    return undefined;
-  }
 }

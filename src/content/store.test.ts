@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { inspect } from "node:util";
 import { beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
 import { stubEnv } from "../../tests/support/env";
 import { FakeGitHub, writeVault, type VaultFiles } from "../../tests/support/vault";
@@ -62,9 +63,19 @@ describe("reading", () => {
     const files = { ...roadmap("Good"), "Roadmaps/bad.yaml": "id: bad", "Lessons/x/lesson.md": "oops" };
     const app = await newInstance({ VAULT_FOLDER: await writeVault(files) });
     await expect(app.getLesson("x")).rejects.toThrow(app.ContentError);
-    await expect(app.getRoadmap("bad")).rejects.toThrow('Roadmaps/bad.yaml:1 "title" is missing.');
+    await expect(app.getRoadmap("bad")).rejects.toMatchObject({
+      problems: expect.arrayContaining([expect.objectContaining({ message: '"title" is missing.' })]) as unknown,
+    });
     expect(await titles(app)).toEqual(["Good"]);
     expect((await statusOf(app)).problems.length).toBeGreaterThan(2);
+  });
+
+  test("a content error can be logged: it holds no text from the vault", async () => {
+    const app = await newInstance({ VAULT_FOLDER: await writeVault({ "Roadmaps/bad.yaml": "id: bad\nhidden_word: 1" }) });
+    const error = await app.getRoadmap("bad").catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ message: "Roadmaps/bad.yaml has 3 problems." });
+    expect(inspect(error, { showHidden: true })).not.toContain("hidden_word");
+    expect(JSON.stringify(error)).not.toContain("hidden_word");
   });
 
   test("only broken roadmaps is an error, not an empty list", async () => {
@@ -76,6 +87,18 @@ describe("reading", () => {
     const files = { "Boards/b.board.yaml": "id: b", "Boards/b.light.svg": `<?xml version="1.0"?>\n<!-- x -->${svg}`, "Boards/b.dark.svg": svg };
     const app = await newInstance({ VAULT_FOLDER: await writeVault(files) });
     expect((await app.getBoard("b"))?.light).toBe(svg);
+  });
+
+  test("ids in a board belong to that board and theme, and so do the references to them", async () => {
+    const drawing =
+      '<svg aria-labelledby="t d"><title id="t">T</title><marker id="m"></marker><path id="__next_f" marker-end="url(#m)" data-of="t"></path></svg>';
+    const files = { "Boards/b.board.yaml": "id: b", "Boards/b.light.svg": drawing, "Boards/b.dark.svg": drawing };
+    const app = await newInstance({ VAULT_FOLDER: await writeVault(files) });
+    const read = await app.getBoard("b");
+    expect(read?.light).toBe(
+      '<svg aria-labelledby="b--light--t b--light--d"><title id="b--light--t">T</title><marker id="b--light--m"></marker><path id="b--light--__next_f" marker-end="url(#b--light--m)" data-of="t"></path></svg>',
+    );
+    expect(read?.dark).toBe(read?.light.replaceAll("--light--", "--dark--"));
   });
 });
 
@@ -147,6 +170,58 @@ describe("refreshing", () => {
     expect(await titles(app)).toEqual(["First"]);
   });
 
+  test("a refresh that fails does not undo one that began earlier and finishes later", async () => {
+    const app = await onGitHub();
+    await app.getRoadmaps();
+    github.push(roadmap("Second"));
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let held = false;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const response = await github.fetch(url, init);
+      if (!held && url.includes("/blobs/")) {
+        held = true;
+        await gate;
+      }
+      return response;
+    });
+    const slow = app.refreshContent();
+    await vi.waitUntil(() => held);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    github.failure = down;
+    expect((await app.refreshContent())?.failure).toContain("status 500");
+    release();
+    await slow;
+    expect(await titles(app)).toEqual(["Second"]);
+    // The newest attempt did fail, and stays visible until the next good one.
+    expect((await statusOf(app)).failure).toContain("status 500");
+    github.failure = undefined;
+    expect((await app.refreshContent())?.failure).toBeNull();
+  });
+
+  test("a hostile file reaches no other file, in memory or in the database", async () => {
+    const app = await onGitHub();
+    await app.getRoadmaps();
+    const hostile = `<svg>${"&".repeat(300_000)}</svg>`;
+    github.push({ ...roadmap("Second"), "Boards/b.light.svg": hostile, "Roadmaps/odd.yaml": new Uint8Array([0xff]) });
+    expect((await app.refreshContent())?.failure).toBeNull();
+    for (const open of [() => Promise.resolve(app), onGitHub]) {
+      const instance = await open();
+      expect(await titles(instance)).toEqual(["Second"]);
+      await expect(instance.getBoard("b")).rejects.toThrow(instance.ContentError);
+      await expect(instance.getRoadmap("odd")).rejects.toThrow(instance.ContentError);
+    }
+  });
+
+  test("a stored snapshot that this version cannot use is read again from the source", async () => {
+    await (await onGitHub()).getRoadmaps();
+    const { getDb, vaultSnapshot } = await import("@/db");
+    for (const files of ['[["Roadmaps/r.yaml","old shape"]]', "not JSON"]) {
+      await (await getDb()).update(vaultSnapshot).set({ files });
+      expect(await titles(await onGitHub())).toEqual(["First"]);
+    }
+  });
+
   test("a slow old refresh does not overwrite a newer one", async () => {
     const app = await onGitHub();
     await app.getRoadmaps();
@@ -198,6 +273,32 @@ describe("the push webhook", () => {
     expect(await titles(app)).toEqual(["Second"]);
   });
 
+  test("a large push is read", async () => {
+    const app = await start();
+    const body = JSON.stringify({ ref: "refs/heads/main", commits: ["x".repeat(3_900_000)] });
+    expect((await app.receivePush(push({ body }))).status).toBe(200);
+    expect(await titles(app)).toEqual(["Second"]);
+  });
+
+  test("when GitHub still answers with the commit before, it is asked once more", async () => {
+    const app = await start();
+    const after = github.push(roadmap("Third"));
+    const body = JSON.stringify({ ref: "refs/heads/main", after });
+    let stale = 1;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url.includes("/branches/") && stale-- > 0) {
+        return Response.json({ commit: { sha: "old", commit: { tree: { sha: `tree-${after}` } } } });
+      }
+      return github.fetch(url, init);
+    });
+    expect(await (await app.receivePush(push({ body }))).json()).toMatchObject({ refreshed: true, version: after });
+    const { length } = github.requests;
+    await app.receivePush(push({ body }));
+    expect(github.requests.slice(length).filter((path) => path.includes("/branches/"))).toHaveLength(1);
+    await app.receivePush(push({ body: JSON.stringify({ ref: "refs/heads/main", after: "never" }) }));
+    expect(github.requests.slice(length).filter((path) => path.includes("/branches/"))).toHaveLength(3);
+  });
+
   test.each([
     ["no signature", { signature: null }, 401],
     ["another secret", { signature: sign('{"ref":"refs/heads/main"}', "x".repeat(32)) }, 401],
@@ -207,7 +308,7 @@ describe("the push webhook", () => {
     ["a tag named like the branch", { body: '{"ref":"refs/tags/main"}' }, 200],
     ["another event", { event: "ping" }, 200],
     ["no JSON", { body: "ref=main" }, 400],
-    ["a huge body", { body: "x".repeat(1_000_001) }, 413],
+    ["a huge body", { body: "x".repeat(4_000_001) }, 413],
   ])("%s changes nothing", async (_, options, status) => {
     const app = await start();
     const { length } = github.requests;
