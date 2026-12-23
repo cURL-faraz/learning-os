@@ -1,3 +1,4 @@
+import { count } from "@/words";
 export interface Problem {
   severity: "error" | "warning";
   /** Path inside the vault. */
@@ -99,7 +100,7 @@ export class ContentError extends Error {
 
   constructor(problems: readonly Problem[]) {
     const files = [...new Set(problems.map(({ file }) => file))].join(", ");
-    super(`${files} has ${problems.length} problem${problems.length === 1 ? "" : "s"}.`);
+    super(`${files} has ${count(problems.length, "problem")}.`);
     this.#problems = problems;
   }
 

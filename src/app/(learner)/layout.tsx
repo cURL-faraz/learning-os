@@ -3,7 +3,9 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { logOut, requireLearner } from "@/auth";
 import { parseTheme, THEME_COOKIE, ThemeChoice } from "@/ui";
+import { DayKeeper } from "./day-keeper";
 import { MainNav } from "./main-nav";
+import { getToday } from "./today";
 
 // Layouts do not protect the pages inside them: every page calls the guard as well.
 export default async function LearnerLayout({ children }: { children: ReactNode }) {
@@ -11,6 +13,7 @@ export default async function LearnerLayout({ children }: { children: ReactNode 
   const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
   return (
     <>
+      <DayKeeper day={await getToday()} />
       <a
         href="#main"
         className="bg-surface text-ink fixed top-3 left-3 z-10 -translate-y-20 rounded-lg px-4 py-3 focus:translate-y-0"
