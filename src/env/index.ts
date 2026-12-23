@@ -35,7 +35,45 @@ const schema = z.object({
     .catch(null),
 });
 
-export type Env = z.infer<typeof schema>;
+/** An empty value counts as not set. */
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
+
+const envSchema = schema
+  .extend({
+    VAULT_FOLDER: optional(z.string()),
+    VAULT_REPOSITORY: optional(z.string().regex(/^[\w.-]+\/[\w.-]+$/, "must look like owner/name")),
+    VAULT_BRANCH: optional(z.string().regex(/^[\w./-]+$/, "must be a branch name")),
+    VAULT_READ_TOKEN: optional(z.string().regex(/^\w+$/, "must be one GitHub token")),
+    VAULT_WEBHOOK_SECRET: optional(z.string().min(32, "must be at least 32 characters")),
+  })
+  .transform(({ VAULT_FOLDER, VAULT_REPOSITORY, VAULT_BRANCH, VAULT_READ_TOKEN, VAULT_WEBHOOK_SECRET, ...rest }, ctx) => {
+    const missing = (name: string, message: string) => {
+      ctx.addIssue({ code: "custom", path: [name], message });
+      return z.NEVER;
+    };
+    if (Boolean(VAULT_FOLDER) === Boolean(VAULT_REPOSITORY)) {
+      return missing("VAULT_FOLDER", "set either this or VAULT_REPOSITORY, not both");
+    }
+    if (VAULT_FOLDER) return { ...rest, vault: { kind: "folder" as const, folder: VAULT_FOLDER } };
+    if (!VAULT_REPOSITORY) return z.NEVER;
+    if (!VAULT_READ_TOKEN) return missing("VAULT_READ_TOKEN", "is needed to read VAULT_REPOSITORY");
+    if (!VAULT_WEBHOOK_SECRET) return missing("VAULT_WEBHOOK_SECRET", "is needed with VAULT_REPOSITORY");
+    return {
+      ...rest,
+      vault: {
+        kind: "github" as const,
+        repository: VAULT_REPOSITORY,
+        branch: VAULT_BRANCH ?? "main",
+        token: VAULT_READ_TOKEN,
+        webhookSecret: VAULT_WEBHOOK_SECRET,
+      },
+    };
+  });
+
+export type Env = z.infer<typeof envSchema>;
+/** Where the vault is read from. */
+export type VaultSettings = Env["vault"];
 
 export const isDevelopment = process.env.NODE_ENV === "development";
 
@@ -51,7 +89,7 @@ export function parseDatabaseUrl(value: string): string {
 /** Parsed on first use, not on import, so the build succeeds without secrets. */
 export function getEnv(): Env {
   if (env) return env;
-  const result = schema.safeParse(process.env);
+  const result = envSchema.safeParse(process.env);
   if (!result.success) {
     const problems = result.error.issues.map((issue) => `  ${issue.path.join(".")}: ${issue.message}`);
     throw new Error(`Environment is not valid. See .env.example.\n${problems.join("\n")}`);

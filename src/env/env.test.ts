@@ -16,6 +16,7 @@ test("a complete environment is parsed", async () => {
   expect(await load()).toMatchObject({
     DATABASE_URL: "pglite:memory",
     ALLOWED_GITHUB_ID: "1001",
+    vault: { kind: "folder", folder: "fixtures/vault" },
   });
 });
 
@@ -33,6 +34,10 @@ test.each([
   ["BETTER_AUTH_URL", "not a url"],
   ["GITHUB_CLIENT_ID", ""],
   ["GITHUB_CLIENT_SECRET", undefined],
+  ["VAULT_FOLDER", undefined],
+  ["VAULT_REPOSITORY", "https://github.com/someone/vault"],
+  ["VAULT_READ_TOKEN", "two\nlines"],
+  ["VAULT_WEBHOOK_SECRET", "short"],
 ])("a bad %s is named in the error, without its value", async (name, value) => {
   const error = await load({ [name]: value }).catch((caught: unknown) => caught);
   expect(String(error)).toContain(name);
@@ -67,6 +72,31 @@ test.each([
   ["DATABASE_URL", "postgres://postgres@[::1]/postgres"],
 ])("a protected or local %s is accepted: %s", async (name, value) => {
   expect(await load({ [name]: value })).toHaveProperty(name, value);
+});
+
+const github = {
+  VAULT_FOLDER: "",
+  VAULT_REPOSITORY: "someone/vault",
+  VAULT_READ_TOKEN: "token_1",
+  VAULT_WEBHOOK_SECRET: "s".repeat(32),
+};
+
+test("the vault can be a GitHub repository, on main unless told otherwise", async () => {
+  expect((await load(github)).vault).toEqual({
+    kind: "github",
+    repository: "someone/vault",
+    branch: "main",
+    token: "token_1",
+    webhookSecret: "s".repeat(32),
+  });
+});
+
+test.each([
+  ["VAULT_FOLDER", "fixtures/vault"],
+  ["VAULT_READ_TOKEN", ""],
+  ["VAULT_WEBHOOK_SECRET", ""],
+])("a GitHub vault with %s=%j is refused by name", async (name, value) => {
+  await expect(load({ ...github, [name]: value })).rejects.toThrow(name);
 });
 
 test("importing the module needs no environment, so a build needs no secrets", async () => {

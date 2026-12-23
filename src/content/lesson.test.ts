@@ -1,0 +1,284 @@
+import { readFileSync } from "node:fs";
+import { expect, test } from "vitest";
+import { lessonSchema, parseLesson, type Part } from "./index";
+
+const file = "Lessons/sample/lesson.md";
+const header = `---
+id: sample
+title: Sample
+summary: One sentence.
+timeBox: 10
+difficulty: 1
+outcome: Something you can do.
+sources:
+  - id: handbook
+    title: Handbook
+    kind: book
+---
+`;
+const headerLines = 12;
+const fence = (type: string, yaml: string) => `\`\`\`los:${type}\n${yaml}\n\`\`\`\n`;
+
+function parse(body: string) {
+  return parseLesson(header + body, file);
+}
+function lessonOf(body: string) {
+  const { value, problems } = parse(body);
+  expect(problems).toEqual([]);
+  if (!value) throw new Error("no lesson");
+  return value;
+}
+/** Problems as "line severity message", with lines counted from the end of the header. */
+function report(body: string) {
+  return parse(body).problems.map(
+    ({ line, severity, message }) => `${line - headerLines} ${severity} ${message}`,
+  );
+}
+const htmlOf = (parts: Part[] = []) => parts.map((part) => (part.kind === "text" ? part.html : "")).join("");
+const html = (markdown: string) => htmlOf(lessonOf(`## Step\n\n${markdown}`).steps[0]?.core);
+
+test("the spec's example gives ordered steps with their three layers and blocks", () => {
+  const spec = readFileSync("docs/spec/0001-first-lesson.md", "utf8");
+  const example = /~~~markdown\n([\s\S]*?)\n~~~/.exec(spec)?.[1] ?? "";
+  // The example shortens one address with "…", which is not a usable link.
+  const { value, problems } = parseLesson(
+    example.replace("https://…", "https://example.com"),
+    "Lessons/what-is-a-token/lesson.md",
+  );
+
+  expect(problems).toEqual([]);
+  expect(value).toMatchObject({
+    id: "what-is-a-token",
+    timeBox: 25,
+    steps: [
+      {
+        title: "Step title",
+        core: [{ kind: "text" }, { kind: "board", board: { id: "token-pipeline" } }],
+        underTheHood: { html: '<p dir="auto">Folded text. Reading time is computed.</p>\n', readingMinutes: 1 },
+        sources: [{ source: { id: "hands-on-llms", kind: "book" }, detail: "chapter 2, p. 38" }],
+      },
+      {
+        title: "Another step",
+        core: [{ kind: "scene", scene: { type: "tokenizer", props: { text: "unbelievable" } } }],
+        underTheHood: null,
+        sources: [],
+      },
+      { title: "Write it yourself", core: [{ kind: "exercise", exercise: { id: "merge-pair" } }] },
+    ],
+  });
+});
+
+test("the fixture lesson uses every block, and its result fits the public schema", () => {
+  const path = "Lessons/how-queues-work/lesson.md";
+  const { value, problems } = parseLesson(readFileSync(`fixtures/vault/${path}`, "utf8"), path);
+  expect(problems).toEqual([]);
+  expect(lessonSchema.parse(value)).toEqual(value);
+  const parts = value?.steps.flatMap((step) => step.core) ?? [];
+  expect(new Set(parts.map((part) => part.kind))).toEqual(
+    new Set(["text", "board", "scene", "exercise", "question"]),
+  );
+  // Text around a block stays in the written order.
+  expect(value?.steps[1]?.core.map((part) => part.kind)).toEqual(["text", "scene", "text"]);
+});
+
+test("spaces in scene text, options, answers and code are kept exactly", () => {
+  const body = `## Step
+
+Compare \` token\` and \`a  b\`.
+
+${fence("scene", 'type: tokenizer\nprops: { text: "  a  b " }')}
+${fence(
+  "exercise",
+  `id: e
+title: E
+prompt: P
+starter: |
+  def f():
+      return  1
+tests:
+  - name: n
+    code: |
+      if True:
+          assert f() == 1
+solution: |
+  x = "  "`,
+)}
+${fence("question", 'id: q\nkind: single\nprompt: P\noptions: ["  return x", "return x"]\nanswer: "  return x"\nexplanation: E\nnodes: []')}`;
+  const [text, scene, exercise, question] = lessonOf(body).steps[0]?.core ?? [];
+  expect(text).toMatchObject({
+    html: '<p dir="auto">Compare <code dir="auto"> token</code> and <code dir="auto">a  b</code>.</p>\n',
+  });
+  expect(scene).toMatchObject({ scene: { props: { text: "  a  b " } } });
+  expect(exercise).toMatchObject({
+    exercise: {
+      starter: "def f():\n    return  1\n",
+      tests: [{ code: "if True:\n    assert f() == 1\n" }],
+      hints: [],
+      solution: 'x = "  "\n',
+    },
+  });
+  expect(question).toMatchObject({ question: { options: ["  return x", "return x"], answer: "  return x" } });
+});
+
+test("Windows line endings and a byte order mark change nothing", () => {
+  const text = `${header}## Step\n\nText.\n\n${fence("scene", "type: tokenizer\nprops:\n  text: a")}`;
+  const windows = `\uFEFF${text.replaceAll("\n", "\r\n")}`;
+  expect(parseLesson(windows, file)).toEqual(parseLesson(text, file));
+});
+
+test("Markdown gives tables, code blocks and a direction for each block", () => {
+  expect(html("| a |\n|---|\n| سلام |")).toContain('<td dir="auto">سلام</td>');
+  expect(html("```python\nx  < 1\n```")).toBe(
+    '<pre dir="ltr"><code class="language-python">x  &lt; 1\n</code></pre>\n',
+  );
+  expect(html("- سلام\n\n  Second")).toBe(
+    '<ul>\n<li dir="auto">\n<p>سلام</p>\n<p dir="auto">Second</p>\n</li>\n</ul>\n',
+  );
+  expect(html("### Smaller heading\n\n[docs](https://example.com/a)")).toBe(
+    '<h3 dir="auto">Smaller heading</h3>\n<p dir="auto"><a href="https://example.com/a" target="_blank" rel="noopener noreferrer">docs</a></p>\n',
+  );
+});
+
+test("raw HTML is shown as text, with a warning", () => {
+  const { value, problems } = parse('## Step\n\n<img src=x onerror="alert(1)">\n\nfine: `<b>` and 1 < 2');
+  expect(problems).toMatchObject([{ severity: "warning", line: headerLines + 3 }]);
+  expect(htmlOf(value?.steps[0]?.core)).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+});
+
+test.each([
+  "[x](javascript:alert(1))",
+  "[x](JaVaScRiPt:alert(1))",
+  "[x](java&#115;cript:alert(1))",
+  "[x](data:text/html,hi)",
+  "[x](//example.com)",
+  "[x](../../etc/passwd)",
+  "<javascript:alert(1)>",
+  "[x][y]\n\n[y]: javascript:alert(1)",
+  "![x](../secret.png)",
+  "![x](https://example.com/a.png)",
+])("%s is refused", (markdown) => {
+  const { value, problems } = parse(`## Step\n\n${markdown}`);
+  expect(value).toBeUndefined();
+  expect(problems.filter(({ severity }) => severity === "error")).toHaveLength(1);
+  expect(problems[0]?.line).toBeGreaterThan(headerLines);
+});
+
+test("a file reports all its errors at once, each with its line and a fix", () => {
+  const text = `---
+id: other
+title: 2024
+timeBox: 0
+difficulty: 4
+colour: red
+outcome: O
+sources:
+  - id: Bad Id
+    title: T
+    kind: blog
+    url: javascript:alert(1)
+---
+
+## Step
+
+${fence("exercise", "id: e\ntitle: T\nprompt: P\nstarter: ''\ntests:\n  - name: n\nsolution: S")}
+${fence("question", 'id: q\nkind: single\nprompt: P\noptions: ["a", "a"]\nanswer: b\nnodes: []')}
+${fence("scene", "type: tokenizer\nprops: { txt: a }")}
+${fence("widget", "id: x")}`;
+  const { value, problems } = parseLesson(text, file);
+  expect(value).toBeUndefined();
+  expect(problems.every((problem) => problem.file === file && problem.fix.length > 5)).toBe(true);
+  expect(problems.map(({ line, message }) => `${line} ${message}`)).toEqual([
+    '1 "summary" is missing.',
+    '2 The id "other" does not match the name "sample".',
+    '3 "title" must be text.',
+    '4 "timeBox" is too small.',
+    '5 "difficulty" is too big.',
+    '6 Unknown field "colour".',
+    '9 "id" must be an id: small letters, digits and single dashes.',
+    '11 "kind" has an unknown value.',
+    '12 "url" must be a full https:// address.',
+    '23 "code" is missing.',
+    '27 "explanation" is missing.',
+    '31 Option "a" is there twice.',
+    '32 The answer "b" is not one of the options.',
+    '38 "text" is missing.',
+    '38 Unknown field "txt".',
+    '41 Unknown block "los:widget".',
+  ]);
+});
+
+test("broken YAML points at its own line", () => {
+  expect(report(`## Step\n\n${fence("board", "id: a\nid: b")}`)).toEqual([
+    "5 error This is not valid YAML: Map keys must be unique.",
+  ]);
+});
+
+test.each([
+  ["single", "[a]", "must be text"],
+  ["multiple", "a", "must be a list"],
+  ["multiple", "[a, a]", "is there twice"],
+  ["multiple", "[a, c]", "is not one of the options"],
+  ["essay", "a", "unknown value"],
+])("a %s question with answer %s is refused: %s", (kind, answer, message) => {
+  const yaml = `id: q\nkind: ${kind}\nprompt: P\noptions: [a, b]\nanswer: ${answer}\nexplanation: E\nnodes: []`;
+  expect(report(`## Step\n\n${fence("question", yaml)}`)).toEqual([expect.stringContaining(message)]);
+});
+
+test("a source line must name a source from the header", () => {
+  expect(report("## Step\n\nText.\n\n### Source\n\n- handbook, p. 1\n- novel, p. 2\n\nLoose text.")).toEqual([
+    '8 error Unknown source "novel".',
+    "10 error This is not a source line.",
+  ]);
+});
+
+test("a source keeps the markup of its detail", () => {
+  const step = lessonOf("## Step\n\n### Source\n\n- handbook, README and `a_b` (*new*)\n- handbook").steps[0];
+  expect(step?.sources.map(({ detail }) => detail)).toEqual([
+    'README and <code dir="auto">a_b</code> (<em>new</em>)',
+    "",
+  ]);
+});
+
+test.each([
+  ["Intro.\n\n## Step\n\nText.", ["1 error There is text before the first step."]],
+  ["", ["-11 error The lesson has no steps."]],
+  ["## Step", ['1 error The step "Step" is empty.']],
+  ["# Title\n\n## Step\n\nText.", ["1 error A # heading has no place in a lesson."]],
+  ["## Step\n\nText.\n\n### Sources\n\n- handbook", ['5 error "Sources" looks like a reserved heading.']],
+  ["## Step\n\nText.\n\n### Under the hood", ['5 error "Under the hood" is empty in "Step".']],
+  [
+    `## Step\n\n${fence("board", "id: a")}\n${fence("board", "id: b")}`,
+    ['7 error "Step" has more than one board or scene.'],
+  ],
+  [`## Step\n\nText.\n\n- item\n\n  ${fence("board", "id: a").replaceAll("\n", "\n  ")}`, [
+    "7 error A los: block cannot be inside a list or a quote.",
+  ]],
+  [`## Step\n\nText.\n\n### Under the hood\n\nMore.\n\n${fence("board", "id: a")}`, [
+    '9 error A los: block cannot be under "Under the hood".',
+  ]],
+  ["## Step\n\n```python\nx = 1\n\n## Lost step", ["3 error This block is never closed."]],
+])("structure: %j", (body, expected) => {
+  expect(report(body)).toEqual(expected);
+});
+
+test("core text over 90 words is a warning; blocks and Under the hood do not count", () => {
+  const words = (count: number) => Array.from({ length: count }, () => "word").join(" ");
+  const step = (count: number) =>
+    `## Step\n\n${words(count)}\n\n${fence("scene", `type: tokenizer\nprops: { text: "${words(50)}" }`)}\n### Under the hood\n\n${words(401)}`;
+  expect(lessonOf(step(90)).steps[0]?.underTheHood?.readingMinutes).toBe(3);
+  const { value, problems } = parse(step(91));
+  expect(value).toBeDefined();
+  expect(problems).toMatchObject([{ severity: "warning", line: headerLines + 1 }]);
+});
+
+test("exercise and question ids are unique in a lesson", () => {
+  const question = (id: string) =>
+    fence("question", `id: ${id}\nkind: short\nprompt: P\nanswer: A\nexplanation: E\nnodes: []`);
+  expect(report(`## Step\n\n${question("q")}\n${question("q")}`)).toEqual([
+    '13 error The question id "q" is there twice.',
+  ]);
+});
+
+test("a file without a header still reports its other problems", () => {
+  expect(parseLesson("## Step\n\nText.\n\n# Oops", file).problems.map(({ line }) => line)).toEqual([1, 5]);
+});
