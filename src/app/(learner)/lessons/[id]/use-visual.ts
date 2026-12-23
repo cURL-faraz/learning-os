@@ -13,11 +13,32 @@ function isInView(element: HTMLElement): boolean {
   return Math.min(bottom, room) - Math.max(top, 0) >= Math.min(height, room) / 2;
 }
 
-/** Whether the page can scroll to bring it to the top. A screen may be too low for all of it, and must not hold the learner. */
-function canComeUp(element: HTMLElement): boolean {
+/** How far the page can scroll towards a place, measured from where it is now. */
+function reachable(by: number): number {
   const { scrollHeight, clientHeight } = document.documentElement;
-  const wanted = window.scrollY + element.getBoundingClientRect().top - parseFloat(getComputedStyle(element).scrollMarginTop);
-  return Math.abs(Math.min(Math.max(wanted, 0), scrollHeight - clientHeight) - window.scrollY) > 1;
+  return Math.min(Math.max(window.scrollY + by, 0), scrollHeight - clientHeight) - window.scrollY;
+}
+
+interface Shown {
+  drawing: HTMLElement;
+  words: HTMLElement;
+}
+
+/** The drawing is off the screen, or the words of its stage are behind the bar. */
+const isHidden = ({ drawing, words }: Shown) => !isInView(drawing) || words.getBoundingClientRect().bottom > barTop() + 1;
+
+/** As on a phone held sideways: the drawing and its words cannot both show whole. */
+const isScreenTooLow = ({ drawing, words }: Shown) => words.getBoundingClientRect().bottom - drawing.getBoundingClientRect().top > barTop();
+
+/**
+ * How far to scroll so that the board starts at the top. Where its words would then be behind the bar,
+ * they end at the bar instead, and the top of the drawing goes off the screen.
+ */
+function wayTo(place: HTMLElement, { words }: Shown): number {
+  const toStart = place.getBoundingClientRect().top - parseFloat(getComputedStyle(place).scrollMarginTop);
+  const { top, bottom } = words.getBoundingClientRect();
+  // Words higher than the screen show their beginning.
+  return reachable(Math.max(toStart, Math.min(bottom - barTop(), top)));
 }
 
 const bringUp = (element: HTMLElement) => { element.scrollIntoView({ block: "start", behavior: "instant" }); };
@@ -28,6 +49,8 @@ export function useVisual(board: RefObject<BoardControls | null>) {
   /** False while a scene still loads: there is nothing to see yet, and it grows when it comes. */
   const isReady = useRef(false);
   const wasSeen = useRef(false);
+  /** A press has already found the board on the screen, or brought it there. */
+  const wasBoardShown = useRef(false);
   /** The next press only brings the board to the screen, and the bar's button says so. */
   const [isBoardAway, setBoardAway] = useState(false);
   /** Where the learner was before the whole map took the lesson's width. */
@@ -41,18 +64,31 @@ export function useVisual(board: RefObject<BoardControls | null>) {
     noteSeen();
   }, [noteSeen]);
 
-  /** The drawing is off the screen, or the words of its stage are behind the bar. */
-  const isAway = useCallback((): boolean => {
+  const shown = useCallback((): Shown | undefined => {
     const [drawing, words] = [board.current?.drawing(), board.current?.words()];
-    if (!place.current || !drawing || !words) return false;
-    const isHidden = !isInView(drawing) || words.getBoundingClientRect().bottom > barTop() + 1;
-    return isHidden && canComeUp(place.current);
+    return drawing && words ? { drawing, words } : undefined;
   }, [board]);
+
+  /** Whether the next press has to bring the board back first. */
+  const isAway = useCallback((): boolean => {
+    const parts = shown();
+    if (!place.current || !parts || !isHidden(parts)) return false;
+    // There the learner has to scroll to see all of a stage. Each new one is brought to the screen anyway.
+    if (wasBoardShown.current && isScreenTooLow(parts)) return false;
+    // What cannot be brought any further must not hold the learner.
+    return Math.abs(wayTo(place.current, parts)) > 1;
+  }, [shown]);
+
+  const showBoard = useCallback(() => {
+    const parts = shown();
+    if (place.current && parts) window.scrollBy({ top: wayTo(place.current, parts), behavior: "instant" });
+  }, [shown]);
 
   const watch = useCallback((element: HTMLDivElement) => {
     place.current = element;
     isReady.current = false;
     wasSeen.current = false;
+    wasBoardShown.current = false;
     placeBeforeMap.current = undefined;
     const observer = new IntersectionObserver(noteSeen, { threshold: Array.from({ length: 21 }, (_, index) => index / 20) });
     observer.observe(element);
@@ -79,11 +115,17 @@ export function useVisual(board: RefObject<BoardControls | null>) {
    */
   const bringBack = useCallback((): boolean => {
     if (!place.current) return false;
-    const isHidden = board.current ? isAway() : !wasSeen.current && !isInView(place.current);
-    if (isHidden) bringUp(place.current);
+    if (board.current) {
+      const wasAway = isAway();
+      if (wasAway) showBoard();
+      wasBoardShown.current = true;
+      return wasAway;
+    }
+    const isUnseen = !wasSeen.current && !isInView(place.current);
+    if (isUnseen) bringUp(place.current);
     wasSeen.current ||= isReady.current;
-    return isHidden;
-  }, [board, isAway]);
+    return isUnseen;
+  }, [board, isAway, showBoard]);
 
   /** What a board asks of the page around it. */
   const page = useMemo((): BoardPage => ({
@@ -100,10 +142,10 @@ export function useVisual(board: RefObject<BoardControls | null>) {
       placeBeforeMap.current = undefined;
     },
     onStage: () => {
-      const top = board.current?.drawing()?.getBoundingClientRect().top ?? 0;
-      if (place.current && (isAway() || top < 0)) bringUp(place.current);
+      const parts = shown();
+      if (parts && (isHidden(parts) || parts.drawing.getBoundingClientRect().top < 0)) showBoard();
     },
-  }), [board, bringBack, isAway]);
+  }), [bringBack, shown, showBoard]);
 
   return { watch, onReady, bringBack, page, isBoardAway };
 }
