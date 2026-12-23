@@ -136,6 +136,16 @@ describe("section names without a mark of their own", () => {
     expect(shape(input)).toEqual(sections);
   });
 
+  test.each([
+    ["with a colon", "# Garden\n\n**Week 1 - Soil basics:**\n- Clay\n\n**Week 2 - Water basics:**\n- Rain", [["Week 1 - Soil basics:", "Clay"], ["Week 2 - Water basics:", "Rain"]]],
+    ["with a description", "# Garden\n\n**Week 1: Soil**\nLearn what soil is made of.\n- Clay\n\n**Week 2: Water**\nLearn when to water.\n- Rain", [["Week 1: Soil", "Clay"], ["Week 2: Water", "Rain"]]],
+    ["far above its list", "# Garden\n\n**Week 1: Soil**\n\n\n- Clay\n\n**Week 2: Water**\n\n\n- Rain", [["Week 1: Soil", "Clay"], ["Week 2: Water", "Rain"]]],
+    ["without a list", "# Garden\n\n**Week 1: Soil**\n- Clay\n\n**Week 2: Exam**", [["Week 1: Soil", "Clay"], "Week 2: Exam"]],
+    ["but not a sentence", "# Garden\n## Soil\n- Clay\n\n**Water it daily.**\n- Sand", [["Soil", "Clay", "Sand"]]],
+  ])("a line that is bold as a whole is a name: %s", (_, input, sections) => {
+    expect(shape(input)).toEqual(sections);
+  });
+
   test("a bold line holds its list, and its number is read inside the marks", () => {
     const tree = parseTree("# Garden\n## **Phase 1**\n\n**1. Soil basics** (40%)\n- **Clay** holds water\n\n**2. Water**\n- Rain\n## Phase 2\n1. **Seeds**");
     expect(tree.outline.layers.map(shapeOf)).toEqual([

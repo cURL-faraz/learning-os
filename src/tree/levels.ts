@@ -21,15 +21,16 @@ function rowBelow(rows: readonly Row[], index: number, texts: readonly string[])
   return isClose ? next.content : undefined;
 }
 
-/** In Markdown with headings: the lines without a mark that name the list below them. The rest is prose. */
+/** In Markdown with headings: the bold lines, and the plain ones that name the list right below them. The rest is prose. */
 export function namedLists(rows: readonly Row[], texts: readonly string[]): Set<Row> {
   return new Set(
     rows.filter(({ line, content }, index) => {
       if (!isUnnumbered(content) || columnOf(content) !== 0) return false;
       if (!isPlain(content)) return true;
-      const below = rowBelow(rows, index, texts);
-      if (!below || !isListed(below) || isSentence(content.title) || isIntroduction(content.title)) return false;
+      if (isSentence(content.title)) return false;
       if (isBold(content)) return true;
+      const below = rowBelow(rows, index, texts);
+      if (!below || !isListed(below) || isIntroduction(content.title)) return false;
       // The second line of a paragraph is no name, and "2." goes on with the list above.
       const before = rows[index - 1];
       const isInParagraph = before?.line === line - 1 && isPlain(before.content);
