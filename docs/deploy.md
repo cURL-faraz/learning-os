@@ -11,7 +11,7 @@ Keep a private note open for the values you collect. Never put them in this repo
 1. Log in to [vercel.com](https://vercel.com) with GitHub and open [vercel.com/new](https://vercel.com/new).
 2. Select this repository. If it is not listed, let the Vercel GitHub App see it first.
 3. Keep every setting as it is, add no variables, and select **Deploy**.
-4. **This first deployment fails, and should.** Its log lists the variables that are still missing.
+4. **This first deployment fails, and should.** Its log lists the variables that are still missing, or says that `VERCEL_ENV` is missing. Step 5 covers both.
 
 ## 2. Note the site address
 
@@ -24,10 +24,10 @@ Do not use the longer address of a single deployment: it changes every time.
 ## 3. Add the database
 
 1. Open [vercel.com/marketplace/neon](https://vercel.com/marketplace/neon) and select **Install**.
-2. Choose **Create New Neon Account**, then your team.
-3. Under **Configuration and Plan**: pick the region nearest to Washington, D.C., where Vercel runs the app by default. Turn **Auth** off (the app has its own login). Choose the free plan. (*)
+2. Choose **Create New Neon Account**, then your team. Select **Continue** whenever the screen offers it.
+3. Under **Configuration and Plan**: pick the region in **US East (N. Virginia / Washington, D.C.)**, where Vercel runs the app by default. Turn **Auth** off (the app has its own login). Choose the free plan. (*)
 4. Select **Create**, then **Continue**.
-5. On **Connect a Project**, choose this project. Under **Environments**, keep **Production** and clear **Preview**. Leave **Custom Prefix** empty. Leave both boxes under **Create database branch for deployment** clear.
+5. On **Connect a Project**, choose this project. Under **Environments**, keep **Production**, clear **Preview**, and do not add **Development**. Leave **Sensitive** on if it is shown. Leave **Custom Prefix** empty. Leave both boxes under **Create database branch for deployment** clear.
 6. Select **Connect**.
 
 This sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for you. Do not copy or edit them.
@@ -72,7 +72,7 @@ If GitHub says the redirect address does not match, compare the callback URL (st
 
 ## What happens on each deployment
 
-- **Only `main` is deployed.** Other branches get no preview: without a login there is nothing to see. The database variables are for Production only, so a preview started by hand cannot reach your data.
+- **Only `main` is deployed.** Branches that contain `vercel.json` get no preview: without a login there is nothing to see. The database variables are for Production only, so a preview started by hand cannot reach your data.
 - **Before the build**, `scripts/prepare-deployment.ts` checks every variable, then applies new database migrations through the direct address. If either fails, the build stops and the version that was live stays live.
 - **A migration that fails** is undone completely, together with any others in the same deployment. Fix it on `main` and push.
 - **If migrations succeed but the build then fails**, the old version runs on the new tables. That is why migrations only add things ([ADR 5](adr/0005-database.md)).
