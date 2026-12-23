@@ -90,7 +90,57 @@ const productionSchema = schema.extend({
     .regex(numericId, "must be only the numeric id at https://api.github.com/users/<name>"),
 });
 
-export type Env = z.infer<typeof schema>;
+/** An empty value counts as not set. */
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
+
+const vaultSchema = z
+  .object({
+    VAULT_FOLDER: optional(z.string()),
+    VAULT_REPOSITORY: optional(z.string().regex(/^[\w.-]+\/[\w.-]+$/, "must look like owner/name")),
+    VAULT_BRANCH: optional(z.string().regex(/^[\w./-]+$/, "must be a branch name")),
+    VAULT_READ_TOKEN: optional(z.string().regex(/^\w+$/, "must be one GitHub token")),
+    VAULT_WEBHOOK_SECRET: optional(z.string().min(32, "must be at least 32 characters")),
+  })
+  .transform(({ VAULT_FOLDER, VAULT_REPOSITORY, VAULT_BRANCH, VAULT_READ_TOKEN, VAULT_WEBHOOK_SECRET }, ctx) => {
+    const refuse = (name: string, message: string) => {
+      ctx.addIssue({ code: "custom", path: [name], message });
+      return z.NEVER;
+    };
+    if (VAULT_FOLDER && VAULT_REPOSITORY) {
+      return refuse("VAULT_FOLDER", "is set together with VAULT_REPOSITORY. Remove one of the two");
+    }
+    if (VAULT_FOLDER) return { kind: "folder" as const, folder: VAULT_FOLDER };
+    if (!VAULT_REPOSITORY) {
+      if (!VAULT_READ_TOKEN && !VAULT_WEBHOOK_SECRET) return null;
+      return refuse("VAULT_REPOSITORY", "is missing, but the token or secret that belongs to it is set");
+    }
+    if (!VAULT_READ_TOKEN) return refuse("VAULT_READ_TOKEN", "is missing. VAULT_REPOSITORY cannot be read without it");
+    if (!VAULT_WEBHOOK_SECRET) {
+      return refuse("VAULT_WEBHOOK_SECRET", "is missing. VAULT_REPOSITORY needs it. Make one with: openssl rand -hex 32");
+    }
+    return {
+      kind: "github" as const,
+      repository: VAULT_REPOSITORY,
+      branch: VAULT_BRANCH ?? "main",
+      token: VAULT_READ_TOKEN,
+      webhookSecret: VAULT_WEBHOOK_SECRET,
+    };
+  });
+
+/** Where the vault is read from. */
+export type VaultSettings = NonNullable<z.infer<typeof vaultSchema>>;
+/** `vault` is null until one is connected; everything else works without it. */
+export type Env = z.infer<typeof schema> & { vault: VaultSettings | null };
+
+/** Parses the variables of `base` and of the vault, and names every bad one in a single error. */
+function parse<T>(base: z.ZodType<T>, values: NodeJS.ProcessEnv, failure: string) {
+  const settings = base.safeParse(values);
+  const vault = vaultSchema.safeParse(values);
+  if (settings.success && vault.success) return { ...settings.data, vault: vault.data };
+  const issues = [...(settings.error?.issues ?? []), ...(vault.error?.issues ?? [])];
+  throw new Error(`${failure}\n${issues.map(({ path, message }) => `  ${path.join(".")}: ${message}`).join("\n")}`);
+}
 
 export const isDevelopment = process.env.NODE_ENV === "development";
 
@@ -103,33 +153,27 @@ export function parseDatabaseUrl(value: string): string {
   throw new Error(`DATABASE_URL ${result.error.issues.map(({ message }) => message).join(", ")}`);
 }
 
-const describe = ({ issues }: z.ZodError) =>
-  issues.map(({ path, message }) => `  ${path.join(".")}: ${message}`).join("\n");
-
 /**
  * For the production build: checks every variable, so that a bad one stops the deployment and is named
  * in its log. Returns the address to migrate through.
  */
 export function checkProductionEnv(): { migrationUrl: string } {
-  const result = productionSchema.safeParse({
+  const values = {
     ...process.env,
     // Neon's integration sets both. Any other Postgres may have a single, direct address.
     DATABASE_URL_UNPOOLED: process.env["DATABASE_URL_UNPOOLED"] ?? process.env["DATABASE_URL"],
-  });
-  if (!result.success) throw new Error(`The production environment is not valid.\n${describe(result.error)}`);
-  return { migrationUrl: result.data.DATABASE_URL_UNPOOLED };
+  };
+  const { DATABASE_URL_UNPOOLED } = parse(productionSchema, values, "The production environment is not valid.");
+  return { migrationUrl: DATABASE_URL_UNPOOLED };
 }
 
 /** Parsed on first use, not on import, so the build succeeds without secrets. */
 export function getEnv(): Env {
   if (env) return env;
-  const result = schema.safeParse(process.env);
-  if (!result.success) {
-    throw new Error(`Environment is not valid. See .env.example.\n${describe(result.error)}`);
-  }
-  if (result.data.ALLOWED_GITHUB_ID === null) {
+  const parsed = parse(schema, process.env, "Environment is not valid. See .env.example.");
+  if (parsed.ALLOWED_GITHUB_ID === null) {
     console.warn("ALLOWED_GITHUB_ID is missing or not a numeric GitHub ID: nobody can log in.");
   }
-  env = result.data;
+  env = parsed;
   return env;
 }

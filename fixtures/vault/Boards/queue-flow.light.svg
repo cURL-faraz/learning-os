@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120" role="img" aria-labelledby="queue-flow-title">
+  <title id="queue-flow-title">Items join at the back and leave from the front</title>
+  <rect width="320" height="120" fill="#ffffff"/>
+  <g data-stage="1" fill="none" stroke="#1e1e1e" stroke-width="2">
+    <path d="M20 40 L100 40 L100 80 L20 80 Z"/>
+    <text x="38" y="65" font-size="16" fill="#1e1e1e" stroke="none">back</text>
+  </g>
+  <g data-stage="2" fill="none" stroke="#1e1e1e" stroke-width="2">
+    <path d="M110 60 L200 60"/>
+    <path d="M210 40 L290 40 L290 80 L210 80 Z"/>
+    <text x="230" y="65" font-size="16" fill="#1e1e1e" stroke="none">front</text>
+  </g>
+</svg>

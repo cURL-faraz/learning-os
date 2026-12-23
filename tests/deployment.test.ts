@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test } from "vitest";
 import { migrateDatabase } from "../scripts/migrate";
 
 interface VercelConfig {
@@ -107,18 +107,37 @@ describe("migrating over the network", () => {
     expect((await server.query("select * from drizzle.__drizzle_migrations")).rows).toEqual(first.rows);
   });
 
-  test("a failing migration undoes everything before it and says which error, without values", async () => {
+  /** A folder of migrations, each with the moment it was made. */
+  async function migrations(...made: { tag: string; when: number; sql: string }[]): Promise<string> {
     const folder = await mkdtemp(path.join(tmpdir(), "learning-os-"));
+    onTestFinished(() => rm(folder, { recursive: true }));
     await mkdir(path.join(folder, "meta"));
-    const entries = ["0000_good", "0001_bad"].map((tag, idx) => ({ idx, version: "7", when: idx + 1, tag, breakpoints: true }));
+    const entries = made.map(({ tag, when }, idx) => ({ idx, version: "7", when, tag, breakpoints: true }));
     await writeFile(path.join(folder, "meta/_journal.json"), JSON.stringify({ version: "7", dialect: "postgresql", entries }));
-    await writeFile(path.join(folder, "0000_good.sql"), "create table good (id int);");
-    await writeFile(path.join(folder, "0001_bad.sql"), "select 'hidden-word'::int;");
+    for (const { tag, sql } of made) await writeFile(path.join(folder, `${tag}.sql`), sql);
+    return folder;
+  }
+  const good = { tag: "0000_good", when: 2, sql: "create table good (id int);" };
 
+  test("a failing migration undoes everything before it and says which error, without values", async () => {
+    const folder = await migrations(good, { tag: "0001_bad", when: 3, sql: "select 'hidden-word'::int;" });
     const error = await migrateDatabase(url, folder).catch((caught: unknown) => caught);
     expect(String(error)).toContain("22P02");
     expect(String(error)).not.toContain("hidden-word");
     expect(await tables()).toEqual([]);
-    await rm(folder, { recursive: true });
   });
+
+  test("a migration that was skipped, because a later one ran first, is named", async () => {
+    await migrateDatabase(url, await migrations(good));
+    const folder = await migrations(good, { tag: "0001_late", when: 1, sql: "create table late (id int);" });
+    await expect(migrateDatabase(url, folder)).rejects.toThrow(/0001_late.*not applied/);
+    expect(await tables()).toEqual(["good"]);
+  });
+});
+
+test("each migration is newer than the one before; the migrator silently skips any other", async () => {
+  const journal = JSON.parse(await readFile("drizzle/meta/_journal.json", "utf8")) as { entries: { when: number }[] };
+  const times = journal.entries.map(({ when }) => when);
+  expect(times.length).toBeGreaterThan(1);
+  expect(times).toEqual([...new Set(times)].sort((a, b) => a - b));
 });

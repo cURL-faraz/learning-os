@@ -1,0 +1,30 @@
+# Synthetic. Used by tests and for running the app without a real vault.
+id: practice-path
+title: Practice path
+layers:
+  - id: basics
+    title: Basics
+    nodes:
+      - id: queues
+        title: Queues
+        lesson: how-queues-work
+        depth: job-ready
+        minutes: 10
+        difficulty: 1
+        demand: 0.4
+        requires: []
+      - id: stacks
+        title: Stacks
+        depth: job-ready
+        minutes: 15
+        difficulty: 1
+        requires: [queues]
+  - id: further
+    title: Further
+    nodes:
+      - id: ring-buffers
+        title: Ring buffers
+        depth: deep
+        minutes: 40
+        difficulty: 3
+        requires: [queues, stacks]
