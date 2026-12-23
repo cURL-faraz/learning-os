@@ -39,7 +39,7 @@ props:
 
 ## Watch the pieces join
 
-A tokenizer starts with single characters and joins them, pair by pair.
+A tokenizer starts with the single characters of a word, then joins two neighbours at a time, again and again, until no pair is left to join.
 
 ```los:scene
 type: tokenizer

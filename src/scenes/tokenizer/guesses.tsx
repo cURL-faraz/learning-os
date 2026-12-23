@@ -8,11 +8,12 @@ import { Spoken } from "./spoken";
 import type { Tokenizer } from "./tokenizer";
 import { MarkedText } from "./visible-text";
 
-/** The digits of what was typed, of any keyboard: ۱۲ is 12. */
-export function readGuess(typed: string): string {
-  const digits = typed.replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) & 0xf)).replace(/\D/g, "");
-  return digits.replace(/^0+(?=\d)/, "").slice(0, 4);
-}
+/** What stays in the field of what was typed: ۱۲ becomes 12, and nothing comes after a decimal sign. */
+export const tidyGuess = (typed: string) =>
+  typed.replace(/[٠-٩۰-۹０-９]/g, (digit) => String(digit.charCodeAt(0) & 0xf)).replace(/([.٫．]).*$/s, "$1");
+
+/** The whole number that was typed, without zeros in front. Anything else is no guess yet. */
+export const readGuess = (typed: string) => /^\s*0*(\d+)[.٫．]?\s*$/.exec(typed)?.[1];
 
 interface Props {
   guesses: readonly TokenizerGuess[];
@@ -37,10 +38,14 @@ export function Guesses({ guesses, tokenizer, isChecked, onCheck }: Props) {
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        const empty = numbers.indexOf("");
-        setIsAsking(empty !== -1);
-        if (empty === -1) onCheck();
-        else fields.current[empty]?.focus();
+        if (isChecked) return;
+        const read = numbers.map(readGuess);
+        const missing = read.indexOf(undefined);
+        setIsAsking(missing !== -1);
+        if (missing === -1) {
+          setNumbers(read.map((number) => number ?? ""));
+          onCheck();
+        } else fields.current[missing]?.focus();
       }}
     >
       <ul className="space-y-3">
@@ -66,7 +71,7 @@ export function Guesses({ guesses, tokenizer, isChecked, onCheck }: Props) {
                     autoComplete="off"
                     aria-describedby={tokens === undefined ? undefined : `${id}-${i}`}
                     onChange={(event) => {
-                      setNumbers(numbers.with(i, readGuess(event.target.value)));
+                      setNumbers(numbers.with(i, tidyGuess(event.target.value)));
                     }}
                     className="border-edge bg-paper read-only:border-line min-h-11 w-20 rounded-lg border px-3 text-center text-lg"
                   />
@@ -90,7 +95,7 @@ export function Guesses({ guesses, tokenizer, isChecked, onCheck }: Props) {
       </ul>
       <Control isOff={isChecked}>Check</Control>
       <p role="status" className={isAsking ? "" : "sr-only"}>
-        {isAsking && "Write a number beside every text first. A rough guess is fine."}
+        {isAsking && "Write a whole number beside every text first. A rough guess is fine."}
       </p>
       <Spoken text={summary ?? ""} />
     </form>

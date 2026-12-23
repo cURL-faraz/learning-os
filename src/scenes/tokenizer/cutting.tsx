@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { count } from "@/words";
 import { pieceColours } from "../kit";
 import { Control } from "./control";
@@ -31,24 +31,28 @@ export function Cutting({ piece, isOnlyPiece, before, tokenizer, isMain }: Props
   const bytes = new TextEncoder().encode(piece);
   const byteCount = bytes.length;
   const looks = lookOf([bytes])[0] ?? [];
+  const canStep = byteCount > 1 && byteCount <= mostBytes;
+  const title = (
+    <p dir={isRightToLeft(piece) ? "rtl" : "ltr"} className="text-xl font-medium">
+      <span className="sr-only">Piece: {nameOf(looks)}</span>
+      <TokenLook looks={looks} />
+    </p>
+  );
   return (
     <>
-      <p dir={isRightToLeft(piece) ? "rtl" : "ltr"} className="text-xl font-medium">
-        <span className="sr-only">Piece: {nameOf(looks)}</span>
-        <TokenLook looks={looks} />
-      </p>
+      {!(isMain && canStep) && title}
       {byteCount > mostBytes ? (
         <p>This piece is too long to show step by step. {isOnlyPiece ? "Type" : "Pick"} a shorter one.</p>
       ) : byteCount === 1 ? (
         <p>This piece is a single byte, so there is nothing to join.</p>
       ) : (
-        <Steps piece={piece} byteCount={byteCount} before={before} tokenizer={tokenizer} isMain={isMain} />
+        <Steps piece={piece} byteCount={byteCount} before={before} tokenizer={tokenizer} isMain={isMain} title={title} />
       )}
     </>
   );
 }
 
-function Steps({ piece, byteCount, before, tokenizer, isMain }: Props & { byteCount: number }) {
+function Steps({ piece, byteCount, before, tokenizer, isMain, title }: Props & { byteCount: number; title: ReactNode }) {
   const [at, setAt] = useState(0);
   const [isBack, setIsBack] = useState(false);
   const steps = useMemo(() => tokenizer.steps(piece), [tokenizer, piece]);
@@ -97,10 +101,12 @@ function Steps({ piece, byteCount, before, tokenizer, isMain }: Props & { byteCo
 
   return (
     <>
+      {/* However long the words above the scene are, the buttons stay on a phone's screen. */}
+      {isMain && controls}
+      {isMain && title}
       <p className="text-muted max-w-[60ch]">
         {isMain ? "Press Next merge to join two neighbours" : "Neighbours join, two at a time"}. Of all pairs that are tokens, the one with the lowest id goes first.
       </p>
-      {isMain && controls}
       {stage}
       {!isMain && controls}
       <div aria-live="polite" className="min-h-[4.7em] max-w-[60ch]">

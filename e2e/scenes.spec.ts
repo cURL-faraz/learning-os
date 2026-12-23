@@ -348,9 +348,42 @@ learnerTest("ten spaces are ten marks and 10 characters, and what is copied stay
   await expect(page.getByText("20 characters", { exact: true })).toBeVisible();
   await field(page).fill("a\tb\nc");
   await expect(page.locator("span[dir=auto]").first().locator("svg")).toHaveCount(2);
-  // The marks themselves stay out of a selection of the page.
-  await page.locator("span[dir=auto]").first().selectText().catch(() => undefined);
-  expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
+});
+
+learnerTest("the text of a guess can be copied as it really is, without the marks", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  // No fixed space here: Chromium itself copies that as a normal one.
+  const texts = [" ".repeat(15), "a  b\tc ", "one\ntwo", "\u200cx"];
+  await page.goto(urlOf({ text: "", guesses: texts.map((text, i) => ({ label: `Text ${i}`, text })) }));
+  for (const [i, text] of texts.entries()) {
+    await page.locator("form li").nth(i).locator("span[dir=auto]").first().selectText();
+    await page.keyboard.press("ControlOrMeta+c");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+  }
+});
+
+learnerTest("the line with marks says when it shows only the start of a text", async ({ page }) => {
+  await page.goto(url("ab ".repeat(66)));
+  await expect(page.getByText("198 characters", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Only the first/)).toHaveCount(0);
+  await field(page).fill("ab ".repeat(100));
+  await expect(page.getByText("300 characters", { exact: true })).toBeVisible();
+  await expect(page.getByText("Only the first 200 are shown here.")).toBeVisible();
+  await expect(page.locator("span[dir=auto]").first().locator("svg")).toHaveCount(66);
+});
+
+learnerTest("in the merges view the field stays in its place when it is cleared", async ({ page }) => {
+  await page.goto(urlOf({ text: "shopkeeper", view: "merges" }));
+  await expect(page.getByRole("button", { name: "Next merge" })).toBeVisible();
+  await field(page).focus();
+  const top = async () => Math.round((await field(page).boundingBox())?.y ?? NaN);
+  const before = await top();
+  for (const text of ["", "a", "tokenizer"]) {
+    await field(page).fill(text);
+    await expect(page.getByText(`${text.length} character${text.length === 1 ? "" : "s"}`, { exact: true })).toBeVisible();
+    if (text === "") await expect(page.getByText("Type a word to see its merges.")).toBeVisible();
+    expect(await top()).toBe(before);
+  }
 });
 
 learnerTest("the marks run in the order and the direction of the field", async ({ page }) => {
@@ -403,13 +436,25 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
     await page.goto(spaces);
     await goToStep(page, 3);
     const next = page.getByRole("button", { name: "Next merge" });
-    await expect(next).toBeVisible();
-    const barTop = (await page.locator("[data-bar]").boundingBox())?.y ?? 0;
-    for (const part of [page.getByText(/^Press Next merge/), next, page.getByRole("group", { name: "Drawing" })]) {
-      const box = await part.boundingBox();
-      expect(box?.y).toBeGreaterThanOrEqual(0);
-      expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(barTop);
-    }
+    const isOnScreen = async () => {
+      await expect(next).toBeVisible();
+      const barTop = (await page.locator("[data-bar]").boundingBox())?.y ?? 0;
+      for (const part of [next, page.getByText(/^Press Next merge/)]) {
+        const box = await part.boundingBox();
+        expect(box?.y).toBeGreaterThanOrEqual(0);
+        expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(barTop);
+      }
+    };
+    await isOnScreen();
+    await page.reload();
+    await expect(page.getByText("Step 3 of 4")).toBeVisible();
+    await isOnScreen();
+    // Opened again from elsewhere, the page is at its very top, above the extra line.
+    await page.goto("/roadmap");
+    await page.goto(spaces);
+    await expect(page.getByText(/^About \d+ minutes in all/)).toBeVisible();
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    await isOnScreen();
     await expect(page.getByRole("list", { name: "Tokens" })).toHaveCount(0);
     await next.click();
     await expect(page.getByText(/^1 of \d+ merges$/)).toBeVisible();
@@ -438,9 +483,16 @@ learnerTest("guesses stand beside the real counts after Check, with the keyboard
   await page.keyboard.type("۳");
   await expect(second).toHaveValue("3");
   await page.keyboard.press("Enter");
-  await expect(page.getByText(/^Write a number beside every text first/)).toBeVisible();
+  await expect(page.getByText(/^Write a whole number beside every text first/)).toBeVisible();
   await expect(third).toBeFocused();
-  await page.keyboard.type("4");
+  // Not a whole number, so it is asked for again and not made into another one.
+  await page.keyboard.type("1e3");
+  await page.keyboard.press("Enter");
+  await expect(third).toHaveValue("1e3");
+  await expect(third).toBeFocused();
+  await expect(page.getByText("Real count")).toHaveCount(0);
+  await third.fill("");
+  await page.keyboard.type("4.7");
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Check" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -452,6 +504,7 @@ learnerTest("guesses stand beside the real counts after Check, with the keyboard
   await expect(rows.nth(1)).toContainText("3 tokens Same");
   await expect(rows.nth(2)).toContainText("3 tokens");
   await expect(first).toHaveValue("6");
+  await expect(third).toHaveValue("4");
   await expect(first).toHaveAccessibleDescription("Real count 1 token");
   await expect(page.getByRole("button", { name: "Check" })).toBeFocused();
   await expect(page.locator("form [role=status]").last()).toHaveText(

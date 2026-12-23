@@ -10,7 +10,8 @@ const mostMarks = 12;
 
 interface Props {
   looks: readonly Look[];
-  /** A whole text instead of one token: its words keep the order and the line breaks they have in a text field. */
+  /** A whole text instead of one token: its words keep the order they have in a text field, and who copies it gets
+      the real characters. A line break is a mark only: the text runs on after it. */
   isRunning?: boolean;
 }
 
@@ -23,11 +24,12 @@ export function TokenLook({ looks, isRunning = false }: Props) {
           case "text":
             return isRunning ? <span key={i}>{look.text}</span> : <bdi key={i}>{look.text}</bdi>;
           case "mark":
-            return <Marks key={i} mark={look.mark} count={look.count} />;
+            return isRunning ? <RealMarks key={i} mark={look.mark} count={look.count} /> : <Marks key={i} mark={look.mark} count={look.count} />;
           case "code":
             return (
               <span key={i} dir="ltr" className="inline-block rounded border border-dashed border-current px-1 font-mono text-[0.75em]">
-                {plainName(look.code)}
+                <span className="select-none">{plainName(look.code)}</span>
+                {isRunning && String.fromCodePoint(parseInt(look.code.slice(2), 16))}
               </span>
             );
           case "bytes":
@@ -40,6 +42,18 @@ export function TokenLook({ looks, isRunning = false }: Props) {
       })}
     </span>
   );
+}
+
+const characters: Record<Mark, string> = { space: " ", tab: "\t", "line break": "\n" };
+
+/** Every mark lies over its real character, which is what gets selected and copied. */
+function RealMarks({ mark, count }: { mark: Mark; count: number }) {
+  return Array.from({ length: count }, (_, i) => (
+    <span key={i} className="relative inline-block w-[calc(0.7em+2px)] whitespace-pre">
+      <span className="absolute inset-x-0 bottom-0"><MarkIcon mark={mark} /></span>
+      {characters[mark]}
+    </span>
+  ));
 }
 
 function Marks({ mark, count }: { mark: Mark; count: number }) {

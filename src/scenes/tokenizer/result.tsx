@@ -87,21 +87,38 @@ interface MergesProps {
   isMain: boolean;
 }
 
+/** Never lets an element get lower again, so that the field below it does not jump while the learner types. */
+function keepHeight(element: HTMLElement | null) {
+  if (!element) return undefined;
+  const observer = new ResizeObserver(() => {
+    element.style.minHeight = `${element.offsetHeight}px`;
+  });
+  observer.observe(element);
+  return () => {
+    observer.disconnect();
+  };
+}
+
 /** How one piece of a text was cut: the piece of the selected token, or else a good one to follow. */
 export const Merges = memo(function Merges({ cut: { pieces, tokens }, selected, tokenizer, isMain }: MergesProps) {
   const pieceIndex = (selected === undefined ? undefined : tokens[selected]?.pieceIndex) ?? pieceToShow(pieces);
   const piece = pieces[pieceIndex];
-  if (!piece) return null;
+  if (!piece && !isMain) return null;
   return (
-    <div className="space-y-4">
-      <Cutting
-        key={`${pieceIndex} ${piece.text}`}
-        piece={piece.text}
-        isOnlyPiece={pieces.length === 1}
-        before={tokens.findIndex((token) => token.pieceIndex === pieceIndex)}
-        tokenizer={tokenizer}
-        isMain={isMain}
-      />
+    // Without a piece, the words are at the end of the space that is kept, right above the field.
+    <div ref={isMain ? keepHeight : undefined} className={piece ? "space-y-4" : "grid content-end"}>
+      {piece ? (
+        <Cutting
+          key={`${pieceIndex} ${piece.text}`}
+          piece={piece.text}
+          isOnlyPiece={pieces.length === 1}
+          before={tokens.findIndex((token) => token.pieceIndex === pieceIndex)}
+          tokenizer={tokenizer}
+          isMain={isMain}
+        />
+      ) : (
+        <p>Type a word to see its merges.</p>
+      )}
     </div>
   );
 });
