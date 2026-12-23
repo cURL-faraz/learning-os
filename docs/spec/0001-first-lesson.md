@@ -106,7 +106,21 @@ solution: |
 ```
 ~~~
 
-A `los:question` block (used later by quizzes) shares the question schema: `id, kind (single|multiple|short), prompt, options, answer, explanation, tests (skill ids)`.
+A `los:question` block shares its schema with quizzes:
+
+```yaml
+id: token-input
+kind: single            # single | multiple | short
+prompt: …
+options: [A, B, C]      # not for short
+answer: B               # exact option text; a list for multiple; a model answer for short
+explanation: …          # always shown after answering
+nodes: [tokens]         # roadmap nodes this question gives evidence for
+```
+
+Questions inside a lesson are recall practice. The learner answers, then sees the explanation. For `short` they write first, compare with the model answer, and rate themselves (got it, partly, not yet). Answers are saved, but a wrong answer never blocks finishing the lesson.
+
+**Tokenizer scene.** Uses `o200k_base` and names it on screen. The learner can edit the text. Leading, trailing and repeated spaces are kept and drawn as visible marks, because lessons teach with them. Props: `text`. Right-to-left text displays correctly.
 
 **Roadmap format**
 
@@ -141,4 +155,4 @@ Test from outside each module's interface. Seams: parse a lesson text → lesson
 
 ## Out of scope here
 
-Highlights, Ask, Park it, notes, quizzes in the app, stats, roadmap creation screens, line-by-line tracing. They follow in later specs.
+Highlights, Ask, Park it, notes, the midday quiz and review, stats, roadmap creation screens, line-by-line tracing. They follow in later specs.

@@ -24,11 +24,15 @@ npm run dev
 | `npm run e2e` | Build, then browser tests (first time: `npx playwright install chromium --only-shell`) |
 | `npm run content:check -- <vault path>` | Check every lesson, board and roadmap in a vault; lists what to fix |
 | `npm run db:update` | Generate a migration from `src/db/schema.ts` and apply it |
-| `npm run db:migrate` | Apply the committed migrations; use this for production |
+| `npm run db:migrate` | Apply the committed migrations. Production does this itself on each deployment |
 
 The app applies migrations to a local PGlite folder by itself when it starts. Stop it before running a database command on that folder.
 
 After editing a local vault, press **Refresh vault** on the Roadmap screen. In production a push to the vault does this by itself.
+
+## Put it online
+
+Follow [docs/deploy.md](docs/deploy.md).
 
 ## Logins
 

@@ -1,4 +1,4 @@
-import { existsSync, globSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 export interface Entry {
@@ -9,14 +9,16 @@ export interface Entry {
   url: string;
 }
 
-// Everything Next may call to answer a request. Loading, error and not-found files hold no data.
+// Everything Next may run on the server to answer a request. Error files run in the browser and get no data.
 const screens =
-  /^(page|layout|template|default|sitemap|robots|manifest|icon\d*|apple-icon\d*|opengraph-image\d*|twitter-image\d*)\.[jt]sx?$/;
+  /^(page|layout|template|default|loading|not-found|global-not-found|forbidden|unauthorized|sitemap|robots|manifest|icon\d*|apple-icon\d*|opengraph-image\d*|twitter-image\d*)\.[jt]sx?$/;
 const api = /^route\.[jt]sx?$/;
 
 /** Finds pages, layouts, API routes and server actions on disk, so a new one cannot be missed. */
 export function discoverEntries(root: string): Entry[] {
-  return globSync("**/*.{ts,tsx,js,jsx}", { cwd: root })
+  // Not a glob: `**` skips folders that start with a dot, such as .well-known, and Next serves them.
+  return readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((relative) => /\.[jt]sx?$/.test(relative))
     .map((relative) => path.join(root, relative))
     .sort()
     .flatMap((file): Entry[] => {
@@ -49,6 +51,7 @@ export function uncheckedFolders(root: string): string[] {
  */
 export const publicExports: Record<string, string[]> = {
   "src/app/layout.tsx": ["default"],
+  "src/app/not-found.tsx": ["default"],
   "src/app/login/page.tsx": ["default"],
   "src/app/login/refused/page.tsx": ["default"],
   "src/app/api/auth/callback/github/route.ts": ["GET"],
