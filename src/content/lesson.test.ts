@@ -129,7 +129,7 @@ test("Windows line endings and a byte order mark change nothing", () => {
 test("Markdown gives tables, code blocks and a direction for each block", () => {
   expect(html("| a |\n|---|\n| سلام |")).toContain('<td dir="auto">سلام</td>');
   expect(html("```python\nx  < 1\n```")).toBe(
-    '<pre dir="ltr"><code class="language-python">x  &lt; 1\n</code></pre>\n',
+    '<pre dir="ltr" data-scrolls><code class="language-python">x  &lt; 1\n</code></pre>\n',
   );
   expect(html("- سلام\n\n  Second")).toBe(
     '<ul>\n<li dir="auto">\n<p>سلام</p>\n<p dir="auto">Second</p>\n</li>\n</ul>\n',

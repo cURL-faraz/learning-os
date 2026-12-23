@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { handDrawn } from "./font";
 import { centre, contains, grow, type Box } from "./geometry";
 import type { Colour } from "./palette";
@@ -37,6 +37,17 @@ interface Props {
   board: Board;
   /** Called when the learner goes on from the whole map, which follows the last stage. */
   onPassed?: () => void;
+  /**
+   * For a lesson with its own Previous and Next: they move the board, and its own two are not shown. The
+   * drawing is lower and its words come right under it, so both show above the lesson's buttons.
+   */
+  controls?: Ref<BoardControls>;
+}
+
+export interface BoardControls {
+  goOn: () => void;
+  /** False when the board is at its first stage. */
+  goBack: () => boolean;
 }
 
 /**
@@ -44,7 +55,7 @@ interface Props {
  * through it. A key press that moved the board is marked with preventDefault, so a lesson that
  * listens for the same keys can tell and stay where it is.
  */
-export function BoardViewer({ board, onPassed }: Props) {
+export function BoardViewer({ board, onPassed, controls }: Props) {
   const last = board.stages.length;
   const [stage, setStage] = useState(1);
   const [isMap, setIsMap] = useState(false);
@@ -69,7 +80,9 @@ export function BoardViewer({ board, onPassed }: Props) {
   function goBack() {
     if (isMap) setIsMap(false);
     else if (stage > 1) setStage(stage - 1);
+    return canGoBack;
   }
+  useImperativeHandle(controls, () => ({ goOn, goBack }));
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -130,6 +143,44 @@ export function BoardViewer({ board, onPassed }: Props) {
     [],
   );
 
+  const buttons = (
+    <div className="mt-4 flex flex-wrap items-center gap-2">
+      {!controls && (
+        <>
+          <Control onPress={goBack} isOff={!canGoBack}>
+            Previous
+          </Control>
+          <Control onPress={goOn} isOff={!canGoOn}>
+            Next
+          </Control>
+        </>
+      )}
+      <Control
+        onPress={() => {
+          setIsMap(!isMap);
+        }}
+        isPressed={isMap}
+      >
+        Whole map
+      </Control>
+      {hidden && !isMap && (
+        <Control ref={keepFocus} onPress={showHidden}>
+          {hidden.label}
+        </Control>
+      )}
+    </div>
+  );
+  const caption = (
+    <div aria-live="polite" className="mt-3 max-w-[60ch]">
+      <p className="text-muted text-sm">{isMap ? "Whole map" : `${stage} of ${last}`}</p>
+      <p className="font-medium">{isMap ? board.goal : current?.title}</p>
+      {!isMap && <p>{current?.text}</p>}
+      <p id={detailId} className="sr-only">
+        {isMap ? board.stages.map(({ detail }) => detail).join(" ") : current?.detail}
+      </p>
+    </div>
+  );
+
   return (
     <section aria-label={`Board: ${board.title}`}>
       <div
@@ -137,7 +188,7 @@ export function BoardViewer({ board, onPassed }: Props) {
         role="group"
         aria-label="Drawing"
         tabIndex={0}
-        className="bg-surface border-line max-h-[60svh] overflow-auto scroll-smooth rounded-xl border sm:max-h-[72svh]"
+        className={`bg-surface border-line overflow-auto scroll-smooth rounded-xl border ${controls ? "max-h-[50svh]" : "max-h-[60svh] sm:max-h-[72svh]"}`}
       >
         <svg
           viewBox={`0 0 ${board.width} ${board.height}`}
@@ -148,7 +199,7 @@ export function BoardViewer({ board, onPassed }: Props) {
           aria-label={board.title}
           aria-describedby={detailId}
           ref={drawing}
-          className={`${handDrawn.className} mx-auto block w-full ${isMap ? "max-h-[59svh] sm:max-h-[71svh]" : ""}`}
+          className={`${handDrawn.className} mx-auto block w-full ${isMap ? (controls ? "max-h-[49svh]" : "max-h-[59svh] sm:max-h-[71svh]") : ""}`}
           style={{ maxWidth: board.width * largestScale, minWidth: isMap ? undefined : board.width * phone.usual }}
         >
           <Pieces pieces={board.always} />
@@ -159,35 +210,9 @@ export function BoardViewer({ board, onPassed }: Props) {
           ))}
         </svg>
       </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <Control onPress={goBack} isOff={!canGoBack}>
-          Previous
-        </Control>
-        <Control onPress={goOn} isOff={!canGoOn}>
-          Next
-        </Control>
-        <Control
-          onPress={() => {
-            setIsMap(!isMap);
-          }}
-          isPressed={isMap}
-        >
-          Whole map
-        </Control>
-        {hidden && !isMap && (
-          <Control ref={keepFocus} onPress={showHidden}>
-            {hidden.label}
-          </Control>
-        )}
-      </div>
-      <div aria-live="polite" className="mt-3 max-w-[60ch]">
-        <p className="text-muted text-sm">{isMap ? "Whole map" : `${stage} of ${last}`}</p>
-        <p className="font-medium">{isMap ? board.goal : current?.title}</p>
-        {!isMap && <p>{current?.text}</p>}
-        <p id={detailId} className="sr-only">
-          {isMap ? board.stages.map(({ detail }) => detail).join(" ") : current?.detail}
-        </p>
-      </div>
+      {!controls && buttons}
+      {caption}
+      {controls && buttons}
     </section>
   );
 }
