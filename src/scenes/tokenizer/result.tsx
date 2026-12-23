@@ -43,10 +43,12 @@ interface TokensProps {
   onSelect: (index: number) => void;
   /** Tells several lists in one scene apart. */
   name?: string;
+  /** Explains the ids while no token is picked. */
+  hasHint?: boolean;
 }
 
 /** The tokens of a text, and on request what is in one. */
-export const Tokens = memo(function Tokens({ cut: { shown, tokens }, selected, onSelect, name = "Tokens" }: TokensProps) {
+export const Tokens = memo(function Tokens({ cut: { shown, tokens }, selected, onSelect, name = "Tokens", hasHint = true }: TokensProps) {
   const afterId = useId();
   const token = selected === undefined ? undefined : tokens[selected];
   return (
@@ -82,7 +84,7 @@ export const Tokens = memo(function Tokens({ cut: { shown, tokens }, selected, o
         {token && selected !== undefined
           ? [`Token ${selected + 1} is ${count(token.bytes.length, "byte")}.`, explain(token.looks), `The model gets only its id, ${token.id}.`].filter(Boolean).join(" ")
           : tokens.length > 0
-            ? "The model gets only the ids, the numbers under the blocks. Tap a token to read more."
+            ? hasHint && "The model gets only the ids, the numbers under the blocks. Tap a token to read more."
             : "Type something to see its tokens."}
       </p>
     </>

@@ -1,9 +1,10 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, goToStep, learnerTest } from "./support/test";
 
 const url = (text = "unbelievable") => `/examples/scenes?${new URLSearchParams({ text }).toString()}`;
-const urlOf = (props: object) => `/examples/scenes?${new URLSearchParams({ props: JSON.stringify(props) }).toString()}`;
+const exampleOf = (type: string, props: object) => `/examples/scenes?${new URLSearchParams({ type, props: JSON.stringify(props) }).toString()}`;
+const urlOf = (props: object) => exampleOf("tokenizer", props);
 const spaces = "/lessons/playing-with-spaces";
 const field = (page: Page) => page.getByRole("textbox", { name: "Change this text" });
 const tokens = (page: Page) => page.getByRole("list", { name: "Tokens" }).getByRole("button");
@@ -507,5 +508,181 @@ learnerTest("goal, merges view and guesses pass axe in both themes at 375px, als
     await page.getByRole("button", { name: "Check" }).click();
     await expect(page.getByText("دو فاصله")).toBeVisible();
     await fits();
+  }
+});
+
+const sent = "/lessons/what-gets-sent";
+const comparison = (page: Page) => page.getByRole("region", { name: "Compare texts" });
+const history = (page: Page) => page.getByRole("region", { name: "What a growing history costs" });
+/** Words that are there to see, not their copy for screen readers. */
+const seen = (scope: Locator, text: string | RegExp) => scope.getByText(text).and(scope.page().locator(":not([role=status])"));
+
+learnerTest("two texts show their counts and the difference in words, also for a pasted pair", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(sent);
+  await goToStep(page, 2);
+  const scene = comparison(page);
+  const [english, persian] = [scene.getByRole("textbox", { name: "English" }), scene.getByRole("textbox", { name: "Persian" })];
+  await expect(seen(scene, "Persian: 2 times as many tokens as English, 5 more.")).toBeVisible();
+  await expect(english).toHaveAccessibleDescription("5 tokens, 24 characters");
+  await expect(persian).toHaveAccessibleDescription(/^10 tokens, /);
+  await expect(scene.getByText("o200k_base")).toBeVisible();
+  expect(await persian.evaluate((element) => getComputedStyle(element).direction)).toBe("rtl");
+  expect(await english.evaluate((element) => getComputedStyle(element).direction)).toBe("ltr");
+
+  await page.evaluate(() => navigator.clipboard.writeText("کتاب"));
+  await english.press("ControlOrMeta+a");
+  await english.press("ControlOrMeta+v");
+  await expect(english).toHaveValue("کتاب");
+  expect(await english.evaluate((element) => getComputedStyle(element).direction)).toBe("rtl");
+  await persian.fill("کتاب");
+  await expect(seen(scene, "Persian: as many tokens as English.")).toBeVisible();
+  await persian.fill("");
+  await expect(seen(scene, "Write something in two fields to compare them.")).toBeVisible();
+  await persian.fill("word ".repeat(300));
+  await expect(seen(scene, "One text is too long to compare. Use up to 1,000 characters.")).toBeVisible();
+  await expect(persian).toHaveAccessibleDescription(/, only the first \d+ characters$/);
+
+  const back = scene.getByRole("button", { name: "Back to the start texts" });
+  await back.click();
+  await expect(english).toHaveValue("Please close the window.");
+  await expect(back).toHaveAttribute("aria-disabled", "true");
+  await expect(scene.getByRole("status")).toHaveText("English: 5 tokens. Persian: 10 tokens. Persian: 2 times as many tokens as English, 5 more.");
+});
+
+learnerTest("the tokens of both texts are there on request, each in its own direction", async ({ page }) => {
+  await page.goto(sent);
+  await goToStep(page, 2);
+  const scene = comparison(page);
+  await expect(scene.getByRole("list", { name: /^Tokens of/ })).toHaveCount(0);
+  await scene.getByRole("button", { name: "See the tokens" }).press("Enter");
+  const listOf = (label: string) => scene.getByRole("list", { name: `Tokens of ${label}` });
+  await expect(listOf("English").getByRole("button")).toHaveCount(5);
+  await expect(listOf("Persian").getByRole("button")).toHaveCount(10);
+  await expect(listOf("Persian")).toHaveCSS("direction", "rtl");
+  await expect(scene.getByText(/Tap a token to read more/)).toHaveCount(1);
+  await listOf("Persian").getByRole("button").first().click();
+  await expect(scene.getByText(/^Token 1 is \d+ bytes?\./)).toBeVisible();
+});
+
+learnerTest("a growing history shows exact totals, and its sliders work with the keyboard", async ({ page }) => {
+  await page.goto(sent);
+  await goToStep(page, 3);
+  const scene = history(page);
+  const amount = (name: string) => scene.locator("dl > div").filter({ hasText: name }).locator("dd");
+  const [whole, once] = [amount("Every call sends the whole history"), amount("Each part sent once")];
+  await expect(whole).toHaveText("55,000 tokens");
+  await expect(once).toHaveText("10,000 tokens");
+  await expect(scene.getByText(/so it is 5\.5 times as many/)).toBeVisible();
+  await expect(scene.getByText(/input tokens sent\. It is not a price\./)).toBeVisible();
+  const bars = scene.getByRole("img");
+  await expect(bars).toHaveAccessibleName("10 bars, one for each call. Call 1 sends 1,000 tokens, call 10 sends 10,000.");
+
+  const calls = scene.getByRole("slider", { name: "Number of calls" });
+  await expect(calls).toHaveAttribute("aria-valuetext", "10");
+  await calls.press("ArrowRight");
+  await expect(calls).toHaveAttribute("aria-valuetext", "11");
+  await expect(whole).toHaveText("66,000 tokens");
+  await expect(page.getByText("Step 3 of")).toBeVisible();
+  await calls.press("End");
+  await expect(whole).toHaveText("210,000 tokens");
+  await calls.press("Home");
+  await expect(whole).toHaveText("1,000 tokens");
+  await expect(scene.getByText("With one call there is nothing to send again.")).toBeVisible();
+  await calls.fill("10");
+
+  const added = scene.getByRole("slider", { name: "Tokens each call adds" });
+  await added.press("ArrowLeft");
+  await expect(added).toHaveAttribute("aria-valuetext", "900");
+  await expect(whole).toHaveText("49,500 tokens");
+  await added.press("ArrowRight");
+  await expect(scene.getByRole("status").first()).toHaveText("Every call sends the whole history: 55,000 tokens. Each part sent once: 10,000 tokens.");
+
+  const short = scene.getByRole("checkbox", { name: "Keep tool results short" });
+  await expect(scene.getByText("Then a call adds at most 300 tokens.")).toBeVisible();
+  await short.press("Space");
+  await expect(whole).toHaveText("16,500 tokens");
+  await expect(once).toHaveText("3,000 tokens");
+  await expect(scene.getByText("This saves 38,500 tokens: 16,500 instead of 55,000.")).toBeVisible();
+  await expect(added).toHaveAttribute("aria-valuetext", "1,000, kept to 300");
+  await added.press("Home");
+  await expect(scene.getByText("Each call already adds no more than 300 tokens, so nothing changes.")).toBeVisible();
+  await expect(whole).toHaveText("5,500 tokens");
+});
+
+learnerTest("without a number for short tool results there is no such option", async ({ page }) => {
+  await page.goto(exampleOf("history-cost", { calls: 3, tokensPerCall: 200 }));
+  await expect(history(page).getByText("1,200 tokens")).toBeVisible();
+  await expect(history(page).getByRole("checkbox")).toHaveCount(0);
+});
+
+learnerTest.describe("with a finger", () => {
+  learnerTest.use({ hasTouch: true, viewport: { width: 375, height: 812 } });
+  learnerTest("a drag moves a slider and nothing else", async ({ page }) => {
+    await page.goto(sent);
+    await goToStep(page, 3);
+    const calls = history(page).getByRole("slider", { name: "Number of calls" });
+    await calls.scrollIntoViewIfNeeded();
+    const box = await calls.boundingBox();
+    if (!box) throw new Error("The slider is not there.");
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    const y = box.y + box.height / 2;
+    const touch = await page.context().newCDPSession(page);
+    const send = (type: "touchStart" | "touchMove" | "touchEnd", x: number) =>
+      touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    const [from, to] = [box.x + box.width / 2, box.x + box.width - 2];
+    await send("touchStart", from);
+    for (let part = 1; part <= 5; part++) await send("touchMove", from + ((to - from) * part) / 5);
+    await send("touchEnd", to);
+    await expect(calls).toHaveValue("20");
+    await expect(page.getByText("Step 3 of")).toBeVisible();
+  });
+});
+
+learnerTest("nothing of these scenes loads before its step, and the history never asks for the tokenizer", async ({ page }) => {
+  const large = largeScripts(page);
+  const scripts: string[] = [];
+  page.on("request", (request) => {
+    if (request.resourceType() === "script") scripts.push(request.url());
+  });
+  await page.goto(sent);
+  await page.waitForLoadState("networkidle");
+  const before = scripts.length;
+  await expect(history(page)).toHaveCount(0);
+  await expect(comparison(page)).toHaveCount(0);
+
+  await goToStep(page, 3);
+  await expect(history(page)).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(scripts.length).toBeGreaterThan(before);
+  expect(large).toEqual([]);
+
+  await goToStep(page, 2);
+  await expect(comparison(page).getByText("10 tokens")).toBeVisible();
+  expect(large).toHaveLength(1);
+});
+
+learnerTest("both scenes pass axe and fit 375px in both themes, and reduced motion stops the bars", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const fits = async () => {
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  };
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    const texts = [
+      { label: "سلام", text: "سلام دنیا" },
+      { label: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW", text: "-=".repeat(60) },
+      { label: "Yours", text: "" },
+    ];
+    await page.goto(exampleOf("compare-texts", { texts }));
+    await comparison(page).getByRole("button", { name: "See the tokens" }).click();
+    await fits();
+    await page.goto(exampleOf("history-cost", { calls: 20, tokensPerCall: 5000, shortTokensPerCall: 4900 }));
+    await expect(history(page).getByText("1,050,000 tokens")).toBeVisible();
+    await history(page).getByRole("checkbox").check();
+    await fits();
+    const duration = await history(page).getByRole("img").locator("[style]").last().locator("..").evaluate((bar) => getComputedStyle(bar).transitionDuration);
+    expect(parseFloat(duration)).toBeLessThan(0.001);
   }
 });

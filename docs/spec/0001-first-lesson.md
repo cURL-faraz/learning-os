@@ -160,6 +160,30 @@ props:
 
 Put quotes around a text that has spaces at its ends or is only digits. The app counts the tokens itself, so a real count is never written in a lesson. With `goal: { text: … }` other texts with the same count do not reach the goal; use it when the message is about one text. Guesses are not graded or saved.
 
+**Compare texts scene.** Two or three texts, each with its token count from the same tokenizer, and the difference in words. The learner can change every text.
+
+```yaml
+type: compare-texts
+props:
+  texts:
+    - label: English          # up to 30 characters, each one different
+      text: "Please close the window."
+    - label: Yours
+      text: ""                # empty: waits for the learner's text, and is left out of the comparison
+```
+
+Every text is compared with the one that takes the fewest tokens. The counts are never written in a lesson.
+
+**History cost scene.** An agent that makes calls, where each call adds tokens and sends the whole history again. It shows a bar for each call, the total, and what it would be if each part were sent once. It counts input tokens sent, not a price, and does not load the tokenizer.
+
+```yaml
+type: history-cost
+props:
+  calls: 10                   # where the slider starts, 1 to 20
+  tokensPerCall: 1000         # where the slider starts, 100 to 5000 in steps of 100
+  shortTokensPerCall: 300     # optional: adds "Keep tool results short"; a call then adds at most this many tokens
+```
+
 **Roadmap format**
 
 ```yaml

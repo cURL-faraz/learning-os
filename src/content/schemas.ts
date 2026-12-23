@@ -86,7 +86,7 @@ export const sceneSchema = z.strictObject({
 });
 export type Scene = z.infer<typeof sceneSchema>;
 
-/** The tokenizer scene cuts no more than this many UTF-16 units of a text; its own test compares the two. */
+/** The tokenizer cuts no more than this many UTF-16 units of a text; its own test compares the two. */
 const longestCut = 1000;
 
 const tokenizerGoalSchema = z
@@ -135,10 +135,48 @@ const tokenizerSchema = z
     }
   });
 
+/** Fits beside a count on a phone. */
+const longestLabel = 30;
+
+const compareTextsSchema = z.strictObject({
+  /** The learner can change every text. An empty one waits for theirs, and is left out of the comparison. */
+  texts: z
+    .array(z.strictObject({ label: line.max(longestLabel), text: z.string().max(longestCut) }))
+    .min(2)
+    .max(3)
+    .superRefine((texts, ctx) => {
+      texts.forEach(({ label }, index) => {
+        if (texts.findIndex((other) => other.label === label) === index) return;
+        const message = `The label "${label}" is there twice.`;
+        ctx.addIssue({ code: "custom", path: [index, "label"], message, params: { fix: "Give every text its own label." } });
+      });
+    }),
+});
+
+/** The most and the steps that the scene's sliders have; its own test compares the two. */
+const tokensPerCallSchema = z.int().min(100).max(5000).multipleOf(100, "must be a multiple of 100");
+
+const historyCostSchema = z
+  .strictObject({
+    /** Where the slider for the number of calls starts. */
+    calls: z.int().min(1).max(20),
+    /** Where the slider for the tokens that each call adds to the history starts. */
+    tokensPerCall: tokensPerCallSchema,
+    /** Gives the learner the option to keep tool results short. A call then adds at most this many tokens. */
+    shortTokensPerCall: z.int().min(1).optional(),
+  })
+  .superRefine(({ tokensPerCall, shortTokensPerCall }, ctx) => {
+    if (shortTokensPerCall === undefined || shortTokensPerCall < tokensPerCall) return;
+    const message = "Short tool results do not make a call smaller here.";
+    ctx.addIssue({ code: "custom", path: ["shortTokensPerCall"], message, params: { fix: 'Use a number below "tokensPerCall".' } });
+  });
+
 export type SceneTypes = Readonly<Record<string, z.ZodType>>;
 /** Every scene type an author may use, with the schema of its props. `src/scenes` must draw each one, or it does not compile. */
 export const knownScenes = {
   tokenizer: tokenizerSchema,
+  "compare-texts": compareTextsSchema,
+  "history-cost": historyCostSchema,
 } satisfies SceneTypes;
 /** The props of every known scene, by type. */
 export type SceneProps = { [Type in keyof typeof knownScenes]: z.infer<(typeof knownScenes)[Type]> };
