@@ -18,6 +18,7 @@
     "checkJs": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "incremental": true,
     "tsBuildInfoFile": ".next/cache/tsc.tsbuildinfo",
     "esModuleInterop": true,
@@ -28,6 +29,6 @@
     "plugins": [{ "name": "next" }],
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "**/*.js", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
+  "include": ["next-env.d.ts", "src/**/.*/**/*", "tests/**/.*/**/*", "**/*.ts", "**/*.tsx", "**/*.js", ".next/types/**/*.ts", ".next/dev/types/**/*.ts"],
   "exclude": ["node_modules", ".worktrees", "playwright-report", "test-results"]
 }
