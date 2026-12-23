@@ -1069,15 +1069,41 @@ for (const way of ["button", "arrow key"] as const) {
   });
 }
 
-test("a screen too low for a board and its words does not hold the learner", async ({ page }) => {
-  await page.setViewportSize({ width: 667, height: 330 });
-  await page.goto(lesson);
-  await page.waitForLoadState("networkidle");
-  await next(page).click();
-  await expect(next(page)).toHaveText("Next scene");
-  await next(page).click();
-  await expect(stage(page, "2 of 2")).toBeVisible();
-});
+for (const [width, height] of [[667, 330], [740, 360]] as const) {
+  test(`at ${width}x${height}, too low for a board and its words, every scene still shows its words`, async ({ page }) => {
+    test.slow();
+    await page.setViewportSize({ width, height });
+    /** Whether the words show whole, and how much of the drawing does. */
+    const seen = () =>
+      page.getByRole("region", { name: /^Board:/ }).evaluate((board) => {
+        const bar = document.querySelector("[data-bar]")?.getBoundingClientRect().top ?? 0;
+        const words = [...board.querySelectorAll("[aria-live]")].at(-1)?.getBoundingClientRect() ?? new DOMRect(0, NaN);
+        const drawing = board.querySelector("[role=group]")?.getBoundingClientRect() ?? new DOMRect(0, NaN);
+        return { hasWords: words.top >= 0 && words.bottom <= bar + 1, hasDrawing: Math.min(drawing.bottom, bar) - Math.max(drawing.top, 0) >= drawing.height / 2 };
+      });
+    const steps = threeBoards.map((id) => `## The ${id}\n\nWords to read before it.\n\n${boardBlock.replace("queue-flow", id)}\n`).join("");
+    await withVaultFiles(page, sample("sample-low", `${steps}## Last\n\nText.\n`), async () => {
+      await page.goto("/lessons/sample-low");
+      await page.waitForLoadState("networkidle");
+      for (const [index, id] of threeBoards.entries()) {
+        await goToStep(page, index + 1);
+        const stages = Number((await page.getByText(/^Scene 1 of \d$/).textContent())?.slice(-1));
+        // One press more than there are scenes, and the button says so.
+        await expect(next(page)).toHaveText("See the board");
+        await next(page).click();
+        for (let at = 1; at <= stages; at++) {
+          await expect(stage(page, `${at} of ${stages}`)).toBeVisible();
+          await expect.poll(seen, `${id}, scene ${at}`).toEqual({ hasWords: true, hasDrawing: true });
+          // The learner looks at the top of the drawing, or at what is below it. That costs no other press.
+          await page.evaluate((by) => { window.scrollBy(0, by); }, at % 2 ? -60 : 90);
+          await expect(next(page)).toHaveText(at < stages ? "Next scene" : "Next step");
+          await next(page).click();
+        }
+        await expect(stepTitle(page, threeBoards[index + 1] ? `The ${threeBoards[index + 1]}` : "Last")).toBeFocused();
+      }
+    });
+  });
+}
 
 test("on a wide screen the whole map takes the lesson's width and shows whole, and gives both back", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
