@@ -125,7 +125,8 @@ function judge(question: Question, response: string[], selfRating?: Answer["resu
   }
   const right = new Set(question.kind === "single" ? [question.answer] : question.answer);
   const chosen = new Set(response);
-  return right.symmetricDifference(chosen).size ? "not-yet" : "got-it";
+  const isRight = right.size === chosen.size && [...right].every((option) => chosen.has(option));
+  return isRight ? "got-it" : "not-yet";
 }
 
 const rowOf = (learnerId: string, { id }: Lesson) =>

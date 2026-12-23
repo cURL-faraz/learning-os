@@ -4,12 +4,13 @@ import { Client } from "pg";
 
 export { expect } from "@playwright/test";
 
-/** Runs one statement in the app's own database. */
-export async function databaseQuery(statement: string) {
+/** Runs one statement in the app's own database, and gives its rows. */
+export async function databaseQuery(statement: string): Promise<unknown[]> {
   const client = new Client({ connectionString: process.env["E2E_DATABASE_URL"] });
   await client.connect();
-  await client.query(statement);
+  const { rows } = await client.query<Record<string, unknown>>(statement);
   await client.end();
+  return rows;
 }
 
 /** Replaces the learner with a fresh one and creates their login session, straight in the database. */

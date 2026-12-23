@@ -1,49 +1,95 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requireLearner } from "@/auth";
-import { ContentError, ContentSourceError, getContentStatus, getRoadmaps, type Roadmap } from "@/content";
-import { VaultStatus } from "./vault-status";
+import { mapRoadmap } from "@/planner";
+import { PathAhead } from "@/ui";
+import { getLearningState, type LearningState, type NoRoadmap } from "../learning-state";
+import { getTimeZone } from "../today";
+import { DepthSwitch } from "./depth-switch";
+import { describeLayers } from "./describe";
+import { RoadmapPath } from "./roadmap-path";
+import { VaultAlert, VaultStatus } from "./vault-status";
 
 export const metadata: Metadata = { title: "Roadmap" };
 
-export default async function RoadmapPage() {
-  await requireLearner();
-  const { summary, roadmaps } = await describe();
+export default async function RoadmapPage({ searchParams }: { searchParams: Promise<{ show?: string | string[] }> }) {
+  const { id } = await requireLearner();
+  const state = await getLearningState(id);
   return (
     <>
-      <h1>Roadmap</h1>
-      <p className="text-muted mt-5 max-w-[46ch] text-xl leading-normal">{summary}</p>
-      {roadmaps.length > 0 && (
-        <ul className="mt-6 grid gap-3">
-          {roadmaps.map(({ id, title, layers }) => (
-            <li key={id}>
-              <span className="font-semibold">{title}</span>
-              <br />
-              <span className="text-muted">
-                {count(layers.length, "layer")}, {count(layers.flatMap(({ nodes }) => nodes).length, "node")}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <VaultStatus />
+      {state.kind === "ready" ? <ShownRoadmap state={state} show={(await searchParams).show} /> : <Empty {...empty[state.kind]} />}
+      <VaultStatus timeZone={await getTimeZone()} />
     </>
   );
 }
 
-const count = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? "" : "s"}`;
+function ShownRoadmap({ state, show }: { state: LearningState; show: string | string[] | undefined }) {
+  const { roadmaps, depth } = state.input;
+  const roadmap = roadmaps.find(({ id }) => id === show) ?? roadmaps[0];
+  if (!roadmap) return null;
+  const map = mapRoadmap(roadmap, state.input);
+  return (
+    <>
+      <VaultAlert />
+      {roadmaps.length > 1 && (
+        <nav aria-label="Roadmaps" className="mb-4 flex flex-wrap gap-x-6">
+          {roadmaps.map(({ id, title }) => (
+            <Link
+              key={id}
+              href={`/roadmap?show=${id}`}
+              aria-current={id === roadmap.id ? "true" : undefined}
+              className="text-muted hover:text-ink aria-[current]:text-ink inline-flex min-h-11 min-w-11 items-center underline-offset-8 aria-[current]:underline"
+            >
+              {title}
+            </Link>
+          ))}
+        </nav>
+      )}
+      <h1>{roadmap.title}</h1>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-x-8 gap-y-4">
+        <Progress done={map.done} total={map.total} />
+        <DepthSwitch depth={depth} />
+      </div>
+      {map.total > 0 ? (
+        <RoadmapPath key={`${roadmap.id} ${depth}`} layers={describeLayers(map, state.lessons)} hereId={map.hereId} />
+      ) : (
+        <p className="text-muted mt-8 max-w-[46ch] text-xl leading-normal">
+          {depth === "deep" ? "This roadmap has no nodes yet." : "This roadmap has no Job-ready nodes yet. Deep shows all there are."}
+        </p>
+      )}
+    </>
+  );
+}
 
-async function describe(): Promise<{ summary: string; roadmaps: Roadmap[] }> {
-  try {
-    const roadmaps = await getRoadmaps();
-    if (roadmaps.length) return { summary: "Found in the vault:", roadmaps };
-    const summary = (await getContentStatus())
-      ? "There is no roadmap in the vault yet. Its layers and nodes will appear here once there is one."
-      : "Your roadmap will appear here once a vault is connected.";
-    return { summary, roadmaps };
-  } catch (error) {
-    // The vault's own section below says what is wrong and how to fix it.
-    if (error instanceof ContentError) return { summary: "No roadmap can be shown until its errors are fixed.", roadmaps: [] };
-    if (error instanceof ContentSourceError) return { summary: "The roadmap could not be read.", roadmaps: [] };
-    throw error;
-  }
+function Progress({ done, total }: { done: number; total: number }) {
+  return (
+    <div className="flex grow items-center gap-4 sm:grow-0">
+      <p className="text-xl">
+        <span className="font-semibold">{done}</span> of {total}
+      </p>
+      <svg viewBox="0 0 100 4" preserveAspectRatio="none" className="h-1.5 w-40 grow rounded-full sm:grow-0" aria-hidden="true">
+        <rect width="100" height="4" className="fill-line" />
+        <rect width={total ? (100 * done) / total : 0} height="4" className="fill-result" />
+      </svg>
+    </div>
+  );
+}
+
+const empty: Record<NoRoadmap["kind"], { title: string; text: string }> = {
+  "no-vault": { title: "Roadmap", text: "Your roadmap will appear here once a vault is connected." },
+  "no-roadmap": { title: "Roadmap", text: "There is no roadmap in the vault yet. It will appear here once there is one." },
+  "broken-roadmap": { title: "Roadmap", text: "The roadmap can be shown once the mistakes below are fixed." },
+  "unreadable-vault": { title: "Roadmap", text: "The vault could not be read, so there is no roadmap to show right now." },
+};
+
+function Empty({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="grid items-center gap-x-12 gap-y-8 md:grid-cols-[1fr_1.1fr]">
+      <div>
+        <h1>{title}</h1>
+        <p className="text-muted mt-5 max-w-[46ch] text-xl leading-normal">{text}</p>
+      </div>
+      <PathAhead className="w-full max-w-48 md:max-w-xs md:justify-self-center" />
+    </div>
+  );
 }

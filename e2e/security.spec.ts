@@ -18,8 +18,10 @@ learnerTest("the app runs under its own policy without a violation", async ({ pa
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await page.getByRole("radio", { name: "Light theme" }).check();
-  await page.getByRole("link", { name: "See the roadmap" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Roadmap");
+  await page.getByRole("button", { name: "25 minutes" }).click();
+  await expect(page.getByRole("link", { name: "Start" })).toBeVisible();
+  await page.getByRole("navigation").getByRole("link", { name: "Roadmap" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Practice path");
   expect(errors).toEqual([]);
 });
 
@@ -123,6 +125,6 @@ learnerTest("a screen that fails says so, and its button tries again", async ({ 
     await databaseQuery("alter table login_account_away rename to login_account");
   }
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("How much time do you have?");
   expect(violations).toEqual([]);
 });
