@@ -41,7 +41,7 @@ test("leaving a lesson and going back to it opens the step that was left", async
   await goToStep(page, 3);
   // At once, before the last step can have been saved.
   await page.getByRole("link", { name: "Roadmap", exact: true }).click();
-  await expect(node(page, "You are here Queues Started, 6 min left")).toBeVisible();
+  await expect(node(page, "You are here How does a queue work? Queues · Started, 6 min left")).toBeVisible();
   await page.goBack();
   await expect(page.getByText("Step 3 of 5")).toBeVisible();
 });
@@ -189,12 +189,12 @@ test("a finished node counts in both roadmaps, and says so in words", async ({ p
   );
   await page.goto("/roadmap");
   await expect(page.getByText("1 of 2 lessons done", { exact: true }).first()).toBeVisible();
-  await expect(node(page, "Queues Done")).toBeVisible();
+  await expect(node(page, "How does a queue work? Queues · Done")).toBeVisible();
   await expect(node(page, "Coming next Stacks Not written yet")).toBeVisible();
   await expect(page.locator("[aria-current=step]")).toHaveCount(0);
   await page.getByRole("link", { name: "The long path" }).click();
   await expect(page.getByText("1 of 45 lessons done", { exact: true })).toBeVisible();
-  await expect(node(page, "Queues Done")).toBeVisible();
+  await expect(node(page, "How does a queue work? Queues · Done")).toBeVisible();
 
   await page.goto("/");
   await expect(heading(page)).toHaveText("You are up to date");
@@ -214,10 +214,106 @@ test("Deep shows every node, and the choice stays", async ({ page }) => {
   await expect(page.locator("main ol ol[role=list] > li > button")).toHaveCount(127);
 });
 
+test("the roadmap calls a node with a lesson what the lesson page calls it", async ({ page }) => {
+  await page.goto("/roadmap");
+  const panel = page.getByRole("complementary");
+  const title = await panel.getByRole("heading").textContent();
+  await expect(panel.getByText("Topic: Queues")).toBeVisible();
+  // What it needs first has the same name everywhere.
+  await node(page, /^Stacks/).click();
+  await expect(panel.getByRole("definition").filter({ hasText: title ?? "" })).toBeVisible();
+  await node(page, /Queues/).click();
+  await start(page).click();
+  await expect(heading(page)).toHaveText(title ?? "");
+});
+
+test("another depth keeps the open layers, the chosen node and its open steps", async ({ page }) => {
+  await page.goto("/roadmap?show=the-long-path");
+  const layer = (index: number) => page.locator("main ol > li > details").nth(index);
+  const panel = page.getByRole("complementary");
+  await panel.getByText("See the steps").click();
+  await expect(panel.locator("details")).toHaveAttribute("open");
+  await layer(2).locator("summary").click();
+  for (const [name, total] of [["Deep", 127], ["Job-ready", 45]] as const) {
+    await page.getByRole("button", { name }).click();
+    await expect(page.getByText(`0 of ${total} lessons done`, { exact: true })).toBeVisible();
+    await expect(panel.locator("details")).toHaveAttribute("open");
+    await expect(layer(0)).toHaveAttribute("open");
+    await expect(layer(1)).not.toHaveAttribute("open");
+    await expect(layer(2)).toHaveAttribute("open");
+  }
+
+  await layer(0).locator("summary").click();
+  await page.locator("#node-topic-2").click();
+  await page.getByRole("button", { name: "Deep" }).click();
+  await expect(page.getByText("0 of 127 lessons done", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: /^Sample topic number 2 / })).toBeVisible();
+  // A layer the learner folded stays folded too.
+  await expect(layer(0)).not.toHaveAttribute("open");
+
+  // This one is only in Deep, so Job-ready shows where the learner is.
+  await page.locator("#node-topic-50").click();
+  await page.getByRole("button", { name: "Job-ready" }).click();
+  await expect(panel.getByRole("heading", { name: "How does a queue work?" })).toBeVisible();
+});
+
+test("a layer that only Deep has is still open when Deep comes back", async ({ page }) => {
+  await databaseQuery("insert into learner_choice (learner_id, depth) select id, 'deep' from learner");
+  await page.goto("/roadmap");
+  const further = page.locator("details", { has: page.getByRole("heading", { name: "Further" }) });
+  await further.locator("summary").click();
+  await expect(further).toHaveAttribute("open");
+  await page.getByRole("button", { name: "Job-ready" }).click();
+  await expect(further).toHaveCount(0);
+  await page.getByRole("button", { name: "Deep" }).click();
+  await expect(further).toHaveAttribute("open");
+});
+
+for (const width of [1280, 375]) {
+  test(`one screen at a time is underlined in the navigation, at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await page.goto("/");
+    // Looks at every frame: an underline that fades leaves two of them, for as long as the browser's clock takes.
+    await page.evaluate(() => {
+      const seen = new Set<string>();
+      Object.assign(window, { seen });
+      const look = () => {
+        const links = [...document.querySelectorAll<HTMLElement>("nav[aria-label=Main] a")];
+        const lined = links.filter((link) => !/^rgba\(.*, 0\)$|^transparent$/.test(getComputedStyle(link).borderBottomColor));
+        seen.add(lined.map((link) => link.textContent).join(" and "));
+        requestAnimationFrame(look);
+      };
+      look();
+    });
+    const link = (name: string) => page.getByRole("navigation", { name: "Main" }).getByRole("link", { name });
+    const expectCurrent = async (name: string) => {
+      await expect(link(name)).toHaveAttribute("aria-current", "page");
+      await expect(page.locator("nav[aria-label=Main] [aria-current]")).toHaveCount(1);
+    };
+    await link("Roadmap").click();
+    await expectCurrent("Roadmap");
+    await page.getByRole("link", { name: "The long path" }).click();
+    await expect(page).toHaveURL(/show=the-long-path/);
+    await expectCurrent("Roadmap");
+    await link("Today").hover();
+    await link("Today").focus();
+    await expectCurrent("Roadmap");
+    await link("Today").press("Enter");
+    await expectCurrent("Today");
+    await page.goBack();
+    await expectCurrent("Roadmap");
+    await page.goForward();
+    await expectCurrent("Today");
+    // Long enough for a fade that would have started.
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => [...(window as unknown as { seen: Set<string> }).seen].sort())).toEqual(["Roadmap", "Today"]);
+  });
+}
+
 test("the panel follows the keyboard, and Escape goes back to the path", async ({ page }) => {
   await page.goto("/roadmap");
   const panel = page.getByRole("complementary");
-  await expect(panel.getByRole("heading", { name: "Queues" })).toBeVisible();
+  await expect(panel.getByRole("heading", { name: "How does a queue work?" })).toBeVisible();
   await expect(panel.getByText("40%")).toBeVisible();
   await expect(panel.getByText("job postings")).toBeVisible();
   await expect(panel.getByText("5 steps, 1 scene, 1 board, 1 exercise and 3 questions")).toBeVisible();
@@ -239,7 +335,7 @@ test.describe("on a phone", () => {
     await page.goto("/roadmap");
     await expect(start(page)).toBeInViewport();
     await node(page, /Queues/).tap();
-    const sheet = page.getByRole("dialog", { name: "Queues" });
+    const sheet = page.getByRole("dialog", { name: "How does a queue work?" });
     await expect(sheet).toBeVisible();
     const box = await sheet.boundingBox();
     expect(Math.round((box?.y ?? 0) + (box?.height ?? 0))).toBe(812);
@@ -307,13 +403,13 @@ test.describe("on a phone", () => {
   test("the sheet keeps the focus, and gives it back to the node it shows", async ({ page }) => {
     await withVaultFiles(page, sheetPath, async () => {
       await page.goto("/roadmap?show=sheet-path");
-      await node(page, /^Waits/).press("Enter");
-      await page.getByRole("dialog", { name: "Waits" }).getByRole("button", { name: "Go to First first" }).press("Enter");
-      const sheet = page.getByRole("dialog", { name: "First" });
-      await expect(sheet.getByRole("heading", { name: "First" })).toBeFocused();
+      await node(page, /^Sample Waits/).press("Enter");
+      await page.getByRole("dialog", { name: "Sample" }).getByRole("button", { name: "Go to “How does a queue work?” first" }).press("Enter");
+      const sheet = page.getByRole("dialog", { name: "How does a queue work?" });
+      await expect(sheet.getByRole("heading", { name: "How does a queue work?" })).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(sheet).toBeHidden();
-      await expect(node(page, /First Next/)).toBeFocused();
+      await expect(node(page, /First · Next/)).toBeFocused();
     });
   });
 

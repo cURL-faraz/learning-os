@@ -51,7 +51,7 @@ function ShownRoadmap({ state, show }: { state: LearningState; show: string | st
         <DepthSwitch depth={depth} />
       </div>
       {map.total > 0 ? (
-        <RoadmapPath key={`${roadmap.id} ${depth}`} layers={describeLayers(map, state.lessons)} hereId={map.hereId} />
+        <RoadmapPath key={roadmap.id} layers={describeLayers(map, state.lessons)} hereId={map.hereId} />
       ) : (
         <p className="text-muted mt-8 max-w-[46ch] text-xl leading-normal">
           {depth === "deep" ? "This roadmap has no nodes yet." : "This roadmap has no Job-ready nodes yet. Deep shows all there are."}
