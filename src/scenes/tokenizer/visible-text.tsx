@@ -18,8 +18,8 @@ export function MarkedText({ text, className }: { text: string; className: strin
 export const VisibleText = memo(function VisibleText({ text }: { text: string }) {
   const shown = startOf(text);
   return (
-    <div className="mb-3">
-      <MarkedText text={shown} className="line-clamp-6 min-h-7 text-lg" />
+    <div className="mb-3 px-3.5">
+      <MarkedText text={shown} className="mb-1 line-clamp-6 min-h-7 text-lg" />
       <p className="text-muted text-sm">
         <span>{count(countCharacters(text), "character")}</span>
         {shown.includes(" ") && (

@@ -43,14 +43,14 @@ export function Guesses({ guesses, tokenizer, isChecked, onCheck }: Props) {
         else fields.current[empty]?.focus();
       }}
     >
-      <ul className="space-y-4">
+      <ul className="space-y-3">
         {guesses.map(({ label, text, explanation }, i) => {
           const tokens = real?.[i];
           return (
-            <li key={i} className="bg-surface border-line rounded-lg border p-4">
+            <li key={i} className="bg-surface border-line rounded-lg border px-4 py-3">
               <p dir="auto" className="text-muted text-sm">{label}</p>
               <MarkedText text={text} className="block text-xl font-medium" />
-              <div className="mt-2 flex flex-wrap items-center gap-x-6 gap-y-2">
+              <div className="mt-1 flex flex-wrap items-center gap-x-6 gap-y-1">
                 <label className="flex items-center gap-3">
                   <span className="sr-only">
                     {label}, {nameOf(lookOf([new TextEncoder().encode(text)])[0] ?? [])}.
@@ -73,7 +73,7 @@ export function Guesses({ guesses, tokenizer, isChecked, onCheck }: Props) {
                 </label>
                 {tokens !== undefined && (
                   <p id={`${id}-${i}`} className="flex items-center gap-2">
-                    Real count
+                    Real count{" "}
                     <strong className="text-lg font-semibold">{count(tokens, "token")}</strong>
                     {Number(numbers[i]) === tokens && (
                       <span className="text-result flex items-center gap-1.5 font-medium">

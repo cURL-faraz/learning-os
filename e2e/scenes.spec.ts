@@ -342,7 +342,8 @@ learnerTest("ten spaces are ten marks and 10 characters, and what is copied stay
   await field(page).press("ControlOrMeta+a");
   await field(page).press("ControlOrMeta+c");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(" ".repeat(10));
-  await field(page).press("End");
+  // End scrolls on a Mac, and leaves the text selected.
+  await field(page).press("ArrowRight");
   await field(page).press("ControlOrMeta+v");
   await expect(page.getByText("20 characters", { exact: true })).toBeVisible();
   await field(page).fill("a\tb\nc");
@@ -445,7 +446,7 @@ learnerTest("guesses stand beside the real counts after Check, with the keyboard
   await page.keyboard.press("Enter");
 
   const rows = page.locator("form li");
-  await expect(rows.nth(0)).toContainText("Real count1 token");
+  await expect(rows.nth(0)).toContainText("Real count 1 token");
   await expect(rows.nth(0)).toContainText("Spaces in a row share one token.");
   await expect(rows.nth(0)).not.toContainText("Same");
   await expect(rows.nth(1)).toContainText("3 tokens Same");
