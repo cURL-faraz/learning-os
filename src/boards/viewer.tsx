@@ -38,24 +38,29 @@ interface Props {
   /** Called when the learner goes on from the whole map, which follows the last stage. */
   onPassed?: () => void;
   /**
-   * For a lesson with its own Previous and Next: they move the board, and its own two are not shown. The
-   * drawing is lower and its words come right under it, so both show above the lesson's buttons.
+   * For a lesson with its own Previous, Next and arrow keys: they move the board. It shows no such buttons
+   * and does not listen for keys. The drawing is lower and its words come right under it, so both show
+   * above the lesson's buttons.
    */
   controls?: Ref<BoardControls>;
+  /** Told each time `canGoBack` changes, for a button that shows it. */
+  onCanGoBack?: (canGoBack: boolean) => void;
 }
 
 export interface BoardControls {
   goOn: () => void;
-  /** False when the board is at its first stage. */
-  goBack: () => boolean;
+  goBack: () => void;
+  /** False at the first stage. */
+  canGoBack: boolean;
+  /** The box the board is drawn in, without its words. */
+  drawing: () => HTMLElement | null;
 }
 
 /**
  * Shows a board stage by stage, then as a whole map. Buttons and the left and right arrow keys move
- * through it. A key press that moved the board is marked with preventDefault, so a lesson that
- * listens for the same keys can tell and stay where it is.
+ * through it, or the lesson around it does with `controls`.
  */
-export function BoardViewer({ board, onPassed, controls }: Props) {
+export function BoardViewer({ board, onPassed, controls, onCanGoBack }: Props) {
   const last = board.stages.length;
   const [stage, setStage] = useState(1);
   const [isMap, setIsMap] = useState(false);
@@ -80,9 +85,13 @@ export function BoardViewer({ board, onPassed, controls }: Props) {
   function goBack() {
     if (isMap) setIsMap(false);
     else if (stage > 1) setStage(stage - 1);
-    return canGoBack;
   }
-  useImperativeHandle(controls, () => ({ goOn, goBack }));
+  useImperativeHandle(controls, () => ({ goOn, goBack, canGoBack, drawing: () => scroller.current }));
+
+  useEffect(() => {
+    onCanGoBack?.(canGoBack);
+    return () => onCanGoBack?.(false);
+  }, [canGoBack, onCanGoBack]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -92,8 +101,9 @@ export function BoardViewer({ board, onPassed, controls }: Props) {
     else return;
     event.preventDefault();
   });
-  // Added once: adding it again after each change would put it behind the listener of a lesson around it.
+  const usesKeys = !controls;
   useEffect(() => {
+    if (!usesKeys) return;
     const listen = (event: KeyboardEvent) => {
       onKeyDown(event);
     };
@@ -101,7 +111,7 @@ export function BoardViewer({ board, onPassed, controls }: Props) {
     return () => {
       window.removeEventListener("keydown", listen);
     };
-  }, []);
+  }, [usesKeys]);
 
   const current = board.stages[stage - 1];
   useEffect(() => {

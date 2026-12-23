@@ -38,10 +38,10 @@ const single = {
   kind: "question",
   question: { id: "one", kind: "single", prompt: "p", options: ["A", "B"], answer: "B", explanation: "e", nodes: [] },
 } satisfies Part;
-const multiple: Part = {
+const multiple = {
   kind: "question",
   question: { id: "many", kind: "multiple", prompt: "p", options: ["A", "B", "C"], answer: ["A", "B"], explanation: "e", nodes: [] },
-};
+} satisfies Part;
 const short: Part = {
   kind: "question",
   question: { id: "why", kind: "short", prompt: "p", answer: "model", explanation: "e", nodes: [] },
@@ -299,6 +299,20 @@ test("a stored answer that no longer fits its question counts as none", async ()
   expect([...(await getLessonProgress(me, now)).answers.keys()]).toEqual(["many"]);
   await (await getDb()).execute(sql`update question_answer set response = '{"not": "a list"}' where learner_id = ${me}`);
   expect((await getLessonProgress(me, quiz)).answers.size).toBe(0);
+});
+
+test("a stored answer is judged again by the question as it is now", async () => {
+  const quiz = lesson(["a"], [single, multiple, short]);
+  await recordAnswer(me, quiz, { questionId: "one", response: ["B"] });
+  await recordAnswer(me, quiz, { questionId: "many", response: ["A"] });
+  await recordAnswer(me, quiz, { questionId: "why", response: ["mine"], selfRating: "partly" });
+  const now = lesson(["a"], [
+    { kind: "question", question: { ...single.question, answer: "A" } },
+    { kind: "question", question: { ...multiple.question, answer: ["A"] } },
+    short,
+  ]);
+  const { answers } = await getLessonProgress(me, now);
+  expect([...answers].map(([id, { result }]) => [id, result])).toEqual([["many", "got-it"], ["one", "not-yet"], ["why", "partly"]]);
 });
 
 test("what is not in the lesson is refused and leaves no trace", async () => {

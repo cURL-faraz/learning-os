@@ -85,7 +85,7 @@ test("the page gets no answer before the learner gave one", async () => {
   const before = JSON.stringify(await view());
   for (const secret of [...explanations, "Nobody can be overtaken"]) expect(before).not.toContain(secret);
   expect(await showModelAnswer({ lessonId, questionId: "queue-fair" })).toContain("Nobody can be overtaken");
-  await expect(showModelAnswer({ lessonId, questionId: "queue-order" })).rejects.toThrow("Only a short question");
+  expect(await showModelAnswer({ lessonId, questionId: "queue-order" })).toBeNull();
 
   const response = ["The one who came last"];
   const feedback = await saveAnswer({ lessonId, questionId: "queue-order", response });
@@ -106,17 +106,32 @@ test("an exercise counts once it passed or its solution was opened", async () =>
   const left = { isDone: false, exercisesLeft: [exerciseId] };
   expect(await savePlace({ lessonId, step, isOpening: false })).toEqual(left);
   expect(await saveAttempt({ lessonId, exerciseId, passed: false, durationMs: 12.5 })).toEqual(left);
-  expect(await saveSolutionOpened({ lessonId, exerciseId })).toEqual({ isDone: true, exercisesLeft: [] });
+  const done = { isDone: true, exercisesLeft: [] };
+  expect(await saveSolutionOpened({ lessonId, exerciseId })).toEqual(done);
+  // The panel reports it again after a reload.
+  expect(await saveSolutionOpened({ lessonId, exerciseId })).toEqual(done);
 });
 
-test("answers and attempts that do not fit are refused", async () => {
+test("what the lesson no longer has gives null, so the page can say that the lesson changed", async () => {
+  await logIn({});
+  const { saveAnswer, saveAttempt, savePlace, saveSolutionOpened, showModelAnswer } = await import("./actions");
+  const step = { index: 0, title: "a", isSeen: true };
+  expect(await savePlace({ lessonId: "gone", step, isOpening: false })).toBeNull();
+  expect(await saveAnswer({ lessonId, questionId: "gone", response: ["a"] })).toBeNull();
+  expect(await saveAnswer({ lessonId, questionId: "queue-order", response: ["An option that is gone"] })).toBeNull();
+  // It was a question with options when the page was opened.
+  expect(await saveAnswer({ lessonId, questionId: "queue-fair", response: ["a"] })).toBeNull();
+  expect(await showModelAnswer({ lessonId, questionId: "gone" })).toBeNull();
+  expect(await saveAttempt({ lessonId, exerciseId: "gone", passed: true, durationMs: 1 })).toBeNull();
+  expect(await saveSolutionOpened({ lessonId, exerciseId: "gone" })).toBeNull();
+});
+
+test("answers and attempts that make no sense are refused", async () => {
   await logIn({});
   const { saveAnswer, saveAttempt } = await import("./actions");
   const long = "x".repeat(100_000);
   const questionId = "queue-fair";
   await expect(saveAnswer({ lessonId, questionId, response: [long], selfRating: "partly" })).rejects.toThrow("Too big");
-  await expect(saveAnswer({ lessonId, questionId: "nope", response: ["a"] })).rejects.toThrow("no question");
-  await expect(saveAttempt({ lessonId, exerciseId: "nope", passed: true, durationMs: 1 })).rejects.toThrow("no exercise");
   await expect(saveAttempt({ lessonId, exerciseId: "take-next", passed: true, durationMs: -1 })).rejects.toThrow("Too small");
 });
 

@@ -26,6 +26,8 @@ interface Props {
   onAttempt?: (attempt: Attempt) => void;
   /** The first time the solution is opened here. */
   onSolutionOpened?: () => void;
+  /** Passed, or its solution was opened: going on is the main thing to do now, and running the tests is not. */
+  isFinished?: boolean;
   timeLimitMs?: number;
 }
 
@@ -34,7 +36,7 @@ interface Props {
  * the panel is mounted, so mount it when the learner gets to the exercise. Give it `key={exercise.id}`
  * if one exercise can replace another.
  */
-export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimitMs = 10_000 }: Props) {
+export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinished = false, timeLimitMs = 10_000 }: Props) {
   const { title, prompt, tests, hints, solution } = exercise;
   const names = tests.map(({ name }) => name);
 
@@ -173,7 +175,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <PrimaryButton onClick={() => void runTests()}>
+            <PrimaryButton isQuiet={isFinished} onClick={() => void runTests()}>
               {phase === "idle" ? "Run tests" : phase === "waiting" ? "Waiting for Python…" : "Running…"}
             </PrimaryButton>
             {phase === "running" && (

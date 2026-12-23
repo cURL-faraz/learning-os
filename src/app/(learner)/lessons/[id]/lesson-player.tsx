@@ -1,18 +1,20 @@
 "use client";
 
-import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BoardViewer, type BoardControls } from "@/boards";
+import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
 import { count } from "@/words";
 import { saveAttempt, saveSolutionOpened } from "./actions";
 import { LessonEnd } from "./lesson-end";
-import { LessonExercise } from "./lesson-exercise";
-import type { LessonView, PartView, Standing, StepView } from "./lesson-view";
+import type { LessonView, PartView, Standing } from "./lesson-view";
 import { Prose } from "./prose";
 import { openQuestion, QuestionCard, type QuestionState } from "./question-card";
+import { StepContent } from "./step-content";
 import { StepRail } from "./step-rail";
 import { usePlace } from "./use-place";
+import { useVisual } from "./use-visual";
 
 interface Props {
   lesson: LessonView;
@@ -22,7 +24,7 @@ interface Props {
 }
 
 /** These use the arrow keys themselves. */
-const usesArrows = "input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls]";
+const usesArrows = "input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls], pre";
 const quiet =
   "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
 
@@ -33,14 +35,17 @@ export function LessonPlayer(props: Props) {
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
   const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, standing: known });
-  const { step, isSeen, moves, isLast, unsaved, standing, goTo, goOn, goBack, followExercise } = place;
+  const { step, isSeen, moves, isLast, standing, goTo, goOn, goBack } = place;
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
 
   const top = useRef<HTMLDivElement>(null);
   const start = useRef<HTMLHeadingElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const board = useRef<BoardControls>(null);
-  const boardPlace = useRef<HTMLDivElement>(null);
+  const [canBoardGoBack, setBoardGoBack] = useState(false);
+  const visual = useVisual(board);
+  /** Finished since the lesson was opened, saved or not. */
+  const [finishedHere, setFinishedHere] = useState<readonly string[]>([]);
 
   useEffect(() => {
     if (!moves) return;
@@ -53,26 +58,28 @@ export function LessonPlayer(props: Props) {
     else goOn();
   };
   const onNext = () => {
-    if (!board.current) {
-      passStep();
-      return;
-    }
-    // On a phone the text comes first. Bring the board up, and move it only if it was in view, so no
-    // stage passes unseen.
-    const { top: boardTop = 0 } = boardPlace.current?.getBoundingClientRect() ?? {};
-    const wasInView = boardTop < window.innerHeight * 0.6;
-    if (boardTop > window.innerHeight * 0.3) boardPlace.current?.scrollIntoView({ block: "start" });
-    if (wasInView) board.current.goOn();
+    if (visual.bringBack()) return;
+    if (board.current) board.current.goOn();
+    else passStep();
   };
   const onPrevious = () => {
-    if (!board.current?.goBack()) goBack();
+    if (!board.current?.canGoBack) goBack();
+    else if (!visual.bringBack()) board.current.goBack();
   };
 
+  const current = steps[step];
+  const hasBoard = current?.core.some((part) => part.kind === "board" && part.result.ok) ?? false;
+  const hasNext = !isLast || hasBoard;
+
+  // The one listener for the arrow keys: they do what Previous and Next do.
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (!isSeen || (event.target instanceof Element && event.target.closest(usesArrows))) return;
-    if (event.key === "ArrowRight" && !isLast) goOn();
-    else if (event.key === "ArrowLeft") goBack();
+    if (event.key === "ArrowRight" && hasNext) onNext();
+    else if (event.key === "ArrowLeft") onPrevious();
+    else return;
+    // Else a focused drawing would scroll as well.
+    event.preventDefault();
   });
   useEffect(() => {
     const listen = (event: KeyboardEvent) => { onKeyDown(event); };
@@ -80,14 +87,13 @@ export function LessonPlayer(props: Props) {
     return () => { window.removeEventListener("keydown", listen); };
   }, []);
 
-  const current = steps[step];
   if (!current) return null;
-  const hasBoard = current.core.some((part) => part.kind === "board" && part.result.ok);
-  const left = steps.flatMap(({ core }, index) =>
-    core.flatMap((part) =>
-      part.kind === "exercise" && standing.exercisesLeft.includes(part.exercise.id) ? { title: part.exercise.title, step: index } : [],
-    ),
-  );
+  const isFinished = (exerciseId: string) => !standing.exercisesLeft.includes(exerciseId) || finishedHere.includes(exerciseId);
+  const hasExerciseToDo = current.core.some((part) => part.kind === "exercise" && !isFinished(part.exercise.id));
+  // Saved as the end, not done, and nothing of this lesson is left: then the vault has other steps or exercises now.
+  const isEndGone =
+    isLast && isSeen && place.isPlaceSaved && !standing.isDone &&
+    !steps.some(({ core }) => core.some((part) => part.kind === "exercise" && standing.exercisesLeft.includes(part.exercise.id)));
   const { id: lessonId } = lesson;
 
   const showPart = (part: PartView) => {
@@ -96,8 +102,8 @@ export function LessonPlayer(props: Props) {
         return <Prose html={part.html} />;
       case "board":
         return part.result.ok ? (
-          <div ref={boardPlace} className="scroll-mt-4">
-            <BoardViewer board={part.result.board} controls={board} onPassed={passStep} />
+          <div ref={visual.watch} className="scroll-mt-4">
+            <BoardViewer board={part.result.board} controls={board} onPassed={passStep} onCanGoBack={setBoardGoBack} />
           </div>
         ) : (
           <div className="border-edge rounded-xl border border-dashed p-6">
@@ -106,14 +112,26 @@ export function LessonPlayer(props: Props) {
           </div>
         );
       case "scene":
-        return <SceneView scene={part.scene} />;
+        return (
+          <div ref={visual.watch} className="scroll-mt-4">
+            <SceneView scene={part.scene} />
+          </div>
+        );
       case "exercise": {
         const { exercise } = part;
         return (
-          <LessonExercise
+          <ExercisePanel
+            key={exercise.id}
             exercise={exercise}
-            onAttempt={(attempt) => { followExercise(saveAttempt({ lessonId, exerciseId: exercise.id, ...attempt })); }}
-            onSolutionOpened={() => { followExercise(saveSolutionOpened({ lessonId, exerciseId: exercise.id })); }}
+            isFinished={isFinished(exercise.id)}
+            onAttempt={(attempt) => {
+              if (attempt.passed) setFinishedHere((all) => [...all, exercise.id]);
+              place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, ...attempt }));
+            }}
+            onSolutionOpened={() => {
+              setFinishedHere((all) => [...all, exercise.id]);
+              place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id }));
+            }}
           />
         );
       }
@@ -125,6 +143,7 @@ export function LessonPlayer(props: Props) {
             question={question}
             state={questions[question.id] ?? openQuestion(question)}
             onChange={(state) => { setQuestions((all) => ({ ...all, [question.id]: state })); }}
+            onLessonChanged={place.noteChange}
           />
         );
       }
@@ -132,7 +151,7 @@ export function LessonPlayer(props: Props) {
   };
 
   return (
-    <div ref={top} data-wide className="scroll-mt-4">
+    <div ref={top} data-wide className="scroll-mt-4 wrap-anywhere">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 sm:mb-10">
         <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{lesson.title}</h1>
         {isSeen && <StepRail titles={titles} step={step} isDone={standing.isDone} onPick={goTo} />}
@@ -160,107 +179,57 @@ export function LessonPlayer(props: Props) {
 
       {isLast && isSeen && (
         <div ref={end} tabIndex={-1} aria-live="polite" className="mx-auto mt-12 max-w-[42rem] outline-none">
-          <LessonEnd outcome={lesson.outcome} total={titles.length} isDone={standing.isDone} left={left} onPick={goTo} />
+          <LessonEnd lesson={lesson} {...standing} onPick={goTo} />
         </div>
       )}
 
-      <p role="status" className="mx-auto max-w-[42rem]">
-        {unsaved && <span className="mt-8 block">{unsavedText(unsaved, isSeen)}</span>}
-      </p>
-
-      {isSeen && (
-        <div className="bg-paper border-line sticky bottom-0 mt-10 flex justify-between gap-3 border-t py-3">
-          <button type="button" aria-disabled={step === 0 && !hasBoard} onClick={onPrevious} className={quiet}>Previous</button>
-          {(!isLast || hasBoard) && <PrimaryButton onClick={onNext}>Next</PrimaryButton>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function unsavedText(what: "place" | "exercise", isSeen: boolean): string {
-  if (what === "exercise") return "Your exercise result could not be saved. Run the tests or open the solution again.";
-  return isSeen
-    ? "Your place could not be saved. It is tried again at the next step."
-    : "Your place could not be saved. Keep going tries it again.";
-}
-
-interface StepContentProps {
-  step: StepView;
-  heading: Ref<HTMLHeadingElement>;
-  showPart: (part: PartView) => ReactNode;
-  hasMoved: boolean;
-}
-
-/**
- * With a visual: that on the left and the rest on the right, or all in the order written on a phone.
- * Without one: a single column that is easy to read. An exercise gets the full width.
- */
-function StepContent({ step, heading, showPart, hasMoved }: StepContentProps) {
-  const { title, core, underTheHood, sources } = step;
-  const hasVisual = core.some(({ kind }) => kind === "board" || kind === "scene");
-  const hasExercise = core.some(({ kind }) => kind === "exercise");
-  const more = (underTheHood !== null || sources.length > 0) && (
-    <div className="border-line border-t">
-      {underTheHood && (
-        <details className="group border-line border-b">
-          <Fold name="Under the hood" note={`${underTheHood.readingMinutes} min read`} />
-          <div className="pb-5">
-            <Prose html={underTheHood.html} />
+      <div data-bar className="bg-paper sticky bottom-0 mt-10">
+        <Messages place={place} isEndGone={isEndGone} />
+        {isSeen && (
+          <div className="border-line flex justify-between gap-3 border-t py-3">
+            <button type="button" aria-disabled={step === 0 && !canBoardGoBack} onClick={onPrevious} className={quiet}>Previous</button>
+            {hasNext && <PrimaryButton isQuiet={isLast || hasExerciseToDo} onClick={onNext}>Next</PrimaryButton>}
           </div>
-        </details>
-      )}
-      {sources.length > 0 && (
-        <details className="group">
-          <Fold name="Source" note="" />
-          <ul className="text-muted grid gap-3 pb-4">
-            {sources.map(({ source, detail }, index) => (
-              <li key={index}>
-                {source.url ? (
-                  <a href={source.url} target="_blank" rel="noopener noreferrer" className="text-ink inline-block min-h-11 py-2 underline underline-offset-4">
-                    {source.title}
-                  </a>
-                ) : (
-                  <span className="text-ink">{source.title}</span>
-                )}
-                {detail && <span className="prose block" dangerouslySetInnerHTML={{ __html: detail }} />}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+        )}
+      </div>
     </div>
   );
-  const rows = core.length + 1;
+}
+
+/** What went wrong with saving, right above the bar's buttons, and the way to mend it. */
+function Messages({ place, isEndGone }: { place: ReturnType<typeof usePlace>; isEndGone: boolean }) {
+  const { unsaved, isTrying, tryAgain } = place;
+  const box = useRef<HTMLDivElement>(null);
+  // Runs while the button that is about to go still has the focus, which would otherwise be lost.
+  const keepFocus = useCallback(
+    (button: HTMLButtonElement) => () => {
+      if (button === document.activeElement) box.current?.focus({ preventScroll: true });
+    },
+    [],
+  );
+  const what = [unsaved.place && "place", unsaved.work && "progress on the exercise"].filter(Boolean).join(" and your ");
   return (
     <div
-      className={`grid grid-cols-1 gap-y-6 ${hasMoved ? "animate-step-in" : ""} ${
-        hasVisual ? "gap-x-12 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)] lg:grid-rows-(--rows)" : `mx-auto w-full *:max-w-[42rem] ${hasExercise ? "max-w-5xl" : "max-w-[42rem]"}`
-      }`}
-      // The last row takes what is left of the visual's height, so the text stays together at the top.
-      style={hasVisual ? ({ "--rows": `repeat(${rows}, auto) 1fr` } as CSSProperties) : undefined}
+      ref={box}
+      role="status"
+      tabIndex={-1}
+      className="not-empty:border-line flex flex-wrap items-center gap-x-4 gap-y-2 outline-none not-empty:border-t not-empty:py-3"
     >
-      <h2 ref={heading} tabIndex={-1} dir="auto" className="text-3xl leading-tight font-semibold tracking-tight text-balance outline-none sm:text-4xl lg:col-start-auto">
-        {title}
-      </h2>
-      {core.map((part, index) => {
-        const isVisual = part.kind === "board" || part.kind === "scene";
-        const place = hasVisual ? (isVisual ? "lg:col-start-1 lg:row-start-1 lg:row-end-[-1]" : "lg:col-start-2") : part.kind === "exercise" ? "max-w-none!" : "";
-        return <div key={index} className={`min-w-0 ${place}`}>{showPart(part)}</div>;
-      })}
-      {more && <div className={`min-w-0 ${hasVisual ? "lg:col-start-2" : ""}`}>{more}</div>}
+      {place.hasChanged || isEndGone ? (
+        <>
+          <span>This lesson has changed.</span>
+          <PrimaryButton isQuiet={!isEndGone} onClick={() => { window.location.reload(); }}>Open it again</PrimaryButton>
+        </>
+      ) : (
+        what && (
+          <>
+            <span>Your {what} could not be saved.</span>
+            <button ref={keepFocus} type="button" aria-disabled={isTrying} onClick={() => void tryAgain()} className={quiet}>
+              {isTrying ? "Trying again…" : "Try again"}
+            </button>
+          </>
+        )
+      )}
     </div>
-  );
-}
-
-function Fold({ name, note }: { name: string; note: string }) {
-  return (
-    <summary className="hover:text-focus flex min-h-12 cursor-pointer list-none items-center gap-3 transition-colors [&::-webkit-details-marker]:hidden">
-      <svg viewBox="0 0 12 12" aria-hidden="true" className="size-3 fill-none stroke-current stroke-2 transition-transform group-open:rotate-90">
-        <path d="M4 2l4 4-4 4" />
-      </svg>
-      <span className="font-medium">{name}</span>
-      {note && <span className="text-muted">{note}</span>}
-    </summary>
   );
 }

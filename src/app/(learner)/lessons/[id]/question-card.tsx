@@ -20,43 +20,53 @@ interface Props {
   question: QuestionView;
   state: QuestionState;
   onChange: (state: QuestionState) => void;
+  /** The lesson was edited, and this question can no longer be answered as it is here. */
+  onLessonChanged: () => void;
 }
 
 const ratings = { "got-it": "Got it", partly: "Partly", "not-yet": "Not yet" } as const;
 const button =
   "border-edge hover:border-focus aria-disabled:border-line aria-disabled:text-muted min-h-12 cursor-pointer rounded-lg border px-5 font-medium transition-colors aria-disabled:cursor-default";
 
-export function QuestionCard({ lessonId, question, state, onChange }: Props) {
+export function QuestionCard({ lessonId, question, state, onChange, onLessonChanged }: Props) {
   const { id: questionId, kind, prompt, options } = question;
   const { response, modelAnswer, feedback } = state;
   const [isWaiting, setWaiting] = useState(false);
-  const [hasFailed, setFailed] = useState(false);
+  const [failure, setFailure] = useState("");
   const below = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
   const promptId = useId();
   const canAnswer = !isWaiting && response.some((text) => text.trim());
 
   /** Asks the server, then shows what it gave. The pressed button goes away, so the focus moves on. */
-  async function ask<T>(request: () => Promise<T>, next: (answer: T) => QuestionState) {
+  async function ask<T>(request: () => Promise<T | null>, next: (answer: T) => QuestionState, ifItFails: string) {
     if (!canAnswer) return;
     setWaiting(true);
-    setFailed(false);
+    setFailure("");
     try {
       const answer = await request();
+      if (answer === null) {
+        onLessonChanged();
+        return;
+      }
       flushSync(() => { onChange(next(answer)); });
       below.current?.focus();
     } catch {
-      setFailed(true);
+      setFailure(ifItFails);
     } finally {
       setWaiting(false);
     }
   }
   function save(selfRating?: Feedback["result"]) {
     const answer = { lessonId, questionId, response, ...(selfRating && { selfRating }) };
-    void ask(() => saveAnswer(answer), (given) => ({ response, feedback: given }));
+    void ask(() => saveAnswer(answer), (given) => ({ response, feedback: given }), "Your answer could not be saved.");
   }
   function compare() {
-    void ask(() => showModelAnswer({ lessonId, questionId }), (answer) => ({ response, modelAnswer: answer }));
+    void ask(
+      () => showModelAnswer({ lessonId, questionId }),
+      (answer) => ({ response, modelAnswer: answer }),
+      "The model answer could not be loaded.",
+    );
   }
   function startAgain() {
     flushSync(() => { onChange({ response: [] }); });
@@ -77,6 +87,7 @@ export function QuestionCard({ lessonId, question, state, onChange }: Props) {
             dir="auto"
             rows={3}
             maxLength={5000}
+            readOnly={isWaiting}
             value={response[0] ?? ""}
             onChange={(event) => { onChange({ response: [event.target.value] }); }}
             className="bg-surface border-edge mt-4 block w-full rounded-lg border px-4 py-3"
@@ -86,7 +97,9 @@ export function QuestionCard({ lessonId, question, state, onChange }: Props) {
         <Options
           {...{ promptId, kind, options, response, feedback }}
           name={questionId}
-          onPick={(picked) => { onChange({ response: picked }); }}
+          onPick={(picked) => {
+            if (!isWaiting) onChange({ response: picked });
+          }}
         />
       )}
 
@@ -137,7 +150,7 @@ export function QuestionCard({ lessonId, question, state, onChange }: Props) {
           </>
         )}
       </div>
-      <p role="status">{hasFailed && <span className="mt-3 block">Your answer could not be saved. Try once more.</span>}</p>
+      <p role="status">{failure && <span className="mt-3 block">{failure} Try once more.</span>}</p>
     </section>
   );
 }

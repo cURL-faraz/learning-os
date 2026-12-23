@@ -33,6 +33,18 @@
     --page: 80rem;
   }
 
+  /* The bar with Next stays at the bottom of a lesson. What gets the focus stops above it. */
+  :root:has([data-bar]) {
+    scroll-padding-bottom: 6rem;
+  }
+  :root:has([data-bar] [role="status"]:not(:empty)) {
+    scroll-padding-bottom: 12rem;
+  }
+  /* The bar's own buttons always show, so the page need not move for them. */
+  [data-bar] * {
+    scroll-margin-bottom: -12rem;
+  }
+
   body {
     @apply bg-paper text-ink font-sans;
     font-size: 1.0625rem;

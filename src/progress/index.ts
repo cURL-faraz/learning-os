@@ -5,6 +5,7 @@ import "server-only";
 export {
   getLessonProgress,
   getProgress,
+  isFinished,
   recordAnswer,
   recordAttempt,
   recordSolutionOpened,
@@ -14,6 +15,6 @@ export {
   type LessonRecord,
   type LessonStatus,
 } from "./lessons";
-export type { Answer } from "./answers";
+export { LessonChangedError, type Answer } from "./answers";
 export type { Place, ShownStep } from "./place";
 export { chooseDepth, chooseTime, getChoices, timeChoices, type Choices, type Depth, type TimeChoice } from "./choices";

@@ -4,10 +4,11 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireLearner } from "@/auth";
 import { getLesson, type Lesson, type Question } from "@/content";
-import { recordAnswer, recordAttempt, recordSolutionOpened, recordStep } from "@/progress";
+import { LessonChangedError, recordAnswer, recordAttempt, recordSolutionOpened, recordStep } from "@/progress";
 import { feedbackOn, standingOf, type Feedback, type Standing } from "./lesson-view";
 
-// Each action checks who asks first, and reads the lesson itself: the page only names things.
+// Each action checks who asks first, and reads the lesson itself: the page only names things. What the
+// page names may be gone, because the lesson was edited while it was open. Then the action gives null.
 
 const id = z.string().max(300);
 
@@ -20,25 +21,27 @@ const placeSchema = z.object({
 });
 
 /** Remembers where the learner is in a lesson. */
-export async function savePlace(place: z.input<typeof placeSchema>): Promise<Standing> {
+export async function savePlace(place: z.input<typeof placeSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
   const { lessonId, step, isOpening } = placeSchema.parse(place);
-  const progress = await recordStep(learner.id, await openLesson(lessonId), step);
+  const standing = await nullIfChanged(async () => standingOf(await recordStep(learner.id, await openLesson(lessonId), step)));
   // Makes the browser drop the screens it keeps for its Back button. Once is enough: none of them can
   // come back while the lesson is open, so the later steps need not render anything again.
   if (isOpening) revalidatePath("/", "layout");
-  return standingOf(progress);
+  return standing;
 }
 
 const questionSchema = z.object({ lessonId: id, questionId: id });
 
 /** The model answer of a short question, for the learner to compare their own with. */
-export async function showModelAnswer(asked: z.input<typeof questionSchema>): Promise<string> {
+export async function showModelAnswer(asked: z.input<typeof questionSchema>): Promise<string | null> {
   await requireLearner();
   const { lessonId, questionId } = questionSchema.parse(asked);
-  const question = findQuestion(await openLesson(lessonId), questionId);
-  if (question.kind !== "short") throw new Error("Only a short question has a model answer.");
-  return question.answer;
+  return nullIfChanged(async () => {
+    const question = findQuestion(await openLesson(lessonId), questionId);
+    if (question.kind !== "short") throw new LessonChangedError("Only a short question has a model answer.");
+    return question.answer;
+  });
 }
 
 const answerSchema = questionSchema.extend({
@@ -46,12 +49,14 @@ const answerSchema = questionSchema.extend({
   selfRating: z.enum(["got-it", "partly", "not-yet"]).optional(),
 });
 
-export async function saveAnswer(answer: z.input<typeof answerSchema>): Promise<Feedback> {
+export async function saveAnswer(answer: z.input<typeof answerSchema>): Promise<Feedback | null> {
   const learner = await requireLearner();
   const { lessonId, questionId, response, selfRating } = answerSchema.parse(answer);
-  const lesson = await openLesson(lessonId);
-  const result = await recordAnswer(learner.id, lesson, { questionId, response, ...(selfRating && { selfRating }) });
-  return feedbackOn(findQuestion(lesson, questionId), result);
+  return nullIfChanged(async () => {
+    const lesson = await openLesson(lessonId);
+    const result = await recordAnswer(learner.id, lesson, { questionId, response, ...(selfRating && { selfRating }) });
+    return feedbackOn(findQuestion(lesson, questionId), result);
+  });
 }
 
 const exerciseSchema = z.object({ lessonId: id, exerciseId: id });
@@ -60,21 +65,32 @@ const attemptSchema = exerciseSchema.extend({
   durationMs: z.number().min(0).max(3_600_000),
 });
 
-export async function saveAttempt(attempt: z.input<typeof attemptSchema>): Promise<Standing> {
+export async function saveAttempt(attempt: z.input<typeof attemptSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
   const { lessonId, exerciseId, passed, durationMs } = attemptSchema.parse(attempt);
-  return standingOf(await recordAttempt(learner.id, await openLesson(lessonId), exerciseId, { passed, durationMs }));
+  return nullIfChanged(async () =>
+    standingOf(await recordAttempt(learner.id, await openLesson(lessonId), exerciseId, { passed, durationMs })),
+  );
 }
 
-export async function saveSolutionOpened(opened: z.input<typeof exerciseSchema>): Promise<Standing> {
+export async function saveSolutionOpened(opened: z.input<typeof exerciseSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
   const { lessonId, exerciseId } = exerciseSchema.parse(opened);
-  return standingOf(await recordSolutionOpened(learner.id, await openLesson(lessonId), exerciseId));
+  return nullIfChanged(async () => standingOf(await recordSolutionOpened(learner.id, await openLesson(lessonId), exerciseId)));
+}
+
+async function nullIfChanged<T>(action: () => Promise<T>): Promise<T | null> {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof LessonChangedError) return null;
+    throw error;
+  }
 }
 
 async function openLesson(lessonId: string): Promise<Lesson> {
   const lesson = await getLesson(lessonId);
-  if (!lesson) throw new Error("There is no such lesson.");
+  if (!lesson) throw new LessonChangedError("There is no such lesson.");
   return lesson;
 }
 
@@ -82,5 +98,5 @@ function findQuestion(lesson: Lesson, questionId: string): Question {
   for (const part of lesson.steps.flatMap(({ core }) => core)) {
     if (part.kind === "question" && part.question.id === questionId) return part.question;
   }
-  throw new Error("There is no such question in this lesson.");
+  throw new LessonChangedError("There is no such question in this lesson.");
 }

@@ -1,6 +1,11 @@
 import { z } from "zod";
 import type { Question } from "@/content";
 
+/**
+ * Something does not fit the lesson as it is now. The lesson was edited while the learner had it open.
+ */
+export class LessonChangedError extends Error {}
+
 export interface Answer {
   /** The chosen options, or the one text that was written. */
   response: string[];
@@ -23,7 +28,7 @@ export function readResponse(question: Question, response: unknown): string[] | 
 /** Compares chosen options with the answer. The learner judges a short answer. */
 export function judge(question: Question, response: string[], selfRating?: Answer["result"]): Answer["result"] {
   if (question.kind === "short") {
-    if (!selfRating) throw new TypeError("A short answer needs the learner's own rating.");
+    if (!selfRating) throw new LessonChangedError("A short answer needs the learner's own rating.");
     return selfRating;
   }
   const right = new Set(question.kind === "single" ? [question.answer] : question.answer);

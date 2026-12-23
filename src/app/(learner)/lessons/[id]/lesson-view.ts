@@ -9,7 +9,7 @@ import {
   type Scene,
   type Step,
 } from "@/content";
-import type { Answer, LessonProgress } from "@/progress";
+import { isFinished, type Answer, type LessonProgress } from "@/progress";
 
 /** What the learner may see once a question was answered. */
 export interface Feedback {
@@ -46,12 +46,12 @@ export interface LessonView extends Pick<Lesson, "id" | "title" | "timeBox" | "o
 /** What stands between the learner and a done lesson, as far as exercises go. */
 export interface Standing {
   isDone: boolean;
-  /** Ids of the exercises without a passing attempt or an opened solution. */
+  /** Ids of the exercises that are not finished. */
   exercisesLeft: string[];
 }
 
 export function standingOf({ status, exercises }: LessonProgress): Standing {
-  const left = [...exercises].filter(([, { passed, solutionOpened }]) => !passed && !solutionOpened);
+  const left = [...exercises].filter(([, exercise]) => !isFinished(exercise));
   return { isDone: status === "done", exercisesLeft: left.map(([id]) => id) };
 }
 
