@@ -10,6 +10,8 @@ vi.mock("next/font/local", () => ({ default: () => ({ className: "hand" }) }));
 
 const secret = "s".repeat(32);
 const lessonId = "how-queues-work";
+/** The standing of a question without an answer. */
+const nothing = { result: null, isToReview: false };
 
 beforeEach(() => {
   delete (globalThis as { learningOsVault?: unknown }).learningOsVault;
@@ -67,7 +69,8 @@ test("a place with a text that is far too long is refused", async () => {
   await expect(savePlace({ lessonId, step: { ...step, title: long }, isOpening: false })).rejects.toThrow("Too big");
   await expect(savePlace({ lessonId, step, isOpening: false })).resolves.toEqual({
     isDone: false,
-    exercisesLeft: ["take-next"],
+    exercises: { "take-next": { state: "left", isToReview: false } },
+    questions: { "queue-order": nothing, "queue-examples": nothing, "queue-fair": nothing },
   });
 });
 
@@ -88,33 +91,73 @@ test("the page gets no answer before the learner gave one", async () => {
   expect(await showModelAnswer({ lessonId, questionId: "queue-order" })).toBeNull();
 
   const response = ["The one who came last"];
-  const feedback = await saveAnswer({ lessonId, questionId: "queue-order", response });
+  const saved = await saveAnswer({ lessonId, questionId: "queue-order", response });
+  const feedback = saved?.feedback;
   expect(feedback).toEqual({
     result: "not-yet",
     answer: ["The one who came first"],
     explanation: "A queue is first in, first out.",
   });
+  expect(saved?.standing.questions["queue-order"]).toEqual({ result: "not-yet", isToReview: true });
   const questions = (await view()).steps.flatMap(({ core }) => core.flatMap((part) => (part.kind === "question" ? part.question : [])));
   expect(questions.map(({ earlier }) => earlier)).toEqual([{ response, feedback }, null, null]);
 });
 
-test("an exercise counts once it passed or its solution was opened", async () => {
+test("the last answer makes the lesson done, once the exercise passed or was skipped", async () => {
   await logIn({});
-  const { saveAttempt, savePlace, saveSolutionOpened } = await import("./actions");
+  const { saveAnswer, saveAttempt, savePlace, saveSkip, saveSolutionOpened } = await import("./actions");
   const exerciseId = "take-next";
   const step = { index: 4, title: "Check yourself", isSeen: true };
-  const left = { isDone: false, exercisesLeft: [exerciseId] };
-  expect(await savePlace({ lessonId, step, isOpening: false })).toEqual(left);
-  expect(await saveAttempt({ lessonId, exerciseId, passed: false, durationMs: 12.5 })).toEqual(left);
-  const done = { isDone: true, exercisesLeft: [] };
-  expect(await saveSolutionOpened({ lessonId, exerciseId })).toEqual(done);
+  await savePlace({ lessonId, step, isOpening: false });
+  expect(await saveAttempt({ lessonId, exerciseId, passed: false, durationMs: 12.5 })).toMatchObject({
+    exercises: { [exerciseId]: { state: "left", isToReview: false } },
+  });
+  expect(await saveSolutionOpened({ lessonId, exerciseId })).toMatchObject({
+    isDone: false,
+    exercises: { [exerciseId]: { state: "left", isToReview: true } },
+  });
+  await saveAnswer({ lessonId, questionId: "queue-order", response: ["The one who came first"] });
+  await saveAnswer({ lessonId, questionId: "queue-examples", response: ["queue"] });
+  expect(await saveSkip({ lessonId, exerciseId })).toMatchObject({ isDone: false });
+  const last = await saveAnswer({ lessonId, questionId: "queue-fair", response: ["mine"], selfRating: "partly" });
+  const done = {
+    isDone: true,
+    exercises: { [exerciseId]: { state: "skipped", isToReview: true } },
+    questions: {
+      "queue-order": { result: "got-it", isToReview: false },
+      "queue-examples": { result: "not-yet", isToReview: true },
+      "queue-fair": { result: "partly", isToReview: true },
+    },
+  };
+  expect(last?.standing).toEqual(done);
   // The panel reports it again after a reload.
   expect(await saveSolutionOpened({ lessonId, exerciseId })).toEqual(done);
 });
 
+test("Review gives neither an earlier answer nor its feedback", async () => {
+  await logIn({});
+  const { saveAnswer, saveSolutionOpened } = await import("./actions");
+  const { default: ReviewPage } = await import("../../review/page");
+  const page = async () => JSON.stringify((await ReviewPage()).props);
+  expect(await page()).toContain("Nothing to review");
+
+  await saveAnswer({ lessonId, questionId: "queue-order", response: ["The one who came last"] });
+  await saveAnswer({ lessonId, questionId: "queue-examples", response: ["wait", "  go"] });
+  await saveAnswer({ lessonId, questionId: "queue-fair", response: ["My own words"], selfRating: "partly" });
+  await saveSolutionOpened({ lessonId, exerciseId: "take-next" });
+  const props = await page();
+  for (const shown of ["Who leaves first?", "Why does a queue feel fair?", '"step":4']) expect(props).toContain(shown);
+  expect(props).not.toContain("exactly four characters");
+  for (const secret of ["My own words", "partly", "not-yet", "first in, first out", "Nobody can be overtaken", "joining order", "items[0]"]) {
+    expect(props).not.toContain(secret);
+  }
+  const { lessons } = (await ReviewPage()).props as { lessons: { questions: { earlier: unknown }[] }[] };
+  expect(lessons.flatMap(({ questions }) => questions.map(({ earlier }) => earlier))).toEqual([null, null]);
+});
+
 test("what the lesson no longer has gives null, so the page can say that the lesson changed", async () => {
   await logIn({});
-  const { saveAnswer, saveAttempt, savePlace, saveSolutionOpened, showModelAnswer } = await import("./actions");
+  const { saveAnswer, saveAttempt, savePlace, saveSkip, saveSolutionOpened, showModelAnswer } = await import("./actions");
   const step = { index: 0, title: "a", isSeen: true };
   expect(await savePlace({ lessonId: "gone", step, isOpening: false })).toBeNull();
   expect(await saveAnswer({ lessonId, questionId: "gone", response: ["a"] })).toBeNull();
@@ -124,15 +167,17 @@ test("what the lesson no longer has gives null, so the page can say that the les
   expect(await showModelAnswer({ lessonId, questionId: "gone" })).toBeNull();
   expect(await saveAttempt({ lessonId, exerciseId: "gone", passed: true, durationMs: 1 })).toBeNull();
   expect(await saveSolutionOpened({ lessonId, exerciseId: "gone" })).toBeNull();
+  expect(await saveSkip({ lessonId, exerciseId: "gone" })).toBeNull();
 });
 
 test("answers and attempts that make no sense are refused", async () => {
   await logIn({});
-  const { saveAnswer, saveAttempt } = await import("./actions");
+  const { saveAnswer, saveAttempt, saveSkip } = await import("./actions");
   const long = "x".repeat(100_000);
   const questionId = "queue-fair";
   await expect(saveAnswer({ lessonId, questionId, response: [long], selfRating: "partly" })).rejects.toThrow("Too big");
   await expect(saveAttempt({ lessonId, exerciseId: "take-next", passed: true, durationMs: -1 })).rejects.toThrow("Too small");
+  await expect(saveSkip({ lessonId, exerciseId: long })).rejects.toThrow("Too big");
 });
 
 test("nobody else can use the lesson's actions", async () => {
@@ -146,6 +191,7 @@ test("nobody else can use the lesson's actions", async () => {
     () => actions.saveAnswer({ ...question, response: ["a"], selfRating: "partly" }),
     () => actions.saveAttempt({ ...exercise, passed: true, durationMs: 1 }),
     () => actions.saveSolutionOpened(exercise),
+    () => actions.saveSkip(exercise),
   ];
   for (const call of calls) await expect(call()).rejects.toThrow("NEXT_REDIRECT");
 });

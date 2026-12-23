@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { saveAnswer, showModelAnswer } from "./actions";
+import { showModelAnswer, type AnswerInput } from "./actions";
 import type { Feedback, QuestionView } from "./lesson-view";
 
 /** How far the learner is with one question. The lesson keeps it, so it is still there after moving on. */
@@ -20,15 +20,17 @@ interface Props {
   question: QuestionView;
   state: QuestionState;
   onChange: (state: QuestionState) => void;
+  /** Saves the answer and gives the feedback on it, or null when the lesson was edited. */
+  onSave: (answer: AnswerInput) => Promise<Feedback | null>;
   /** The lesson was edited, and this question can no longer be answered as it is here. */
   onLessonChanged: () => void;
 }
 
-const ratings = { "got-it": "Got it", partly: "Partly", "not-yet": "Not yet" } as const;
+export const ratings = { "got-it": "Got it", partly: "Partly", "not-yet": "Not yet" } as const;
 const button =
   "border-edge hover:border-focus aria-disabled:border-line aria-disabled:text-muted min-h-12 cursor-pointer rounded-lg border px-5 font-medium transition-colors aria-disabled:cursor-default";
 
-export function QuestionCard({ lessonId, question, state, onChange, onLessonChanged }: Props) {
+export function QuestionCard({ lessonId, question, state, onChange, onSave, onLessonChanged }: Props) {
   const { id: questionId, kind, prompt, options } = question;
   const { response, modelAnswer, feedback } = state;
   const [isWaiting, setWaiting] = useState(false);
@@ -59,7 +61,7 @@ export function QuestionCard({ lessonId, question, state, onChange, onLessonChan
   }
   function save(selfRating?: Feedback["result"]) {
     const answer = { lessonId, questionId, response, ...(selfRating && { selfRating }) };
-    void ask(() => saveAnswer(answer), (given) => ({ response, feedback: given }), "Your answer could not be saved.");
+    void ask(() => onSave(answer), (given) => ({ response, feedback: given }), "Your answer could not be saved.");
   }
   function compare() {
     void ask(

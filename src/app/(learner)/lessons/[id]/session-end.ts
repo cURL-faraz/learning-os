@@ -11,3 +11,10 @@ export function readSessionEnd(
   // An old address: the learner is past it, or the lesson got shorter.
   return end >= step && end < lastStep ? end : null;
 }
+
+/** The `step` in the lesson's address, counted from 1: Review links to one. Gives it counted from 0, or null. */
+export function readFirstStep(step: string | string[] | undefined, total: number): number | null {
+  if (typeof step !== "string" || !/^\d{1,4}$/.test(step)) return null;
+  const first = Number(step) - 1;
+  return first >= 0 && first < total ? first : null;
+}

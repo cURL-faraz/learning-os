@@ -2,8 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { savePlace } from "./actions";
-import type { Standing } from "./lesson-view";
+import { saveAnswer, savePlace, type AnswerInput } from "./actions";
+import type { Feedback } from "./lesson-view";
+import type { Standing } from "./standing";
 
 interface Start {
   lessonId: string;
@@ -89,6 +90,14 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
     };
   }, [sendPlace]);
 
+  // The step in the address was only the first one: a reload goes to the saved place.
+  useEffect(() => {
+    const address = new URL(window.location.href);
+    if (!moves || !address.searchParams.has("step")) return;
+    address.searchParams.delete("step");
+    window.history.replaceState(null, "", address);
+  }, [moves]);
+
   // On leaving: the next screen may have been read before the last step was saved, and the copy of this
   // page that the browser keeps still starts at the step it was opened with. Work that could not be saved
   // gets one more try, because nothing on the next screen asks for it.
@@ -101,8 +110,16 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
     [router, send],
   );
 
-  /** Saves an attempt or an opened solution. */
+  /** Saves an attempt, a skip or an opened solution. */
   const saveWork = (save: Save) => { void send(save, true); };
+  /** Saves an answer, which can be the last thing that was left. The question itself says when that fails. */
+  const answerQuestion = async (answer: AnswerInput): Promise<Feedback | null> => {
+    const sent = saveAnswer(answer);
+    saving.current = Promise.allSettled([saving.current, sent]);
+    const saved = await sent;
+    if (saved) setStanding(saved.standing);
+    return saved?.feedback ?? null;
+  };
 
   const isPlaceSaved = lastSave?.isSaved === true && lastSave.step === step && lastSave.isSeen === isSeen;
   /** Gives true when nothing is left unsaved. */
@@ -140,5 +157,6 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
     goBack,
     keepGoing,
     saveWork,
+    answerQuestion,
   };
 }

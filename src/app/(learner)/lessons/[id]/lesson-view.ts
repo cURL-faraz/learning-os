@@ -9,7 +9,8 @@ import {
   type Scene,
   type Step,
 } from "@/content";
-import { isFinished, type Answer, type LessonProgress } from "@/progress";
+import { isExerciseToReview, isQuestionToReview, type Answer, type LessonProgress } from "@/progress";
+import type { Standing } from "./standing";
 
 /** What the learner may see once a question was answered. */
 export interface Feedback {
@@ -43,16 +44,18 @@ export interface LessonView extends Pick<Lesson, "id" | "title" | "timeBox" | "o
   steps: StepView[];
 }
 
-/** What stands between the learner and a done lesson, as far as exercises go. */
-export interface Standing {
-  isDone: boolean;
-  /** Ids of the exercises that are not finished. */
-  exercisesLeft: string[];
-}
-
-export function standingOf({ status, exercises }: LessonProgress): Standing {
-  const left = [...exercises].filter(([, exercise]) => !isFinished(exercise));
-  return { isDone: status === "done", exercisesLeft: left.map(([id]) => id) };
+export function standingOf(lesson: Lesson, { status, exercises, answers }: LessonProgress): Standing {
+  const standing: Standing = { isDone: status === "done", exercises: {}, questions: {} };
+  for (const [id, exercise] of exercises) {
+    const state = exercise.passed ? "passed" : exercise.skipped ? "skipped" : "left";
+    standing.exercises[id] = { state, isToReview: isExerciseToReview(exercise) };
+  }
+  for (const part of lesson.steps.flatMap(({ core }) => core)) {
+    if (part.kind !== "question") continue;
+    const answer = answers.get(part.question.id);
+    standing.questions[part.question.id] = { result: answer?.result ?? null, isToReview: isQuestionToReview(answer) };
+  }
+  return standing;
 }
 
 export function feedbackOn({ answer, explanation }: Question, result: Answer["result"]): Feedback {
@@ -73,17 +76,17 @@ export async function viewLesson(lesson: Lesson, answers: LessonProgress["answer
 async function viewPart(part: Part, answers: LessonProgress["answers"]): Promise<PartView> {
   if (part.kind === "board") return { kind: "board", result: await openBoard(part.board.id) };
   if (part.kind !== "question") return part;
-  const { question } = part;
-  const answer = answers.get(question.id);
+  return { kind: "question", question: viewQuestion(part.question, answers.get(part.question.id)) };
+}
+
+/** Without an earlier answer, nothing in it tells the right one. */
+export function viewQuestion(question: Question, answer?: Answer): QuestionView {
   return {
-    kind: "question",
-    question: {
-      id: question.id,
-      kind: question.kind,
-      prompt: question.prompt,
-      options: question.kind === "short" ? [] : question.options,
-      earlier: answer ? { response: answer.response, feedback: feedbackOn(question, answer.result) } : null,
-    },
+    id: question.id,
+    kind: question.kind,
+    prompt: question.prompt,
+    options: question.kind === "short" ? [] : question.options,
+    earlier: answer ? { response: answer.response, feedback: feedbackOn(question, answer.result) } : null,
   };
 }
 
