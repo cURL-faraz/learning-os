@@ -5,6 +5,7 @@ import { requireLearner } from "@/auth";
 import { planSession, type LessonSession, type NoSession } from "@/planner";
 import { timeChoices, type TimeChoice } from "@/progress";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
+import { count } from "@/words";
 import { pickDepth } from "./actions";
 import { getLearningState, type NoRoadmap } from "./learning-state";
 import { ChangeTime, TimeQuestion } from "./time-choice";
@@ -20,7 +21,7 @@ export default async function TodayPage() {
   const session = planSession(minutes ?? timeChoices[0], state.input);
   // When there is nothing to start, asking for time would only lead to a dead end.
   if (session.kind === "nothing") {
-    return <Notice title={nothing[session.why]} text={session.reason} action={nextStep(session.why)} />;
+    return <Notice title={titleOf(session)} text={session.reason} action={nextStep(session)} />;
   }
   if (!minutes) {
     return (
@@ -48,7 +49,7 @@ function SessionCard({ session, minutes }: { session: LessonSession; minutes: Ti
         <div>
           <h1 id="session">{title}</h1>
           <p className="mt-4 text-xl">
-            <span className="font-semibold">{session.minutes} minutes</span>
+            <span className="font-semibold">{count(session.minutes, "minute")}</span>
             {(isPart || isResume) && (
               <span className="text-muted">
                 {steps.from === steps.to ? `, step ${steps.from}` : `, steps ${steps.from} to ${steps.to}`} of {steps.total}
@@ -56,7 +57,7 @@ function SessionCard({ session, minutes }: { session: LessonSession; minutes: Ti
             )}
           </p>
           <p className="text-muted mt-2 mb-8 max-w-[44ch]">{reason}</p>
-          <PrimaryLink href={`/lessons/${lessonId}`} size="large">
+          <PrimaryLink href={`/lessons/${lessonId}${isPart ? `?until=${steps.to}` : ""}`} size="large">
             {isResume ? "Resume" : "Start"}
           </PrimaryLink>
         </div>
@@ -97,15 +98,19 @@ const nothing: Record<NoSession["why"], string> = {
   broken: "The next lesson needs a fix",
 };
 
-function nextStep(why: NoSession["why"]): ReactNode {
-  if (why === "broken") return vaultLink;
-  if (why !== "job-ready-done") return <PrimaryLink href="/roadmap">See the roadmap</PrimaryLink>;
+function titleOf({ why, hasDeep }: NoSession): string {
+  return hasDeep && why !== "job-ready-done" ? "Deep has a lesson for you" : nothing[why];
+}
+
+/** An open Deep lesson comes before anything else: it is the one thing that can be started. */
+function nextStep({ why, hasDeep }: NoSession): ReactNode {
+  if (!hasDeep) return why === "broken" ? vaultLink : <PrimaryLink href="/roadmap">See the roadmap</PrimaryLink>;
   return (
     <form action={pickDepth} className="flex flex-wrap items-center gap-6">
       <input type="hidden" name="depth" value="deep" />
       <PrimaryButton>Go on with Deep</PrimaryButton>
-      <Link href="/roadmap" className="underline underline-offset-4">
-        See the roadmap
+      <Link href={why === "broken" ? "/roadmap#vault" : "/roadmap"} className="underline underline-offset-4">
+        {why === "broken" ? "See what to fix" : "See the roadmap"}
       </Link>
     </form>
   );

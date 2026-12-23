@@ -1,6 +1,6 @@
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
 import type { PlannerInput } from "@/planner";
-import { getChoices, getProgress, stepOf, type Choices } from "@/progress";
+import { getChoices, getProgress, type Choices } from "@/progress";
 import { getToday } from "./today";
 
 export interface LearningState {
@@ -27,17 +27,11 @@ export async function getLearningState(learnerId: string): Promise<LearningState
     if (error instanceof ContentSourceError) return { kind: "unreadable-vault" };
     throw error;
   }
-  const [choices, records, lessons] = await Promise.all([
+  const lessons = await readLessons(roadmaps);
+  const [choices, progress] = await Promise.all([
     getChoices(learnerId, await getToday()),
-    getProgress(learnerId),
-    readLessons(roadmaps),
+    getProgress(learnerId, lessons.values()),
   ]);
-  const progress: PlannerInput["progress"] = new Map(
-    [...records].map(([id, record]) => {
-      const lesson = lessons.get(id);
-      return [id, { status: record.status, touchedAt: record.touchedAt, step: lesson ? stepOf(lesson, record) : 0 }];
-    }),
-  );
   const outlines = new Map(
     [...lessons].map(([id, { title, timeBox, steps }]) => [id, { title, timeBox, steps: steps.length }]),
   );

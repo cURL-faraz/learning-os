@@ -1,5 +1,6 @@
+import { count } from "@/words";
 import { minutesFor, type LessonOutline, type PlannerInput } from "./input";
-import { mapRoadmap, type NodeState } from "./map";
+import { mapRoadmap, type MappedNode, type NodeState } from "./map";
 
 export interface LessonSession {
   kind: "lesson";
@@ -9,18 +10,23 @@ export interface LessonSession {
   minutes: number;
   /** The lesson was started before. */
   isResume: boolean;
-  /** The session ends before the lesson does. */
+  /** The session ends while something in the lesson is still left to do. */
   isPart: boolean;
   /** Counted from 1. */
   steps: { from: number; to: number; total: number };
-  /** One plain sentence. */
+  /** One line, in plain words. */
   reason: string;
 }
 
 export interface NoSession {
   kind: "nothing";
-  /** `waiting`: everything written so far is done, and the rest is still coming. */
+  /**
+   * `job-ready-done`: only Deep lessons are left. `waiting`: everything that opens is done, and the rest
+   * is not ready. `broken`: the next lesson is written, but its file has a mistake.
+   */
   why: "all-done" | "job-ready-done" | "waiting" | "none-written" | "broken";
+  /** Job-ready was asked for, and Deep has an open lesson. */
+  hasDeep: boolean;
   reason: string;
 }
 
@@ -32,6 +38,9 @@ interface Candidate {
   outline: LessonOutline;
   /** Counted from 0. */
   step: number;
+  /** The step after the last one with something left to do. */
+  end: number;
+  exercisesLeft: number;
 }
 
 /**
@@ -39,80 +48,133 @@ interface Candidate {
  * open lesson that fits, else as many steps of the next lesson as fit, and at least one.
  */
 export function planSession(minutes: number, input: PlannerInput): Session {
-  // Someone who switched to Job-ready can still finish a Deep lesson they started.
-  const started = candidates(input, ["started"], "deep").sort((a, b) => touchedAt(input, b) - touchedAt(input, a));
-  const open = candidates(input, ["next", "open"], input.depth);
-  const fits = ({ outline, step }: Candidate) => minutesFor(outline, outline.steps - step) <= minutes;
+  const started = candidates(input, ["started"]).sort((a, b) => touchedAt(input, b) - touchedAt(input, a));
+  const open = candidates(input, ["next", "open"]);
+  const fits = (candidate: Candidate) => minutesLeft(candidate) <= minutes;
 
   const resumed = started.find(fits);
-  if (resumed) {
-    const left = minutesFor(resumed.outline, resumed.outline.steps - resumed.step);
-    return session(resumed, resumed.outline.steps, `You are partway through, with about ${count(left, "minute")} left.`);
-  }
+  if (resumed) return session(resumed, resumed.end, whyResume(resumed, minutes));
   const whole = open.find(fits);
-  if (whole) {
-    const isNext = whole === open[0] && !started.length;
-    const reason = isNext
-      ? `It is next on your roadmap and fits in ${minutes} minutes.`
-      : `It is the first open lesson that fits in ${minutes} minutes.`;
-    return session(whole, whole.outline.steps, reason);
-  }
+  if (whole) return session(whole, whole.end, whyWhole(whole, minutes, started[0], open[0]));
   const next = started[0] ?? open[0];
   return next ? part(next, minutes) : { kind: "nothing", ...explain(input) };
 }
 
-function part(candidate: Candidate, minutes: number): LessonSession {
-  const { isStarted, outline, step } = candidate;
-  const amount = Math.max(1, Math.floor((minutes * outline.steps) / outline.timeBox));
-  const all = minutesFor(outline, outline.steps - step);
-  const isLong = minutesFor(outline, 1) > minutes;
-  const what = isStarted ? "The rest of this lesson" : "The whole lesson";
-  const reason = isLong
-    ? `${what} takes about ${all} minutes, and one step is its smallest part.`
-    : `${what} takes about ${all} minutes, so this is a part that fits.`;
-  return session(candidate, step + amount, reason);
+const minutesLeft = ({ outline, step, end }: Candidate) => minutesFor(outline, end - step);
+
+function whyResume({ step, exercisesLeft }: Candidate, minutes: number): string {
+  if (exercisesLeft === 1) return "Only its exercise is left to do.";
+  if (exercisesLeft) return `Only its ${count(exercisesLeft, "exercise")} are left to do.`;
+  if (step === 0) return `You opened it before, and it fits in ${minutes} minutes.`;
+  return "You are partway through, and the rest fits.";
 }
 
-function session({ lessonId, isStarted, outline, step }: Candidate, to: number, reason: string): LessonSession {
+function whyWhole(whole: Candidate, minutes: number, started?: Candidate, next?: Candidate): string {
+  if (started) return `Your started lesson needs about ${count(minutesLeft(started), "minute")}; this one fits in ${minutes}.`;
+  if (whole === next) return `It is next on your roadmap and fits in ${minutes} minutes.`;
+  return `It is the first open lesson that fits in ${minutes} minutes.`;
+}
+
+function part(candidate: Candidate, minutes: number): LessonSession {
+  const { outline, step, end, exercisesLeft } = candidate;
+  const to = Math.min(end, step + Math.max(1, Math.floor((minutes * outline.steps) / outline.timeBox)));
+  if (to === end && exercisesLeft) return session(candidate, to, whyResume(candidate, minutes));
+  const first = minutesFor(outline, 1) > minutes ? "One step is the smallest part." : "A part that fits.";
+  const all = count(minutesLeft(candidate), "minute");
+  if (exercisesLeft) return session(candidate, to, `${first} The exercises that are left take about ${all}.`);
+  return session(candidate, to, `${first} ${step ? "The rest of this lesson" : "The whole lesson"} is about ${all}.`);
+}
+
+function session(candidate: Candidate, to: number, reason: string): LessonSession {
+  const { lessonId, isStarted, outline, step, end } = candidate;
   return {
     kind: "lesson",
     lessonId,
     title: outline.title,
     minutes: minutesFor(outline, to - step),
     isResume: isStarted,
-    isPart: to < outline.steps,
+    isPart: to < end,
     steps: { from: step + 1, to, total: outline.steps },
     reason,
   };
 }
 
-function statesOf(input: PlannerInput, depth = input.depth) {
-  return input.roadmaps.flatMap((roadmap) => mapRoadmap(roadmap, { ...input, depth }).layers.flatMap(({ nodes }) => nodes));
+/** The nodes of each roadmap, in order. */
+function nodesOf(input: PlannerInput, depth = input.depth): MappedNode[][] {
+  return input.roadmaps.map((roadmap) => mapRoadmap(roadmap, { ...input, depth }).layers.flatMap(({ nodes }) => nodes));
 }
 
 /** Lessons in roadmap order, each once. */
-function candidates(input: PlannerInput, states: NodeState[], depth: PlannerInput["depth"]): Candidate[] {
+function candidates(input: PlannerInput, states: NodeState[], depth?: PlannerInput["depth"]): Candidate[] {
   const found = new Map<string, Candidate>();
-  for (const { state, lessonId } of statesOf(input, depth)) {
+  for (const { state, lessonId } of nodesOf(input, depth).flat()) {
     const outline = input.lessons.get(lessonId ?? "");
     if (!lessonId || !outline || !states.includes(state) || found.has(lessonId)) continue;
-    found.set(lessonId, { lessonId, isStarted: state === "started", outline, step: input.progress.get(lessonId)?.step ?? 0 });
+    const record = input.progress.get(lessonId);
+    found.set(lessonId, {
+      lessonId,
+      isStarted: state === "started",
+      outline,
+      step: record?.step ?? 0,
+      end: record ? record.lastStep + 1 : outline.steps,
+      exercisesLeft: record?.exercisesLeft ?? 0,
+    });
   }
   return [...found.values()];
 }
 
 const touchedAt = ({ progress }: PlannerInput, { lessonId }: Candidate) => progress.get(lessonId)?.touchedAt.getTime() ?? 0;
 
-/** Why there is nothing to do. */
-function explain(input: PlannerInput): Pick<NoSession, "why" | "reason"> {
-  const states = new Set(statesOf(input).map(({ state }) => state));
-  if (states.has("broken")) return { why: "broken", reason: "The next lesson has a mistake in its file." };
-  if (candidates(input, ["next", "open"], "deep").length) {
-    return { why: "job-ready-done", reason: "Every Job-ready lesson is done, and Deep has more." };
-  }
-  if (!states.has("done")) return { why: "none-written", reason: "No lesson is written yet." };
-  if (states.has("coming")) return { why: "waiting", reason: "Every lesson written so far is done." };
-  return { why: "all-done", reason: "Every lesson on your roadmap is done." };
+const isDone = ({ state }: MappedNode) => state === "done";
+const isBroken = ({ state }: MappedNode) => state === "broken";
+
+/** On one of the roadmaps, the node to do now is broken: the first one after the last done, else the first. */
+function isNextBroken(roadmaps: MappedNode[][]): boolean {
+  return roadmaps.some((nodes) => {
+    const ahead = nodes.slice(nodes.findLastIndex(isDone) + 1);
+    const next = ahead[0] ?? nodes.find((node) => !isDone(node));
+    return next !== undefined && isBroken(next);
+  });
 }
 
-const count = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? "" : "s"}`;
+/** Why there is nothing to do at this depth. */
+function explain(input: PlannerInput): Pick<NoSession, "why" | "hasDeep" | "reason"> {
+  const roadmaps = nodesOf(input);
+  const shown = roadmaps.flat();
+  const withDeep = nodesOf(input, "deep");
+  const all = withDeep.flat();
+  const hasDeep = candidates(input, ["next", "open"], "deep").length > 0;
+
+  if (all.length && all.every(isDone)) {
+    return { why: "all-done", hasDeep, reason: "Every lesson on your roadmap is done." };
+  }
+  if (shown.length && shown.every(isDone)) {
+    const rest = isNextBroken(withDeep)
+      ? "the next Deep one has a mistake in its file"
+      : "the rest of Deep is still coming";
+    return {
+      why: "job-ready-done",
+      hasDeep,
+      reason: `Every Job-ready lesson is done, and ${hasDeep ? "Deep has more" : rest}.`,
+    };
+  }
+  if (isNextBroken(roadmaps)) {
+    const reason = hasDeep
+      ? "The next Job-ready lesson has a mistake in its file, but Deep has one that opens."
+      : "The next lesson has a mistake in its file.";
+    return { why: "broken", hasDeep, reason };
+  }
+  const broken = shown.filter(isBroken).length;
+  if (!(hasDeep ? shown : all).some(isDone)) {
+    const reason = hasDeep
+      ? `No Job-ready lesson ${broken ? "opens" : "is written"} yet, but Deep has one that opens.`
+      : broken
+        ? "The first lessons are still coming, and a later one has a mistake in its file."
+        : "No lesson is written yet.";
+    return { why: "none-written", hasDeep, reason };
+  }
+  const done = `Every ${hasDeep ? "Job-ready lesson" : "lesson"} ${broken ? "that opens" : "written so far"} is done`;
+  if (hasDeep) return { why: "waiting", hasDeep, reason: `${done}, and Deep has more.` };
+  const mistakes = broken === 1 ? "one more has a mistake in its file" : `${broken} more have mistakes in their files`;
+  return { why: "waiting", hasDeep, reason: broken ? `${done}, and ${mistakes}.` : `${done}.` };
+}

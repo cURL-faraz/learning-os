@@ -13,11 +13,15 @@ export interface PlannedProgress {
   status: "started" | "done";
   /** The step to go on from, counted from 0. */
   step: number;
+  /** The last step with something left to do. */
+  lastStep: number;
+  /** How many exercises are left once every step was reached. 0 while there are steps to see. */
+  exercisesLeft: number;
   touchedAt: Date;
 }
 
 export interface PlannerInput {
-  /** In the order they matter. */
+  /** Earlier ones are looked at first. The vault gives them in the order of their file names. */
   roadmaps: readonly Roadmap[];
   depth: RoadmapNode["depth"];
   /** Every lesson that can be opened, by id. A node whose lesson is not here has a broken one. */

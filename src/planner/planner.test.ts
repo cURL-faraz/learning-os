@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { Roadmap, RoadmapNode } from "@/content";
-import { mapRoadmap, planSession, type PlannerInput } from "./index";
+import { mapRoadmap, planSession, type PlannedProgress, type PlannerInput } from "./index";
 
 type NodeSpec = Partial<RoadmapNode> & { id: string };
 const node = (spec: NodeSpec): RoadmapNode => ({
@@ -19,7 +19,7 @@ const roadmap = (specs: NodeSpec[], id = "r"): Roadmap => ({
 });
 const coming = { lesson: undefined };
 
-type Done = "done" | { step: number; at?: number };
+type Done = "done" | { step: number; at?: number; lastStep?: number; exercisesLeft?: number };
 function input(
   specs: NodeSpec[],
   lessons: Record<string, [timeBox: number, steps: number]>,
@@ -33,12 +33,12 @@ function input(
       Object.entries(lessons).map(([id, [timeBox, steps]]) => [id, { title: `Lesson ${id}`, timeBox, steps }]),
     ),
     progress: new Map(
-      Object.entries(progress).map(([id, done]) => [
-        id,
-        done === "done"
-          ? { status: "done" as const, step: 0, touchedAt: new Date(0) }
-          : { status: "started" as const, step: done.step, touchedAt: new Date(done.at ?? 0) },
-      ]),
+      Object.entries(progress).map(([id, done]): [string, PlannedProgress] => {
+        const rest = { lastStep: (lessons[id]?.[1] ?? 1) - 1, exercisesLeft: 0 };
+        if (done === "done") return [id, { ...rest, status: "done", step: 0, touchedAt: new Date(0) }];
+        const { at = 0, ...place } = done;
+        return [id, { ...rest, status: "started", touchedAt: new Date(at), ...place }];
+      }),
     ),
     ...rest,
   };
@@ -130,29 +130,124 @@ test.each<[string, number, PlannerInput, object]>([
     input([{ id: "a", depth: "deep" }, { id: "b" }], { a: [10, 5], b: [10, 5] }, { a: { step: 1 } }),
     { lessonId: "a", isResume: true },
   ],
-  ["everything done", 25, input(ab, { a: [10, 5], b: [10, 5] }, { a: "done", b: "done" }), { kind: "nothing", why: "all-done" }],
   [
-    "Job-ready done, Deep still to do",
+    "only the exercise is left: its step, and not the ones already seen after it",
     25,
-    input([{ id: "a" }, { id: "b", depth: "deep" }], { a: [10, 5], b: [10, 5] }, { a: "done" }),
-    { kind: "nothing", why: "job-ready-done" },
+    input([{ id: "a" }], { a: [50, 10] }, { a: { step: 3, lastStep: 3, exercisesLeft: 1 } }),
+    { isResume: true, isPart: false, minutes: 5, steps: { from: 4, to: 4, total: 10 }, reason: "Only its exercise is left to do." },
   ],
   [
-    "everything written is done",
+    "several exercises are left",
     25,
-    input([{ id: "a" }, { id: "b", ...coming }], { a: [10, 5] }, { a: "done" }),
-    { kind: "nothing", why: "waiting" },
+    input([{ id: "a" }], { a: [50, 10] }, { a: { step: 3, lastStep: 5, exercisesLeft: 2 } }),
+    { isPart: false, minutes: 15, steps: { from: 4, to: 6, total: 10 }, reason: "Only its 2 exercises are left to do." },
   ],
-  ["no lesson is written", 25, input([{ id: "a", ...coming }], {}), { kind: "nothing", why: "none-written" }],
-  ["the only lesson cannot be read", 25, input([{ id: "a" }], {}), { kind: "nothing", why: "broken" }],
-  ["an empty roadmap", 25, input([], {}), { kind: "nothing", why: "none-written" }],
-  ["no roadmap", 25, input([], {}, {}, { roadmaps: [] }), { kind: "nothing", why: "none-written" }],
+  [
+    "more exercises are left than fit",
+    10,
+    input([{ id: "a" }], { a: [50, 10] }, { a: { step: 3, lastStep: 7, exercisesLeft: 2 } }),
+    { isPart: true, steps: { from: 4, to: 5, total: 10 }, reason: "A part that fits. The exercises that are left take about 25 minutes." },
+  ],
 ])("%s", (_, minutes, from, expected) => {
   const session = planSession(minutes, from);
   expect(session).toMatchObject(expected);
-  // One plain sentence.
-  expect(session.reason).toMatch(/^[A-Z][^.!?]*\.$/);
-  expect(session.reason).not.toMatch(/streak|missed|behind|late|should|only \d/i);
+  expectCalm(session.reason);
+});
+
+/** One line: a plain sentence, or two short ones. No guilt, and no "1 minutes". */
+function expectCalm(reason: string) {
+  expect(reason).toMatch(/^[A-Z][^.!?]*\.( [A-Z][^.!?]*\.)?$/);
+  expect(reason.length).toBeLessThan(100);
+  expect(reason).not.toMatch(/streak|missed|behind|\blate\b|should|only \d|\b1 minutes/i);
+}
+
+const deep: Partial<NodeSpec> = { depth: "deep" };
+test.each<[string, PlannerInput, object]>([
+  [
+    "everything done",
+    input(ab, { a: [10, 5], b: [10, 5] }, { a: "done", b: "done" }),
+    { why: "all-done", hasDeep: false, reason: "Every lesson on your roadmap is done." },
+  ],
+  [
+    "Job-ready done, Deep open",
+    input([{ id: "a" }, { id: "b", ...deep }], { a: [10, 5], b: [10, 5] }, { a: "done" }),
+    { why: "job-ready-done", hasDeep: true, reason: "Every Job-ready lesson is done, and Deep has more." },
+  ],
+  [
+    "Job-ready done, Deep coming",
+    input([{ id: "a" }, { id: "b", ...deep, ...coming }], { a: [10, 5] }, { a: "done" }),
+    { why: "job-ready-done", hasDeep: false, reason: "Every Job-ready lesson is done, and the rest of Deep is still coming." },
+  ],
+  [
+    "Job-ready done, Deep broken",
+    input([{ id: "a" }, { id: "b", ...deep }], { a: [10, 5] }, { a: "done" }),
+    { why: "job-ready-done", hasDeep: false, reason: "Every Job-ready lesson is done, and the next Deep one has a mistake in its file." },
+  ],
+  [
+    "Job-ready and Deep done",
+    input([{ id: "a" }, { id: "b", ...deep }], { a: [10, 5], b: [10, 5] }, { a: "done", b: "done" }),
+    { why: "all-done" },
+  ],
+  [
+    "everything written is done",
+    input([{ id: "a" }, { id: "b", ...coming }], { a: [10, 5] }, { a: "done" }),
+    { why: "waiting", hasDeep: false, reason: "Every lesson written so far is done." },
+  ],
+  [
+    "Job-ready still coming, Deep open",
+    input([{ id: "a" }, { id: "b", ...coming }, { id: "c", ...deep }], { a: [10, 5], c: [10, 5] }, { a: "done" }),
+    { why: "waiting", hasDeep: true, reason: "Every Job-ready lesson written so far is done, and Deep has more." },
+  ],
+  [
+    "a broken lesson after one that is coming is not the next one",
+    input([{ id: "a" }, { id: "b", ...coming }, { id: "c" }], { a: [10, 5] }, { a: "done" }),
+    { why: "waiting", reason: "Every lesson that opens is done, and one more has a mistake in its file." },
+  ],
+  [
+    "the next lesson is broken",
+    input([{ id: "z", ...coming }, { id: "a" }, { id: "b" }], { a: [10, 5] }, { a: "done" }),
+    { why: "broken", hasDeep: false, reason: "The next lesson has a mistake in its file." },
+  ],
+  [
+    "the next Job-ready lesson is broken, Deep is open",
+    input([{ id: "a" }, { id: "b" }, { id: "c", ...deep }], { a: [10, 5], c: [10, 5] }, { a: "done" }),
+    { why: "broken", hasDeep: true, reason: "The next Job-ready lesson has a mistake in its file, but Deep has one that opens." },
+  ],
+  ["the only lesson is broken", input([{ id: "a" }], {}), { why: "broken" }],
+  ["no lesson is written", input([{ id: "a", ...coming }], {}), { why: "none-written", reason: "No lesson is written yet." }],
+  [
+    "no Job-ready lesson is written, Deep is open",
+    input([{ id: "a", ...coming }, { id: "b", ...deep }], { b: [10, 5] }),
+    { why: "none-written", hasDeep: true, reason: "No Job-ready lesson is written yet, but Deep has one that opens." },
+  ],
+  ["an empty roadmap", input([], {}), { why: "none-written" }],
+  ["no roadmap", input([], {}, {}, { roadmaps: [] }), { why: "none-written" }],
+])("nothing to do: %s", (_, from, expected) => {
+  const session = planSession(25, from);
+  expect(session).toMatchObject({ kind: "nothing", ...expected });
+  expectCalm(session.reason);
+});
+
+test.each<[string, number, PlannerInput, string]>([
+  ["partway", 25, input(ab, { a: [10, 5] }, { a: { step: 1 } }), "You are partway through, and the rest fits."],
+  ["only opened", 25, input(ab, { a: [10, 5] }, { a: { step: 0 } }), "You opened it before, and it fits in 25 minutes."],
+  [
+    "a started lesson that does not fit is not forgotten",
+    25,
+    input(ab, { a: [50, 25], b: [25, 5] }, { a: { step: 6 } }),
+    "Your started lesson needs about 38 minutes; this one fits in 25.",
+  ],
+  ["a part of a new lesson", 10, input(ab, { a: [25, 5] }), "A part that fits. The whole lesson is about 25 minutes."],
+  [
+    "a part of a started lesson",
+    10,
+    input(ab, { a: [50, 10] }, { a: { step: 3 } }),
+    "A part that fits. The rest of this lesson is about 35 minutes.",
+  ],
+  ["a step longer than the time", 10, input(ab, { a: [90, 3] }), "One step is the smallest part. The whole lesson is about 90 minutes."],
+])("the reason says what is true: %s", (_, minutes, from, reason) => {
+  expect(planSession(minutes, from).reason).toBe(reason);
+  expectCalm(reason);
 });
 
 test("a node shared by two roadmaps counts in both", () => {
@@ -206,4 +301,27 @@ test("Job-ready leaves out Deep nodes, and layers with nothing else", () => {
   expect(jobReady.layers.map(({ id, total }) => [id, total])).toEqual([["one", 1]]);
   expect(jobReady.total).toBe(1);
   expect(mapRoadmap(mixed, input([], {}, {}, { depth: "deep" })).total).toBe(3);
+});
+
+test("the next coming node is after the last done one, never back before it", () => {
+  const here = (specs: NodeSpec[], progress: Record<string, Done>) =>
+    mapRoadmap(roadmap(specs), input([], { a: [10, 5], b: [10, 5] }, progress)).hereId;
+  const [y, z] = [{ id: "y", ...coming }, { id: "z", ...coming }];
+  expect(here([y, { id: "a" }, { id: "b" }, z], { a: "done", b: "done" })).toBe("z");
+  expect(here([y, { id: "a" }], { a: "done" })).toBeNull();
+  expect(here([y, z], {})).toBe("y");
+});
+
+test("a started Deep node is shown in Job-ready too, and holds nothing back there", () => {
+  const specs: NodeSpec[] = [{ id: "a", ...deep }, { id: "b", requires: ["a"] }, { id: "c", ...deep }];
+  const from = input(specs, { a: [50, 5], b: [50, 5], c: [10, 5] }, { a: { step: 1 } });
+  const map = mapRoadmap(roadmap(specs), from);
+  expect(map.hereId).toBe("a");
+  expect(map.layers[0]?.nodes.map(({ id, state }) => [id, state])).toEqual([["a", "started"], ["b", "open"]]);
+  expect(planSession(50, from)).toMatchObject({ lessonId: "a", isResume: true });
+});
+
+test("the minutes left on the roadmap are those of the exercises, when only they are left", () => {
+  const from = input([], { a: [50, 10] }, { a: { step: 3, lastStep: 3, exercisesLeft: 1 } });
+  expect(mapRoadmap(roadmap([{ id: "a" }]), from).layers[0]?.nodes[0]).toMatchObject({ state: "started", minutes: 5 });
 });

@@ -34,19 +34,22 @@ export interface MappedLayer {
 export interface MappedRoadmap {
   done: number;
   total: number;
-  /** Where the learner is: the started node, else the next one, else the first that is still coming. */
+  /**
+   * Where the learner is: the started node, else the next one. When neither exists, the first node that
+   * is still coming after the last done one.
+   */
   hereId: string | null;
   layers: MappedLayer[];
 }
 
 type Context = Omit<PlannerInput, "roadmaps">;
 
-/** The nodes of a roadmap at this depth, each with its state. */
+/** The nodes of a roadmap at this depth and every started one, each with its state. */
 export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
   const { depth, lessons, progress } = context;
   const all = roadmap.layers.flatMap(({ nodes }) => nodes);
   const byId = new Map(all.map((node) => [node.id, node]));
-  const isShown = (node: RoadmapNode) => depth === "deep" || node.depth === "job-ready";
+  const isInDepth = (node: RoadmapNode) => depth === "deep" || node.depth === "job-ready";
   const recordOf = (node: RoadmapNode) => (node.lesson === undefined ? undefined : progress.get(node.lesson));
   const isDone = (node: RoadmapNode) => recordOf(node)?.status === "done";
 
@@ -63,7 +66,7 @@ export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
       if (!required || seen.has(id)) continue;
       seen.add(id);
       if (isDone(required)) continue;
-      if (required.lesson !== undefined && lessons.has(required.lesson) && isShown(required)) found.set(id, required);
+      if (required.lesson !== undefined && lessons.has(required.lesson) && isInDepth(required)) found.set(id, required);
       else queue.push(...required.requires);
     }
     return [...found.values()];
@@ -88,11 +91,14 @@ export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
     return blockersOf(node).length ? "locked" : "open";
   };
 
+  const isShown = (node: RoadmapNode) => isInDepth(node) || stateOf(node) === "started";
+
   const map = (node: RoadmapNode): MappedNode => {
     const state = stateOf(node);
     const outline = node.lesson === undefined ? undefined : lessons.get(node.lesson);
     const first = state === "locked" ? leadTo(node) : undefined;
-    const left = outline && state === "started" ? outline.steps - (recordOf(node)?.step ?? 0) : outline?.steps;
+    const record = state === "started" ? recordOf(node) : undefined;
+    const left = record ? record.lastStep + 1 - record.step : outline?.steps;
     return {
       id: node.id,
       title: node.title,
@@ -118,7 +124,8 @@ export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
   const [started] = nodes.filter(({ state }) => state === "started").sort((a, b) => touchedAt(b) - touchedAt(a));
   const open = nodes.find(({ state }) => state === "open");
   if (!started && open) open.state = "next";
-  const here = started ?? open ?? nodes.find(({ state }) => state === "coming");
+  const lastDone = nodes.findLastIndex(({ state }) => state === "done");
+  const here = started ?? open ?? nodes.slice(lastDone + 1).find(({ state }) => state === "coming");
   return { ...countDone(nodes), hereId: here?.id ?? null, layers };
 }
 
