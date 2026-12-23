@@ -1,3 +1,4 @@
+import { count } from "@/words";
 import type { StatedCount } from "./counts";
 import { withoutInvisible } from "./line";
 import { nodesOf } from "./outline";
@@ -15,12 +16,12 @@ export function describeTree({ outline, lines, counts, warnings }: Tree): string
   const empty = layers.filter(({ nodes }) => !nodes.length).length;
 
   const report = [`${outline.title}${percent(outline.completion)}`, `id: ${outline.id}`, ""];
-  report.push(`${plural(layers.length, "layer")}, ${plural(nodeCount, "node")}`);
+  report.push(`${count(layers.length, "layer")}, ${count(nodeCount, "node")}`);
   for (const { layer, nodes } of layers) {
     const place = layer.line === null ? "not in the file, which has one level" : `line ${layer.line}`;
-    report.push(`  ${layer.title}${percent(layer.completion)}: ${plural(nodes.length, "node")} (${place})`);
+    report.push(`  ${layer.title}${percent(layer.completion)}: ${count(nodes.length, "node")} (${place})`);
   }
-  if (deeper) report.push(`  ${plural(deeper, "node")} below another node; a roadmap file lists them after it.`);
+  if (deeper) report.push(`  ${count(deeper, "node")} below another node; a roadmap file lists them after it.`);
 
   const labels = new Map<string, number>();
   for (const { labels: own } of entries) for (const label of own) labels.set(label, (labels.get(label) ?? 0) + 1);
@@ -33,9 +34,9 @@ export function describeTree({ outline, lines, counts, warnings }: Tree): string
 
   report.push("", "Counts in the header");
   if (!counts.length) report.push("  none stated");
-  for (const count of counts) report.push(`  ${describeCount(count)}`);
+  for (const stated of counts) report.push(`  ${describeCount(stated)}`);
   if (empty && counts.some(({ stated, found }) => stated > found)) {
-    report.push(`  ${plural(empty, "layer")} without any nodes, so the file may leave out what belongs there.`);
+    report.push(`  ${count(empty, "layer")} without any nodes, so the file may leave out what belongs there.`);
   }
 
   const textOf = (line: number) => withoutDrawing(lines[line - 1]?.text ?? "");
@@ -60,7 +61,7 @@ export function describeTree({ outline, lines, counts, warnings }: Tree): string
   }
   const amounts = { header: 0, layer: 0, node: 0, joined: 0, skipped: 0 };
   for (const { as } of lines) amounts[as] += 1;
-  report.push("", `${plural(lines.length, "line")}: ${amounts.header} header, ${amounts.layer} layer, ${amounts.node} node, ${amounts.skipped} skipped${amounts.joined ? `, ${amounts.joined} joined` : ""}`);
+  report.push("", `${count(lines.length, "line")}: ${amounts.header} header, ${amounts.layer} layer, ${amounts.node} node, ${amounts.skipped} skipped${amounts.joined ? `, ${amounts.joined} joined` : ""}`);
   if (amounts.header) report.push(`  header: ${amounts.header}`);
   for (const { as, line, text } of lines) if (as === "header") report.push(`    line ${line}: ${text.trim()}`);
   if (amounts.joined) report.push(`  joined, the rest of a title: ${amounts.joined}`);
@@ -86,4 +87,3 @@ function describeCount({ type, stated, found, counted }: StatedCount): string {
 const withoutDrawing = (text: string) => withoutInvisible(text).replace(/^[\s\u2500-\u257F|¦]+/, "").trim();
 
 const percent = (value: number | null) => (value === null ? "" : ` ${value}%`);
-const plural = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? "" : "s"}`;
