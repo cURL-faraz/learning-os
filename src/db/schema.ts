@@ -99,7 +99,8 @@ export const lessonProgress = pgTable(
     trail: text("trail").array().notNull(),
     startedAt: moment("started_at").notNull().defaultNow(),
     touchedAt: moment("touched_at").notNull().defaultNow(),
-    reachedEndAt: moment("reached_end_at"),
+    /** The trail when the last step was reached. Steps added after it still have to be seen. */
+    endTrail: text("end_trail").array(),
     doneAt: moment("done_at"),
   },
   (table) => [primaryKey({ columns: [table.learnerId, table.lessonId] })],
@@ -140,24 +141,14 @@ export const questionAnswer = pgTable(
     learnerId: learnerId(),
     lessonId: text("lesson_id").notNull(),
     questionId: text("question_id").notNull(),
-    /** The chosen options, or the one text that was written. */
-    response: jsonb("response").$type<string[]>().notNull(),
+    /** The roadmap nodes the question gave evidence for when it was answered. */
+    nodeIds: text("node_ids").array().notNull(),
+    /** The chosen options, or the one text that was written. The progress module checks it when reading. */
+    response: jsonb("response").$type<unknown>().notNull(),
     result: text("result", { enum: ["got-it", "partly", "not-yet"] }).notNull(),
     answeredAt: moment("answered_at").notNull().defaultNow(),
   },
   (table) => [index("question_answer_question_idx").on(table.learnerId, table.questionId)],
-);
-
-export const studyTime = pgTable(
-  "study_time",
-  {
-    learnerId: learnerId(),
-    /** The learner's local day. */
-    day: date("day", { mode: "string" }).notNull(),
-    lessonId: text("lesson_id").notNull(),
-    seconds: integer("seconds").notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.learnerId, table.day, table.lessonId] })],
 );
 
 /** The learner's last choices on Today and Roadmap, the same on every device. */

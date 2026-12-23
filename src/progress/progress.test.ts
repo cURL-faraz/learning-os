@@ -1,6 +1,7 @@
+import { eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import type { Lesson, Part } from "@/content";
-import { getDb, learner } from "@/db";
+import { getDb, learner, questionAnswer } from "@/db";
 import { stubEnv } from "../../tests/support/env";
 import {
   chooseDepth,
@@ -8,14 +9,10 @@ import {
   getChoices,
   getLessonProgress,
   getProgress,
-  getStudyMinutes,
-  localDay,
   recordAnswer,
   recordAttempt,
   recordSolutionOpened,
-  recordStep,
-  recordStudyTime,
-  stepOf,
+  recordStep as recordStepAt,
 } from "./index";
 
 let me = "";
@@ -36,10 +33,10 @@ const exercise = (id: string): Part => ({
   kind: "exercise",
   exercise: { id, title: id, prompt: "p", starter: "", tests: [{ name: "t", code: "c" }], hints: [], solution: "s" },
 });
-const single: Part = {
+const single = {
   kind: "question",
   question: { id: "one", kind: "single", prompt: "p", options: ["A", "B"], answer: "B", explanation: "e", nodes: [] },
-};
+} satisfies Part;
 const multiple: Part = {
   kind: "question",
   question: { id: "many", kind: "multiple", prompt: "p", options: ["A", "B", "C"], answer: ["A", "B"], explanation: "e", nodes: [] },
@@ -59,7 +56,18 @@ function lesson(titles: string[], core: Part[] = [], id = "l"): Lesson {
   return { id, title: id, summary: "s", timeBox: 10, difficulty: 1, outcome: "o", sources: [], steps };
 }
 
-const status = async (id = "l") => (await getProgress(me)).get(id)?.status;
+const record = async (now: Lesson) => (await getProgress(me, [now])).get(now.id);
+const status = async (id = "l") => (await getProgress(me, [])).get(id)?.status;
+/** The learner is at this step of the lesson as it is now. */
+const recordStep = (learnerId: string, now: Lesson, index: number) =>
+  recordStepAt(learnerId, now, { index, title: now.steps[index]?.title ?? "" });
+const withExercises = (titles: string[], exercises: Record<number, string>): Lesson => {
+  const plain = lesson(titles);
+  return {
+    ...plain,
+    steps: plain.steps.map((step, index) => ({ ...step, core: index in exercises ? [exercise(exercises[index] ?? "")] : [] })),
+  };
+};
 
 test("a lesson is new, then started, then done at its last step", async () => {
   const plain = lesson(["a", "b", "c"]);
@@ -146,8 +154,56 @@ test.each([
   await recordStep(me, lesson(["a", "b", "c", "d"]), 2);
   const edited = lesson(titles);
   expect((await getLessonProgress(me, edited)).step).toBe(step);
-  const record = (await getProgress(me)).get("l");
-  expect(record && stepOf(edited, record)).toBe(step);
+  expect(await record(edited)).toMatchObject({ step, lastStep: titles.length - 1, exercisesLeft: 0 });
+});
+
+test.each([
+  ["a step added before it", ["new", "a", "b", "c", "d"], 3],
+  ["a step removed before it", ["a", "c", "d"], 1],
+  ["the step itself removed", ["a", "b", "d", "e"], 2],
+])("a step saved from a lesson that was open during an edit: %s", async (_, titles, step) => {
+  const now = lesson(titles);
+  await recordStepAt(me, now, { index: 2, title: "c" });
+  expect(await record(now)).toMatchObject({ status: "started", step });
+});
+
+test("a lesson that got shorter while it was open saves its last step, and is not done by that", async () => {
+  const now = lesson(["a", "b"]);
+  expect(await recordStepAt(me, now, { index: 4, title: "e" })).toMatchObject({ status: "started", step: 1 });
+  expect(await recordStep(me, now, 1)).toMatchObject({ status: "done" });
+});
+
+test("when only exercises are left, the place is the first unfinished one", async () => {
+  const hard = withExercises(["a", "b", "c", "d", "e"], { 1: "x", 3: "y" });
+  await recordStep(me, hard, 2);
+  expect(await record(hard)).toMatchObject({ step: 2, lastStep: 4, exercisesLeft: 0 });
+  expect(await recordStep(me, hard, 4)).toMatchObject({ status: "started", step: 1, lastStep: 3, exercisesLeft: 2 });
+  expect(await record(hard)).toMatchObject({ status: "started", step: 1, lastStep: 3, exercisesLeft: 2 });
+  await recordAttempt(me, hard, "x", { passed: true, durationMs: 1 });
+  expect(await record(hard)).toMatchObject({ step: 3, lastStep: 3, exercisesLeft: 1 });
+  expect(await getLessonProgress(me, hard)).toMatchObject({ step: 3, lastStep: 3, exercisesLeft: 1 });
+  expect(await recordSolutionOpened(me, hard, "y")).toMatchObject({ status: "done", step: 0, exercisesLeft: 0 });
+});
+
+test("steps added after the end was reached still have to be seen", async () => {
+  await recordStep(me, withExercises(["a", "b", "c"], { 1: "x" }), 2);
+  const longer = withExercises(["a", "b", "c", "d", "e"], { 1: "x" });
+  expect(await record(longer)).toMatchObject({ step: 2, lastStep: 4, exercisesLeft: 0 });
+  expect(await recordAttempt(me, longer, "x", { passed: true, durationMs: 1 })).toMatchObject({ status: "started", step: 2 });
+  expect(await recordStep(me, longer, 4)).toMatchObject({ status: "done" });
+});
+
+test("a step added in the middle does not take the reached end away", async () => {
+  await recordStep(me, withExercises(["a", "b", "c"], { 1: "x" }), 2);
+  const now = withExercises(["a", "new", "b", "c"], { 2: "x" });
+  expect(await recordAttempt(me, now, "x", { passed: true, durationMs: 1 })).toMatchObject({ status: "done" });
+});
+
+test("a lesson that cannot be read keeps its status", async () => {
+  await recordStep(me, lesson(["a", "b"]), 1);
+  await recordStep(me, lesson(["a", "b"], [], "m"), 0);
+  const records = await getProgress(me, []);
+  expect([records.get("l")?.status, records.get("m")?.status]).toEqual(["done", "started"]);
 });
 
 test("answers are kept and judged, and never hold a lesson back", async () => {
@@ -163,26 +219,45 @@ test("answers are kept and judged, and never hold a lesson back", async () => {
   expect(await recordStep(me, quiz, 0)).toMatchObject({ status: "done" });
 });
 
+test("an answer keeps the nodes it gives evidence for", async () => {
+  const quiz = lesson(["a"], [{ kind: "question", question: { ...single.question, nodes: ["n-one", "n-two"] } }]);
+  await recordAnswer(me, quiz, { questionId: "one", response: ["B"] });
+  const rows = await (await getDb()).select().from(questionAnswer).where(eq(questionAnswer.learnerId, me));
+  expect(rows).toMatchObject([{ questionId: "one", nodeIds: ["n-one", "n-two"] }]);
+});
+
+test.each([
+  ["an option that is not there", "one", ["Z"]],
+  ["two options where one is asked for", "one", ["A", "B"]],
+  ["no option", "one", []],
+  ["one good option and one that is not there", "many", ["A", "Z"]],
+  ["the same option twice", "many", ["A", "A"]],
+  ["two texts", "why", ["mine", "yours"]],
+  ["an empty text", "why", [" "]],
+])("an answer with %s is refused", async (_, questionId, response) => {
+  const quiz = lesson(["a"], [single, multiple, short]);
+  await expect(recordAnswer(me, quiz, { questionId, response, selfRating: "got-it" })).rejects.toThrow("does not fit");
+  expect(await status()).toBeUndefined();
+});
+
+test("a stored answer that no longer fits its question counts as none", async () => {
+  const quiz = lesson(["a"], [single, multiple]);
+  await recordAnswer(me, quiz, { questionId: "one", response: ["B"] });
+  await recordAnswer(me, quiz, { questionId: "many", response: ["A"] });
+  const edited = { ...single.question, options: ["A", "C"], answer: "A" };
+  const now = lesson(["a"], [{ kind: "question", question: edited }, multiple]);
+  expect([...(await getLessonProgress(me, now)).answers.keys()]).toEqual(["many"]);
+  await (await getDb()).execute(sql`update question_answer set response = '{"not": "a list"}' where learner_id = ${me}`);
+  expect((await getLessonProgress(me, quiz)).answers.size).toBe(0);
+});
+
 test("what is not in the lesson is refused and leaves no trace", async () => {
   const plain = lesson(["a"], [short]);
-  await expect(recordStep(me, plain, 1)).rejects.toThrow("no step 1");
-  await expect(recordStep(me, plain, -1)).rejects.toThrow();
   await expect(recordAttempt(me, plain, "x", { passed: true, durationMs: 1 })).rejects.toThrow('no exercise "x"');
   await expect(recordSolutionOpened(me, plain, "x")).rejects.toThrow('no exercise "x"');
   await expect(recordAnswer(me, plain, { questionId: "z", response: [] })).rejects.toThrow('no question "z"');
   await expect(recordAnswer(me, plain, { questionId: "why", response: ["mine"] })).rejects.toThrow("rating");
-  expect(await getProgress(me)).toEqual(new Map());
-});
-
-test("study time adds up per day", async () => {
-  await recordStudyTime(me, "l", "2026-03-01", 50);
-  await recordStudyTime(me, "l", "2026-03-01", 40);
-  await recordStudyTime(me, "m", "2026-03-01", 60);
-  await recordStudyTime(me, "l", "2026-03-02", 600);
-  expect(await getStudyMinutes(me, "2026-03-01")).toBe(3);
-  expect(await getStudyMinutes(me, "2026-03-02")).toBe(10);
-  expect(await getStudyMinutes(me, "2026-03-03")).toBe(0);
-  await expect(recordStudyTime(me, "l", "2026-03-01", -5)).rejects.toThrow();
+  expect(await getProgress(me, [plain])).toEqual(new Map());
 });
 
 test("the time choice holds for its day, the depth for good", async () => {
@@ -193,13 +268,4 @@ test("the time choice holds for its day, the depth for good", async () => {
   await chooseTime(me, "2026-03-01", 50);
   expect(await getChoices(me, "2026-03-01")).toEqual({ minutes: 50, depth: "deep" });
   expect(await getChoices(me, "2026-03-02")).toEqual({ minutes: null, depth: "deep" });
-});
-
-test.each([
-  ["Pacific/Auckland", "2026-03-02"],
-  ["America/New_York", "2026-03-01"],
-  ["not/a-zone", "2026-03-01"],
-  [undefined, "2026-03-01"],
-])("the day in %s", (zone, day) => {
-  expect(localDay(new Date("2026-03-01T20:00:00Z"), zone)).toBe(day);
 });

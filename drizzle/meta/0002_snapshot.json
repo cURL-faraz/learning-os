@@ -1,5 +1,5 @@
 {
-  "id": "9e2f3da2-22f1-4b41-9047-fb58fd7e8d39",
+  "id": "400b99ca-c252-4017-86f8-e084b0003be9",
   "prevId": "908a7337-9479-40a0-bbc5-a4434f411593",
   "version": "7",
   "dialect": "postgresql",
@@ -250,9 +250,9 @@
           "notNull": true,
           "default": "now()"
         },
-        "reached_end_at": {
-          "name": "reached_end_at",
-          "type": "timestamp with time zone",
+        "end_trail": {
+          "name": "end_trail",
+          "type": "text[]",
           "primaryKey": false,
           "notNull": false
         },
@@ -633,6 +633,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "node_ids": {
+          "name": "node_ids",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
         "response": {
           "name": "response",
           "type": "jsonb",
@@ -692,66 +698,6 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.study_time": {
-      "name": "study_time",
-      "schema": "",
-      "columns": {
-        "learner_id": {
-          "name": "learner_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "day": {
-          "name": "day",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "lesson_id": {
-          "name": "lesson_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "seconds": {
-          "name": "seconds",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "study_time_learner_id_learner_id_fk": {
-          "name": "study_time_learner_id_learner_id_fk",
-          "tableFrom": "study_time",
-          "tableTo": "learner",
-          "columnsFrom": [
-            "learner_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "study_time_learner_id_day_lesson_id_pk": {
-          "name": "study_time_learner_id_day_lesson_id_pk",
-          "columns": [
-            "learner_id",
-            "day",
-            "lesson_id"
-          ]
-        }
-      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

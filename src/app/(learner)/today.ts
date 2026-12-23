@@ -1,6 +1,5 @@
 import { cookies, headers } from "next/headers";
-import { localDay } from "@/progress";
-import { TIME_ZONE_COOKIE } from "./time-zone";
+import { localDay, TIME_ZONE_COOKIE } from "./time-zone";
 
 /** The learner's time zone: what their browser said last, else where Vercel thinks they are. */
 export async function getTimeZone(): Promise<string | undefined> {

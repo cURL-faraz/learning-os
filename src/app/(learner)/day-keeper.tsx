@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { TIME_ZONE_COOKIE } from "./time-zone";
+import { localDay, TIME_ZONE_COOKIE } from "./time-zone";
 
 const YEAR = 60 * 60 * 24 * 365;
 
@@ -17,8 +17,7 @@ export function DayKeeper({ day }: { day: string }) {
       if (document.visibilityState !== "visible") return;
       const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
       document.cookie = `${TIME_ZONE_COOKIE}=${timeZone}; path=/; max-age=${YEAR}; samesite=lax`;
-      // Swedish writes dates as 2026-03-01.
-      if (new Date().toLocaleDateString("sv-SE") !== day) router.refresh();
+      if (localDay(new Date(), timeZone) !== day) router.refresh();
     };
     check();
     document.addEventListener("visibilitychange", check);
