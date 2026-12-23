@@ -28,6 +28,9 @@ interface RunnerOptions {
   onFailure: () => void;
 }
 
+/** Every wait has an end, so that the panel can say that Python did not come and offer to try again. */
+const SILENCE_LIMIT_MS = 30_000;
+const FRAME_LIMIT_MS = 15_000;
 const START_LIMIT_MS = 60_000;
 /** How long the frame may take to end a run before the page throws the whole frame away. */
 const GRACE_MS = 1_500;
@@ -121,7 +124,21 @@ export function createRunner({ timeLimitMs, onLoading, onFailure }: RunnerOption
   };
 }
 
+/** Rejects if the promise takes longer than this. */
+async function within<T>(limitMs: number, promise: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { reject(new Error("Python took too long.")); }, limitMs);
+  });
+  try {
+    return await Promise.race([promise, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 type FromFrame =
+  | { kind: "opened" }
   | { kind: "ready" }
   | { kind: "broken" }
   | { kind: "line"; line: string }
@@ -153,18 +170,23 @@ async function openSandbox(onLoading: RunnerOptions["onLoading"], signal: AbortS
   });
   const { port1: port, port2: framePort } = new MessageChannel();
   let listener: (message: FromFrame) => void = () => undefined;
+  const opened = Promise.withResolvers<undefined>();
   let ready = Promise.withResolvers<undefined>();
   const remove = () => {
     port.close();
     frame.remove();
-    ready.reject(new Error("Python was closed."));
+    const closed = new Error("Python was closed.");
+    opened.reject(closed);
+    ready.reject(closed);
   };
   signal.addEventListener("abort", remove, { once: true });
   // Nobody may be waiting when it is closed.
+  opened.promise.catch(() => undefined);
   ready.promise.catch(() => undefined);
 
   port.onmessage = ({ data }: MessageEvent<FromFrame>) => {
-    if (data.kind === "ready") ready.resolve(undefined);
+    if (data.kind === "opened") opened.resolve(undefined);
+    else if (data.kind === "ready") ready.resolve(undefined);
     else if (data.kind === "broken") ready.reject(new Error("Python did not start."));
     else {
       if (data.kind === "ended") {
@@ -175,21 +197,18 @@ async function openSandbox(onLoading: RunnerOptions["onLoading"], signal: AbortS
     }
   };
   const waitUntilReady = async () => {
-    const timer = setTimeout(() => {
-      ready.reject(new Error("Python did not start in time."));
-    }, START_LIMIT_MS);
-    try {
-      await ready.promise;
-    } finally {
-      clearTimeout(timer);
-    }
+    await within(START_LIMIT_MS, ready.promise);
+  };
+  const handOver = async () => {
+    await loaded;
+    // The frame's origin is opaque, so "*" is the only address that reaches it. Nothing here is secret.
+    frame.contentWindow?.postMessage(files, "*", [framePort, ...Object.values(files)]);
+    await opened.promise;
   };
 
   document.body.append(frame);
-  await loaded;
-  // The frame's origin is opaque, so "*" is the only address that reaches it. Nothing here is secret.
-  frame.contentWindow?.postMessage(files, "*", [framePort, ...Object.values(files)]);
   try {
+    await within(FRAME_LIMIT_MS, handOver());
     await waitUntilReady();
   } catch (error) {
     remove();
@@ -222,12 +241,18 @@ async function download(onPercent: (percent: number) => void, signal: AbortSigna
   const either = AbortSignal.any([signal, failure.signal]);
   let received = 0;
   let percent = -1;
+  let silence: ReturnType<typeof setTimeout> | undefined;
+  const hearSomething = () => {
+    clearTimeout(silence);
+    silence = setTimeout(() => { failure.abort(); }, SILENCE_LIMIT_MS);
+  };
   async function get(name: string): Promise<ArrayBuffer> {
     const response = await fetch(`/runner/pyodide-${pythonFiles.version}/${name}`, { signal: either, credentials: "omit" });
     if (!response.ok || !response.body) throw new Error(`${name} could not be loaded (${response.status}).`);
     const counted = response.body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
+          hearSomething();
           received += chunk.byteLength;
           const next = Math.min(100, Math.floor((received / total) * 100));
           if (next !== percent && !either.aborted) onPercent((percent = next));
@@ -237,6 +262,7 @@ async function download(onPercent: (percent: number) => void, signal: AbortSigna
     );
     return new Response(counted).arrayBuffer();
   }
+  hearSomething();
   const [loader, runtime, wasm, library] = await Promise.all([
     get(roles.loader),
     get(roles.runtime),
@@ -245,6 +271,6 @@ async function download(onPercent: (percent: number) => void, signal: AbortSigna
   ]).catch((error: unknown) => {
     failure.abort();
     throw error;
-  });
+  }).finally(() => { clearTimeout(silence); });
   return { loader, runtime, wasm, library };
 }

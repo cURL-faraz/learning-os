@@ -54,6 +54,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
   const [hasFailedToLoad, setHasFailedToLoad] = useState(false);
   const [phase, setPhase] = useState<"idle" | "waiting" | "running">("idle");
   const [run, setRun] = useState<Run | null>(null);
+  const [wasTooEarly, setWasTooEarly] = useState(false);
   const hintsBefore = useSyncExternalStore(neverChanges, () => readHints(exercise), () => 0);
   const [hintsOpened, setHintsOpened] = useState<number | null>(null);
   const hintsShown = Math.min(hintsOpened ?? hintsBefore, hints.length);
@@ -62,17 +63,19 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
   /** The learner's code that a reset or a changed starter replaced, until they write again. */
   const [replaced, setReplaced] = useState<{ code: string; by: "reset" | "new starter" } | null>(null);
   const [isDraftSaved, setIsDraftSaved] = useState(true);
-  const [keysId, solutionId] = [useId(), useId()];
+  const [keysId, loadingId, solutionId] = [useId(), useId(), useId()];
 
   useEffect(() => {
     const current = createRunner({
       timeLimitMs,
       onLoading: (next) => {
         setHasFailedToLoad(false);
+        if (next === null) setWasTooEarly(false);
         setLoading(next);
       },
       onFailure: () => {
         setLoading(null);
+        setWasTooEarly(false);
         setHasFailedToLoad(true);
       },
     });
@@ -86,6 +89,10 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
   async function runTests() {
     const current = runner.current;
     if (phase !== "idle" || !current) return;
+    if (loading) {
+      setWasTooEarly(true);
+      return;
+    }
     setPhase("waiting");
     setRun(null);
     let finished: Run;
@@ -133,6 +140,8 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
     setReplaced(replaced === null && before !== exercise.starter ? { code: before, by: "reset" } : null);
   }
 
+  /** Python is loading and no run waits for it. After a failure, a run loads Python itself. */
+  const isTooEarly = loading !== null && phase === "idle";
   const fix = run?.ending === "finished" ? nextFix(run, names) : null;
 
   return (
@@ -185,7 +194,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <PrimaryButton isQuiet={state !== "left"} onClick={() => void runTests()}>
+            <PrimaryButton isQuiet={state !== "left"} isOff={isTooEarly} describedBy={isTooEarly ? loadingId : undefined} onClick={() => void runTests()}>
               {phase === "idle" ? "Run tests" : phase === "waiting" ? "Waiting for Python…" : "Running…"}
             </PrimaryButton>
             {phase === "running" && (
@@ -207,13 +216,14 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
             {state === "skipped" && "You can go on. This exercise waits in Review until it passes."}
           </p>
 
-          {loading && <LoadingPython loading={loading} isWaiting={phase === "waiting"} />}
+          {loading && <LoadingPython id={loadingId} loading={loading} isWaiting={phase === "waiting"} />}
 
           {/* While empty it takes no room but stays known to screen readers, which can miss a region that appears already filled. */}
           <div ref={status} role="status" tabIndex={-1} className="outline-none empty:sr-only">
             {hasFailedToLoad && phase === "idle" && (
               <p>Python could not be loaded. Check your connection, then run the tests again. Your code is safe.</p>
             )}
+            {wasTooEarly && <p>Python is not ready yet, so the tests did not run.</p>}
             {run && <RunSummary run={run} names={names} timeLimitMs={timeLimitMs} />}
           </div>
           {fix?.line && (
@@ -266,20 +276,25 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
   );
 }
 
-function LoadingPython({ loading, isWaiting }: { loading: Loading; isWaiting: boolean }) {
+function LoadingPython({ id, loading, isWaiting }: { id: string; loading: Loading; isWaiting: boolean }) {
   const isDownloading = loading.step === "downloading";
   return (
     <div className="text-muted">
       <p>
-        {isDownloading ? `Getting Python ready: ${loading.percent}%` : "Starting Python"}
-        {isWaiting ? ". Your tests run as soon as it is ready." : ". You can already write."}
+        {isDownloading ? `Getting Python ready: ${loading.percent}%` : "Starting Python"}.{" "}
+        <span id={id}>
+          {isWaiting ? "Your tests run as soon as it is ready." : "You can already write, and run the tests once Python is ready."}
+        </span>
       </p>
-      <progress
-        aria-label="Getting Python ready"
-        max={100}
-        value={isDownloading ? loading.percent : 100}
-        className="accent-focus mt-2 h-1.5 w-full max-w-xs"
-      />
+      {/* Nobody knows how long starting takes, so then there is no bar. */}
+      {isDownloading && (
+        <progress
+          aria-label="Getting Python ready"
+          max={100}
+          value={loading.percent}
+          className="accent-focus mt-2 h-1.5 w-full max-w-xs"
+        />
+      )}
     </div>
   );
 }

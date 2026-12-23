@@ -11,7 +11,10 @@ const LINES_LIMIT = 2_000;
 
 addEventListener("message", (/** @type {MessageEvent<Files>} */ { source, data, ports }) => {
   const [port] = ports;
-  if (source === parent && port) void open(port, data);
+  if (source !== parent || !port) return;
+  // So the page knows that this is the sandbox, and not an error page in its place.
+  port.postMessage({ kind: "opened" });
+  open(port, data).catch(() => { port.postMessage({ kind: "broken" }); });
 }, { once: true });
 
 /**
