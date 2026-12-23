@@ -1,11 +1,15 @@
 import type { Lesson } from "@/content";
 import type { MappedNode, MappedRoadmap } from "@/planner";
+import { count } from "@/words";
 
 /** What the browser gets of a node: ready to show, and no more of the lesson than that. */
-export interface ShownNode extends Omit<MappedNode, "neededFirst"> {
+export interface ShownNode extends MappedNode {
+  /** On the one node the roadmap points at. */
+  marker: "You are here" | "Coming next" | null;
   /** The state in words, with the minutes where they help to choose. */
   status: string;
-  neededFirst: MappedNode["neededFirst"];
+  /** What `requires` means here: it holds this node back, or it only comes before it. */
+  requiresLabel: "Needs first" | "Builds on";
   lesson: { title: string; summary: string; outcome: string; inside: string; steps: string[] } | null;
 }
 export interface ShownLayer {
@@ -21,14 +25,19 @@ export function describeLayers(map: MappedRoadmap, lessons: ReadonlyMap<string, 
   return map.layers.map(({ id, title, done, total, nodes }) => ({
     id,
     title,
-    progress: done === total ? "Done" : `${done} of ${total}`,
+    progress: done === total ? "Done" : `${done} of ${total} lessons done`,
     isDone: done === total,
     isHere: nodes.some((node) => node.id === map.hereId),
-    nodes: nodes.map((node) => ({
-      ...node,
-      status: statusOf(node),
-      lesson: describeLesson(lessons.get(node.lessonId ?? "")),
-    })),
+    nodes: nodes.map((node) => {
+      const isNextComing = node.id === map.hereId && node.state === "coming";
+      return {
+        ...node,
+        marker: isNextComing ? "Coming next" : node.id === map.hereId ? "You are here" : null,
+        status: isNextComing ? "Not written yet" : statusOf(node),
+        requiresLabel: node.state === "locked" ? "Needs first" : "Builds on",
+        lesson: describeLesson(lessons.get(node.lessonId ?? "")),
+      };
+    }),
   }));
 }
 
@@ -68,5 +77,3 @@ function describeLesson(lesson: Lesson | undefined): ShownNode["lesson"] {
   const inside = [count(steps.length, "step"), ...extras].join(", ").replace(/, ([^,]*)$/, " and $1");
   return { title, summary, outcome, inside, steps: steps.map((step) => step.title) };
 }
-
-const count = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? "" : "s"}`;

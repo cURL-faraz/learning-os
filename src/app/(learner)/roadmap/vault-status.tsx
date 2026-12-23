@@ -1,4 +1,5 @@
 import { ContentSourceError, getContentStatus, type Problem } from "@/content";
+import { count } from "@/words";
 import { refreshVault } from "./actions";
 
 const MAX_SHOWN = 100;
@@ -24,7 +25,7 @@ export async function VaultAlert() {
 export async function VaultStatus({ timeZone }: { timeZone?: string | undefined }) {
   const { line, detail, problems, canRefresh, needsAttention } = await describe(timeZone);
   return (
-    <section id="vault" aria-label="Vault" className="border-line mt-16 border-t pt-2">
+    <section id="vault" tabIndex={-1} aria-label="Vault" className="outline-none border-line mt-16 border-t pt-2">
       <details open={needsAttention}>
         <summary
           className={`flex min-h-11 w-fit cursor-pointer items-center ${needsAttention ? "font-semibold" : "text-muted hover:text-ink text-sm"}`}
@@ -130,5 +131,3 @@ function format(moment: Date, timeZone?: string): string {
   }
   return `${moment.toLocaleString("en-GB", { ...options, timeZone: "UTC" })} UTC`;
 }
-
-const count = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? "" : "s"}`;

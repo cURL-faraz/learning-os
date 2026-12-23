@@ -5,6 +5,15 @@ import path from "node:path";
 /** As many nodes as a real roadmap, 45 of them Job-ready. It shares the node `queues` with the practice path. */
 export const LONG_PATH = { layers: 6, nodes: 127, jobReady: 45 };
 
+const LONG_TITLES = [
+  "with a title long enough to wrap",
+  "whose title is so long that it takes three lines on a phone",
+  "and an unbreakablecompoundwordthatiswiderthanaphone",
+];
+/** Every node of the first layers has a long title, so that long ones are neighbours; later ones now and then. */
+const titleOf = (n: number, layer: number) =>
+  `Sample topic number ${n}${layer < LONG_TITLES.length || n % 5 === 0 ? ` ${LONG_TITLES[layer % LONG_TITLES.length] ?? ""}` : ""}`;
+
 /** A made-up roadmap. JSON is YAML too. */
 export function longPath(): string {
   const layers = Array.from({ length: LONG_PATH.layers }, (_, l) => ({
@@ -14,7 +23,7 @@ export function longPath(): string {
       .filter((n) => n % LONG_PATH.layers === l)
       .map((n) => ({
         id: n === 0 ? "queues" : `topic-${n}`,
-        title: n === 0 ? "Queues" : `Sample topic number ${n}${n % 5 ? "" : " with a title long enough to wrap"}`,
+        title: n === 0 ? "Queues" : titleOf(n, l),
         ...(n === 0 && { lesson: "how-queues-work" }),
         depth: n < LONG_PATH.jobReady ? "job-ready" : "deep",
         minutes: 10 + (n % 4) * 10,

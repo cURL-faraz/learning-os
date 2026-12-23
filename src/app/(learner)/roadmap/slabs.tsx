@@ -48,6 +48,8 @@ export function SlabSymbols() {
                 strokeLinejoin="round"
                 strokeDasharray={state === "coming" ? "4 4" : undefined}
               >
+                {/* The side faces are see-through, and the path runs under the slab. */}
+                {isSolid && [left, right].map((face) => <polygon key={face} points={face} className="fill-paper" />)}
                 {height > 0 && <polygon points={left} className={isSolid ? "opacity-70" : ""} />}
                 {height > 0 && <polygon points={right} className={isSolid ? "opacity-45" : ""} />}
                 <polygon points={top} />
