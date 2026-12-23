@@ -25,6 +25,7 @@ npm run dev
 | `npm run e2e` | Build, then browser tests (first time: `npx playwright install chromium --only-shell`) |
 | `npm run boards -- <vault path>` | Draw every `Boards/<id>.board.yaml` of a vault as `.excalidraw`, `.light.svg` and `.dark.svg` |
 | `npm run content:check -- <vault path>` | Check every lesson, board and roadmap in a vault; lists what to fix |
+| `npm run tree -- <file> [--write <vault path>]` | Read an outline file and report what was found; `--write` adds it to a vault as a new roadmap |
 | `npm run db:update` | Generate a migration from `src/db/schema.ts` and apply it |
 | `npm run db:migrate` | Apply the committed migrations. Production does this itself on each deployment |
 

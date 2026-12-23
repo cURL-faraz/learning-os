@@ -43,6 +43,7 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
 
 function readLesson(text: string, scenes: SceneTypes, { problems, uses, defines }: Draft): Lesson | undefined {
   const defined = new Set<string>();
+  const titles = new Set<string>();
   const { header, sources, body } = readHeader(text, problems);
   const markdown = readMarkdown(body, problems);
 
@@ -113,6 +114,11 @@ function readLesson(text: string, scenes: SceneTypes, { problems, uses, defines 
     if (tag !== "h2") return false;
     closeStep();
     if (!title) problems.error(line, "This step has no title.", "Write a title after ##.");
+    // The learner's place is saved by title.
+    else if (titles.has(title)) {
+      problems.error(line, `The step title "${title}" is there twice.`, "Give every step its own title.");
+    }
+    titles.add(title);
     step = {
       line,
       title,

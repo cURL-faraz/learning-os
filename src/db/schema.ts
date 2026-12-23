@@ -1,4 +1,16 @@
-import { index, pgTable, text, timestamp, uniqueIndex, boolean } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  date,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 const moment = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = () => moment("created_at").notNull().defaultNow();
@@ -68,4 +80,82 @@ export const vaultSnapshot = pgTable("vault_snapshot", {
   /** When the last refresh began, good or failed. A slower, older refresh never overwrites a newer one. */
   attemptedAt: moment("attempted_at").notNull(),
   failure: text("failure"),
+});
+
+// What the learner did. The progress module owns these tables. Lessons, exercises and questions live
+// in the vault, so their ids are plain text here and may name something that no longer exists.
+
+const learnerId = () =>
+  text("learner_id")
+    .notNull()
+    .references(() => learner.id, { onDelete: "cascade" });
+
+export const lessonProgress = pgTable(
+  "lesson_progress",
+  {
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    /** Titles of the steps up to and including the current one. They find the place after an edit. */
+    trail: text("trail").array().notNull(),
+    startedAt: moment("started_at").notNull().defaultNow(),
+    touchedAt: moment("touched_at").notNull().defaultNow(),
+    /** The trail when the last step was reached. Steps added after it still have to be seen. */
+    endTrail: text("end_trail").array(),
+    doneAt: moment("done_at"),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.lessonId] })],
+);
+
+export const exerciseAttempt = pgTable(
+  "exercise_attempt",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    exerciseId: text("exercise_id").notNull(),
+    passed: boolean("passed").notNull(),
+    durationMs: integer("duration_ms").notNull(),
+    attemptedAt: moment("attempted_at").notNull().defaultNow(),
+  },
+  (table) => [index("exercise_attempt_exercise_idx").on(table.learnerId, table.exerciseId)],
+);
+
+/** The first time a solution was opened. */
+export const openedSolution = pgTable(
+  "opened_solution",
+  {
+    learnerId: learnerId(),
+    exerciseId: text("exercise_id").notNull(),
+    lessonId: text("lesson_id").notNull(),
+    /** False when the learner only looked at it after passing. */
+    beforePassing: boolean("before_passing").notNull(),
+    openedAt: moment("opened_at").notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.exerciseId] })],
+);
+
+export const questionAnswer = pgTable(
+  "question_answer",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    questionId: text("question_id").notNull(),
+    /** The roadmap nodes the question gave evidence for when it was answered. */
+    nodeIds: text("node_ids").array().notNull(),
+    /** The chosen options, or the one text that was written. The progress module checks it when reading. */
+    response: jsonb("response").$type<unknown>().notNull(),
+    result: text("result", { enum: ["got-it", "partly", "not-yet"] }).notNull(),
+    answeredAt: moment("answered_at").notNull().defaultNow(),
+  },
+  (table) => [index("question_answer_question_idx").on(table.learnerId, table.questionId)],
+);
+
+/** The learner's last choices on Today and Roadmap, the same on every device. */
+export const learnerChoice = pgTable("learner_choice", {
+  learnerId: learnerId().primaryKey(),
+  minutes: integer("minutes"),
+  /** The local day the minutes were chosen for. */
+  minutesDay: date("minutes_day", { mode: "string" }),
+  depth: text("depth", { enum: ["job-ready", "deep"] }),
 });

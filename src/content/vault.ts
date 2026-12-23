@@ -22,6 +22,8 @@ export interface Vault {
   /** Everything there is to fix or improve, sorted by file and line. */
   problems: readonly Problem[];
   fileCount: number;
+  /** At least one roadmap has a mistake that keeps it out of `roadmaps`. */
+  hasBrokenRoadmap: boolean;
   roadmap: (id: string) => Roadmap | undefined;
   roadmaps: () => Roadmap[];
   lesson: (id: string) => Lesson | undefined;
@@ -110,6 +112,7 @@ export function parseVault(snapshot: Snapshot, scenes: SceneTypes = knownScenes)
     version: snapshot.version,
     problems,
     fileCount: snapshot.files.size + snapshot.unreadable.size,
+    hasBrokenRoadmap: [...roadmaps.values()].some(({ value }) => !value),
     roadmap: (id) => valueOf(roadmaps.get(id)),
     roadmaps() {
       const parsed = [...roadmaps.values()];

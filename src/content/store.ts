@@ -21,6 +21,8 @@ export interface ContentStatus {
   /** Why the last refresh failed. The content shown is then from `refreshedAt`. */
   failure: string | null;
   problems: readonly Problem[];
+  /** At least one roadmap has a mistake that keeps it out of `getRoadmaps`. */
+  hasBrokenRoadmap: boolean;
 }
 
 interface Current {
@@ -52,7 +54,7 @@ async function loadCurrent(): Promise<Current | null> {
   if (!row || memory?.source !== source.name) throw new ContentSourceError(`The ${source.name} has not been read yet.`);
   const { vault } = memory;
   const { refreshedAt, failure } = row;
-  return { vault, status: { version: vault.version, refreshedAt, failure, problems: vault.problems } };
+  return { vault, status: { version: vault.version, refreshedAt, failure, problems: vault.problems, hasBrokenRoadmap: vault.hasBrokenRoadmap } };
 }
 
 /** Makes sure this instance has the stored snapshot in memory. False when there is none it can use. */

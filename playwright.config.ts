@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig, devices } from "@playwright/test";
+import { writeBrowserVault } from "./tests/support/long-path";
 
 const appPort = 3123;
 const databasePort = 54329;
@@ -9,6 +10,7 @@ const noVaultPort = 3124;
 // Playwright loads this file in every process; children inherit the first one's values.
 process.env["E2E_AUTH_SECRET"] ??= randomBytes(32).toString("hex");
 process.env["E2E_DATABASE_URL"] ??= `postgres://postgres@127.0.0.1:${databasePort}/postgres`;
+process.env["E2E_VAULT"] ??= writeBrowserVault();
 
 const appServer = (name: string, port: number, vault: string) => ({
   name,
@@ -46,7 +48,7 @@ export default defineConfig({
       port: databasePort,
       reuseExistingServer: false,
     },
-    appServer("app", appPort, "fixtures/vault"),
+    appServer("app", appPort, process.env["E2E_VAULT"]),
     appServer("app without a vault", noVaultPort, ""),
   ],
 });

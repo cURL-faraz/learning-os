@@ -38,7 +38,7 @@ This sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for you. Do not copy or edi
 2. Fill in:
    - **Application name**: anything. It is public.
    - **Homepage URL**: the site address.
-   - **Authorization callback URL**: the site address followed by `/api/auth/callback/github`.
+   - **Authorization callback URL** (some screens call it **Redirect URI**): the site address followed by `/api/auth/callback/github`.
    - Leave the other options as they are.
 3. Select **Register application**.
 4. Copy the **Client ID**. Select **Generate a new client secret** and copy the secret straight away.
@@ -103,7 +103,7 @@ When the token expires, the app keeps the last content it read and says so on th
 
 ## Not confirmed
 
-Checked against the documentation below in December 2026, without going through the screens. Marked (*) above:
+Followed once in December 2026, with the project made through Vercel's API instead of step 1: the address was there before the first deployment, and the first deployment with all variables set worked. Not seen on screen, and marked (*) above:
 
 - Vercel documents that a failed first deployment still creates the project, but not that **Settings > Domains** already shows the address then. If it does not, finish step 3, add the variables with a guess (`https://<project name>.vercel.app`), redeploy, and correct `BETTER_AUTH_URL` and the GitHub app if the real address differs.
 - The exact name of the free plan on Neon's plan screen.

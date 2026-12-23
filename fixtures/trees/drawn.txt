@@ -1,0 +1,19 @@
+Practical Gardening (7 Lessons | 2 Videos | 2 Exercises | 4 Chapters)
+│
+├── 1. Welcome (100%)
+│
+├── 2. Soil and Water (40%)
+│   ├── Before You Start [Lesson]
+│   ├── What Is Soil? [Lesson]
+│   │   ├── Clay [Lesson]
+│   │   └── Sand [Lesson]
+│   ├── Watering by Hand [Video]
+│   └── Quiz [Exercise]
+│
+├── 3. Seeds (0%)
+│   ├── Before You Start [Lesson]
+│   ├── Sowing & Thinning [Lesson]
+│   └── Quiz [Exercise]
+│
+└── 4. Tools (0%)
+    └── Sharpening a Spade [Lesson]
