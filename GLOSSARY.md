@@ -14,10 +14,16 @@ One term per concept. Use these words in code, UI, tests and prompts.
 | **Step** | One short idea in a lesson, with at most one visual | slide, section |
 | **Scene** | An animated or interactive HTML/SVG visual | animation, demo, viz |
 | **Board** | A hand-drawn style diagram generated from a board description | diagram, whiteboard, drawing |
-| **Stage** | One reveal increment of a board | frame, build |
+| **Stage** | One reveal increment of a board. On the screen it is called a scene ("Scene 1 of 6"); code, tests and commits say stage | frame, build |
 | **Core / Under the hood / Source** | The three reading layers inside a step | basic/advanced, appendix |
 | **Exercise** | A coding task with tests, hints and a solution | problem, challenge |
 | **Attempt** | One run of an exercise's tests by the learner | submission |
+| **Skipped** | An exercise the learner left with "Skip for now". A pass undoes it | failed, ignored |
+| **Done** | A lesson whose last step was seen, with each exercise passed or skipped and each question answered. It stays done | complete, finished |
+| **Left** | What still holds a lesson back from being done | missing, incomplete |
+| **Got it / Partly / Not yet** | The three results of an answer | correct/wrong, score |
+| **To review** | Questions whose latest answer is not "Got it", and exercises skipped or opened and not passed since. The **Review** screen shows them | mistakes, backlog |
+| **Visit** | Opening one step of a lesson from Review. It leaves the saved place as it is (ADR 9) | jump, detour |
 | **Quiz** | A set of questions served together | exam, test |
 | **Question** | One item in a quiz | quiz item, problem |
 | **Session** | What Today proposes for the time available | plan, sprint |

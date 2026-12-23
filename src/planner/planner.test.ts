@@ -19,7 +19,7 @@ const roadmap = (specs: NodeSpec[], id = "r"): Roadmap => ({
 });
 const coming = { lesson: undefined };
 
-type Done = "done" | { step: number; at?: number; lastStep?: number; exercisesLeft?: number };
+type Done = "done" | { step: number; at?: number; lastStep?: number; exercisesLeft?: number; questionsLeft?: number };
 function input(
   specs: NodeSpec[],
   lessons: Record<string, [timeBox: number, steps: number]>,
@@ -35,7 +35,7 @@ function input(
     ),
     progress: new Map(
       Object.entries(progress).map(([id, done]): [string, PlannedProgress] => {
-        const rest = { lastStep: (lessons[id]?.[1] ?? 1) - 1, exercisesLeft: 0 };
+        const rest = { lastStep: (lessons[id]?.[1] ?? 1) - 1, exercisesLeft: 0, questionsLeft: 0 };
         if (done === "done") return [id, { ...rest, status: "done", step: 0, touchedAt: new Date(0) }];
         const { at = 0, ...place } = done;
         return [id, { ...rest, status: "started", touchedAt: new Date(at), ...place }];
@@ -135,31 +135,59 @@ test.each<[string, number, PlannerInput, object]>([
     "only the exercise is left: its step, and not the ones already seen after it",
     25,
     input([{ id: "a" }], { a: [50, 10] }, { a: { step: 3, lastStep: 3, exercisesLeft: 1 } }),
-    { isResume: true, isPart: false, minutes: 5, steps: { from: 4, to: 4, total: 10 }, reason: "Only its exercise is left to do." },
+    { isResume: true, isPart: false, minutes: 5, steps: { from: 4, to: 4, total: 10 }, reason: "Only 1 exercise is left to do." },
   ],
   [
     "several exercises are left",
     25,
     input([{ id: "a" }], { a: [50, 10] }, { a: { step: 3, lastStep: 5, exercisesLeft: 2 } }),
-    { isPart: false, minutes: 15, steps: { from: 4, to: 6, total: 10 }, reason: "Only its 2 exercises are left to do." },
+    { isPart: false, minutes: 15, steps: { from: 4, to: 6, total: 10 }, reason: "Only 2 exercises are left to do." },
   ],
   [
     "more exercises are left than fit",
     10,
     input([{ id: "a" }], { a: [50, 10] }, { a: { step: 3, lastStep: 7, exercisesLeft: 2 } }),
-    { isPart: true, steps: { from: 4, to: 5, total: 10 }, reason: "A part that fits. The exercises that are left take about 25 minutes." },
+    { isPart: true, steps: { from: 4, to: 5, total: 10 }, reason: "Only 2 exercises are left to do." },
+  ],
+  [
+    "only questions are left: the first step with one",
+    25,
+    input([{ id: "a" }], { a: [50, 10] }, { a: { step: 4, lastStep: 8, questionsLeft: 3 } }),
+    { isResume: true, isPart: false, steps: { from: 5, to: 9, total: 10 }, reason: "Only 3 questions are left to do." },
+  ],
+  [
+    "an exercise and a question are left",
+    25,
+    input([{ id: "a" }], { a: [50, 10] }, { a: { step: 8, lastStep: 9, exercisesLeft: 1, questionsLeft: 1 } }),
+    { reason: "Only 1 exercise and 1 question are left to do." },
   ],
 ])("%s", (_, minutes, from, expected) => {
   const session = planSession(minutes, from);
   expect(session).toMatchObject(expected);
   expectCalm(session.reason);
+  if (session.kind === "lesson" && session.timing) expectCalm(session.timing);
+});
+
+test.each<[string, number, [timeBox: number, steps: number], Done | undefined, string | null]>([
+  ["only an exercise is left", 25, [50, 10], { step: 3, lastStep: 3, exercisesLeft: 1 }, null],
+  ["more is left than fits", 10, [50, 10], { step: 3, lastStep: 9, questionsLeft: 2 }, null],
+  ["the whole lesson fits", 25, [10, 5], undefined, "You have 25 minutes, and the whole lesson takes about 10."],
+  ["it is split", 10, [25, 5], undefined, "You have 10 minutes, so this 25-minute lesson is split, and this part takes about 10."],
+  ["a later part", 10, [50, 10], { step: 3 }, "You have 10 minutes, so this 50-minute lesson is split, and this part takes about 10."],
+  ["the rest fits", 10, [25, 5], { step: 3 }, "You have 10 minutes, and what is left of this 25-minute lesson takes about 10."],
+  ["one step is longer", 10, [60, 3], undefined, "You have 10 minutes, but one step of this 60-minute lesson takes about 20."],
+  ["the last step is longer", 10, [60, 3], { step: 2 }, "You have 10 minutes, but one step of this 60-minute lesson takes about 20."],
+  ["one step is all there is", 10, [30, 1], undefined, "You have 10 minutes, but this lesson is a single step of about 30."],
+])("the chosen time against the time box: %s", (_, minutes, lesson, progress, timing) => {
+  const session = planSession(minutes, input([{ id: "a" }], { a: lesson }, progress && { a: progress }));
+  expect(session).toMatchObject({ timing });
 });
 
 /** One line: a plain sentence, or two short ones. No guilt, and no "1 minutes". */
 function expectCalm(reason: string) {
   expect(reason).toMatch(/^[A-Z][^.!?]*\.( [A-Z][^.!?]*\.)?$/);
   expect(reason.length).toBeLessThan(100);
-  expect(reason).not.toMatch(/streak|missed|behind|\blate\b|should|only \d|\b1 minutes/i);
+  expect(reason).not.toMatch(/streak|missed|behind|\blate\b|should|only \d+ min|\b1 minutes/i);
 }
 
 const deep: Partial<NodeSpec> = { depth: "deep" };
@@ -270,22 +298,22 @@ test.each<[string, PlannerInput, object]>([
 });
 
 test.each<[string, number, PlannerInput, string]>([
-  ["partway", 25, input(ab, { a: [10, 5] }, { a: { step: 1 } }), "You are partway through, and the rest fits."],
-  ["only opened", 25, input(ab, { a: [10, 5] }, { a: { step: 0 } }), "You opened it before, and it fits in 25 minutes."],
+  ["partway", 25, input(ab, { a: [10, 5] }, { a: { step: 1 } }), "You are partway through."],
+  ["only opened", 25, input(ab, { a: [10, 5] }, { a: { step: 0 } }), "You opened it before."],
   [
     "a started lesson that does not fit is not forgotten",
     25,
     input(ab, { a: [50, 25], b: [25, 5] }, { a: { step: 6 } }),
-    "Your started lesson needs about 38 minutes; this one fits in 25.",
+    "Your started lesson needs about 38 minutes, and this one fits.",
   ],
-  ["a part of a new lesson", 10, input(ab, { a: [25, 5] }), "A part that fits. The whole lesson is about 25 minutes."],
+  ["a part of a new lesson", 10, input(ab, { a: [25, 5] }), "It is next on your roadmap."],
   [
     "a part of a started lesson",
     10,
     input(ab, { a: [50, 10] }, { a: { step: 3 } }),
-    "A part that fits. The rest of this lesson is about 35 minutes.",
+    "You are partway through.",
   ],
-  ["a step longer than the time", 10, input(ab, { a: [90, 3] }), "One step is the smallest part. The whole lesson is about 90 minutes."],
+  ["a step longer than the time", 10, input(ab, { a: [90, 3] }), "It is next on your roadmap."],
 ])("the reason says what is true: %s", (_, minutes, from, reason) => {
   expect(planSession(minutes, from).reason).toBe(reason);
   expectCalm(reason);

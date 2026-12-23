@@ -1,6 +1,6 @@
 import type { Lesson } from "@/content";
 import type { MappedNode, MappedRoadmap } from "@/planner";
-import { count } from "@/words";
+import { count, listOf } from "@/words";
 
 /** What the browser gets of a node: ready to show, and no more of the lesson than that. */
 export interface ShownNode extends MappedNode {
@@ -74,6 +74,6 @@ function describeLesson(lesson: Lesson | undefined): ShownNode["lesson"] {
     ...amount("exercise", "exercise"),
     ...amount("question", "question"),
   ];
-  const inside = [count(steps.length, "step"), ...extras].join(", ").replace(/, ([^,]*)$/, " and $1");
+  const inside = listOf([count(steps.length, "step"), ...extras]);
   return { title, summary, outcome, inside, steps: steps.map((step) => step.title) };
 }

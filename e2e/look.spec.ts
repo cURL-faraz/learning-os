@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { expect, learnerTest, test } from "./support/test";
+import { answerFixtureQuestions, databaseQuery, expect, learnerTest, test } from "./support/test";
 
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
@@ -32,7 +32,8 @@ function tooSmallOrOutside(page: Page): Promise<string[]> {
       (element) => {
         // In a closed sheet, a folded layer, or a part for wide screens only.
         if (!element.checkVisibility()) return [];
-        const { width, height, left, right } = element.getBoundingClientRect();
+        // A press on its label counts as well.
+        const { width, height, left, right } = (element.closest("label") ?? element).getBoundingClientRect();
         const isFine = width >= 44 && height >= 44 && left >= 0 && right <= 375;
         return isFine ? [] : [`${element.outerHTML.slice(0, 80)}: ${width}x${height}, ${left} to ${right}`];
       },
@@ -67,6 +68,18 @@ learnerTest("the learner's screens fit 375px and pass axe in both themes", async
   await page.getByText("See the steps").last().click();
   expect(await tooSmallOrOutside(page)).toEqual([]);
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+learnerTest("Review and Today with something to review fit 375px and pass axe in both themes", async ({ page }) => {
+  await expectScreensToFit(page, ["/review"]);
+  await databaseQuery(
+    "insert into lesson_progress (learner_id, lesson_id, trail, done_at) select id, 'how-queues-work', '{a}', now() from learner",
+  );
+  await databaseQuery("insert into skipped_exercise (learner_id, lesson_id, exercise_id) select id, 'how-queues-work', 'take-next' from learner");
+  await answerFixtureQuestions();
+  await page.goto("/");
+  await expect(page.getByText("1 exercise and 2 questions")).toBeVisible();
+  await expectScreensToFit(page, ["/", "/review"]);
 });
 
 learnerTest("the roadmap with its panel passes axe on a wide screen", async ({ page }) => {

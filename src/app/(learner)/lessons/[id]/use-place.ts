@@ -2,8 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { savePlace } from "./actions";
-import type { Standing } from "./lesson-view";
+import { saveAnswer, savePlace, type AnswerInput } from "./actions";
+import type { Feedback } from "./lesson-view";
+import type { Standing } from "./standing";
 
 interface Start {
   lessonId: string;
@@ -11,6 +12,11 @@ interface Start {
   step: number;
   /** The last step of a part session, or null when the session is the rest of the lesson. */
   sessionEnd: number | null;
+  /**
+   * The saved place, when the learner came from Review to one step, or null. They are on a visit until
+   * they move to that place or past it. Till then the place stays as it is saved.
+   */
+  visitUntil: number | null;
   standing: Standing;
 }
 
@@ -18,10 +24,10 @@ interface Start {
 type Save = () => Promise<Standing | null>;
 
 /** Where the learner is in an open lesson. Saves every move, and keeps what the server says is left. */
-export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing: known }: Start) {
+export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUntil, standing: known }: Start) {
   // After the last step of a part session, the place is the next step, which is not shown yet.
   // `moves` counts, so that going to the step already shown is a move too.
-  const [{ step, isSeen, moves }, setPlace] = useState({ step: initial, isSeen: true, moves: 0 });
+  const [{ step, isSeen, moves, isVisit }, setPlace] = useState({ step: initial, isSeen: true, moves: 0, isVisit: visitUntil !== null });
   const [isPart, setPart] = useState(sessionEnd !== null);
   const [standing, setStanding] = useState(known);
   const [hasChanged, setChanged] = useState(false);
@@ -34,9 +40,12 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
   const title = titles[step] ?? "";
   const isLast = step >= titles.length - 1;
 
-  const goTo = (next: number) => { setPlace({ step: next, isSeen: true, moves: moves + 1 }); };
+  const move = (next: number, isSeen: boolean) => {
+    setPlace({ step: next, isSeen, moves: moves + 1, isVisit: isVisit && next < (visitUntil ?? 0) });
+  };
+  const goTo = (next: number) => { move(next, true); };
   const goOn = () => {
-    if (!isLast) setPlace({ step: step + 1, isSeen: !(isPart && step === sessionEnd), moves: moves + 1 });
+    if (!isLast) move(step + 1, !(isPart && step === sessionEnd));
   };
   const goBack = () => {
     if (step > 0) goTo(step - 1);
@@ -74,10 +83,10 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
   }, []);
 
   const sendPlace = useCallback(async () => {
-    const isSaved = await send(() => savePlace({ lessonId, step: { index: step, title, isSeen }, isOpening: isOpening.current }));
+    const isSaved = await send(() => savePlace({ lessonId, step: { index: step, title, isSeen }, isOpening: isOpening.current, isVisit }));
     if (isSaved) isOpening.current = false;
     return { step, isSeen, isSaved };
-  }, [send, lessonId, step, title, isSeen]);
+  }, [send, lessonId, step, title, isSeen, isVisit]);
 
   useEffect(() => {
     let isCurrent = true;
@@ -88,6 +97,14 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
       isCurrent = false;
     };
   }, [sendPlace]);
+
+  // The step in the address was only the first one: a reload goes to the saved place.
+  useEffect(() => {
+    const address = new URL(window.location.href);
+    if (!moves || !address.searchParams.has("step")) return;
+    address.searchParams.delete("step");
+    window.history.replaceState(null, "", address);
+  }, [moves]);
 
   // On leaving: the next screen may have been read before the last step was saved, and the copy of this
   // page that the browser keeps still starts at the step it was opened with. Work that could not be saved
@@ -101,8 +118,16 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
     [router, send],
   );
 
-  /** Saves an attempt or an opened solution. */
+  /** Saves an attempt, a skip or an opened solution. */
   const saveWork = (save: Save) => { void send(save, true); };
+  /** Saves an answer, which can be the last thing that was left. The question itself says when that fails. */
+  const answerQuestion = async (answer: AnswerInput): Promise<Feedback | null> => {
+    const sent = saveAnswer({ ...answer, isVisit });
+    saving.current = Promise.allSettled([saving.current, sent]);
+    const saved = await sent;
+    if (saved) setStanding(saved.standing);
+    return saved?.feedback ?? null;
+  };
 
   const isPlaceSaved = lastSave?.isSaved === true && lastSave.step === step && lastSave.isSeen === isSeen;
   /** Gives true when nothing is left unsaved. */
@@ -125,6 +150,7 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
     step,
     isSeen,
     moves,
+    isVisit,
     isLast,
     standing,
     /** The server has taken this very place, so `standing` counts it. */
@@ -140,5 +166,6 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
     goBack,
     keepGoing,
     saveWork,
+    answerQuestion,
   };
 }

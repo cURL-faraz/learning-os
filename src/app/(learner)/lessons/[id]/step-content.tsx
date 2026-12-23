@@ -1,6 +1,9 @@
 import type { CSSProperties, ReactNode, Ref } from "react";
 import type { PartView, StepView } from "./lesson-view";
 import { Prose } from "./prose";
+import { elementIdOf } from "./standing";
+
+const beside = "lg:col-start-2 lg:group-has-data-map/step:col-start-1 lg:group-has-data-map/step:max-w-[42rem]";
 
 interface StepContentProps {
   step: StepView;
@@ -11,6 +14,7 @@ interface StepContentProps {
 
 /**
  * With a visual: that on the left and the rest on the right, or all in the order written on a phone.
+ * While a board shows its whole map, that takes the full width and the rest goes below it.
  * Without one: a single column that is easy to read. An exercise gets the full width.
  */
 export function StepContent({ step, heading, showPart, hasMoved }: StepContentProps) {
@@ -52,7 +56,7 @@ export function StepContent({ step, heading, showPart, hasMoved }: StepContentPr
   return (
     <div
       className={`grid grid-cols-1 gap-y-6 ${hasMoved ? "animate-step-in" : ""} ${
-        hasVisual ? "gap-x-12 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)] lg:grid-rows-(--rows)" : `mx-auto w-full *:max-w-[42rem] ${hasExercise ? "" : "max-w-[42rem]"}`
+        hasVisual ? "group/step gap-x-12 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)] lg:grid-rows-(--rows) lg:has-data-map:grid-cols-1 lg:has-data-map:grid-rows-none" : `mx-auto w-full *:max-w-[42rem] ${hasExercise ? "" : "max-w-[42rem]"}`
       }`}
       // The last row takes what is left of the visual's height, so the text stays together at the top.
       style={hasVisual ? ({ "--rows": `repeat(${rows}, auto) 1fr` } as CSSProperties) : undefined}
@@ -62,10 +66,14 @@ export function StepContent({ step, heading, showPart, hasMoved }: StepContentPr
       </h2>
       {core.map((part, index) => {
         const isVisual = part.kind === "board" || part.kind === "scene";
-        const place = hasVisual ? (isVisual ? "lg:col-start-1 lg:row-start-1 lg:row-end-[-1]" : "lg:col-start-2") : part.kind === "exercise" ? "max-w-none!" : "";
-        return <div key={index} className={`min-w-0 ${place}`}>{showPart(part)}</div>;
+        const place = hasVisual ? (isVisual ? "lg:col-start-1 lg:row-start-1 lg:row-end-[-1] lg:group-has-data-map/step:row-end-2" : beside) : part.kind === "exercise" ? "max-w-none!" : "";
+        return (
+          <div key={index} id={elementIdOf(part)} tabIndex={elementIdOf(part) ? -1 : undefined} className={`min-w-0 scroll-mt-4 outline-none ${place}`}>
+            {showPart(part)}
+          </div>
+        );
       })}
-      {more && <div className={`min-w-0 ${hasVisual ? "lg:col-start-2" : ""}`}>{more}</div>}
+      {more && <div className={`min-w-0 ${hasVisual ? beside : ""}`}>{more}</div>}
     </div>
   );
 }

@@ -50,6 +50,15 @@ export async function goToStep(page: Page, step: number) {
   await base.expect(page.getByText(`Step ${step} of`)).toBeVisible();
 }
 
+/** Answers the questions of the fixture lesson, straight in the database: the first one right, the others not yet. */
+export async function answerFixtureQuestions() {
+  await databaseQuery(`insert into question_answer (learner_id, lesson_id, question_id, node_ids, response, result)
+    select learner.id, 'how-queues-work', question, '{queues}', response::jsonb, result from learner, (values
+      ('queue-order', '["The one who came first"]', 'got-it'),
+      ('queue-examples', '["queue"]', 'not-yet'),
+      ('queue-fair', '["An earlier answer"]', 'partly')) as answers (question, response, result)`);
+}
+
 /** Replaces the learner with a fresh one and creates their login session, straight in the database. */
 async function logIn(context: BrowserContext, baseURL: string) {
   const client = new Client({ connectionString: process.env["E2E_DATABASE_URL"] });

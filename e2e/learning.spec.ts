@@ -12,7 +12,7 @@ test("choose time, start, come back, resume at the same step", async ({ page }) 
   await expect(heading(page)).toHaveText("How much time do you have?");
   await page.getByRole("button", { name: "25 minutes" }).click();
   await expect(heading(page)).toHaveText("How does a queue work?");
-  await expect(page.getByText("It is next on your roadmap and fits in 25 minutes.")).toBeVisible();
+  await expect(page.getByText("It is next on your roadmap. You have 25 minutes, and the whole lesson takes about 10.")).toBeVisible();
   const saved = () => page.waitForResponse((response) => response.request().method() === "POST");
   const opened = saved();
   await start(page).click();
@@ -111,16 +111,40 @@ test("at the end of a part session the learner can keep going", async ({ page })
   await expect(page.getByText("Step 3 of 5")).toBeVisible();
 });
 
-test("when only the exercise is left, Today says so and opens it", async ({ page }) => {
+test("when only exercises and questions are left, Today says so and opens the first", async ({ page }) => {
   await page.goto("/lessons/how-queues-work");
   await goToStep(page, 5);
   await page.waitForLoadState("networkidle");
   await page.goto("/");
   await page.getByRole("button", { name: "10 minutes" }).click();
-  await expect(page.getByText("Only its exercise is left to do.")).toBeVisible();
-  await expect(page.getByText("2 minutes, step 4 of 5")).toBeVisible();
+  await expect(page.getByText("Only 1 exercise and 3 questions are left to do.")).toBeVisible();
+  await expect(page.getByText("4 minutes, steps 4 to 5 of 5")).toBeVisible();
   await resume(page).click();
   await expect(page.getByText("Write it yourself")).toBeVisible();
+
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await page.waitForLoadState("networkidle");
+  await page.goto("/");
+  await expect(page.getByText("Only 3 questions are left to do.")).toBeVisible();
+  await expect(page.getByText("2 minutes, step 5 of 5")).toBeVisible();
+  await resume(page).click();
+  await expect(page.getByText("Check yourself")).toBeVisible();
+});
+
+test("a lesson longer than the chosen time says that it is split, and a done lesson stays at hand", async ({ page }) => {
+  await databaseQuery(
+    "insert into lesson_progress (learner_id, lesson_id, trail, done_at) select id, 'how-queues-work', '{a}', now() from learner",
+  );
+  const file = "Lessons/sample-long/lesson.md";
+  const files = { ...longLesson, [file]: longLesson[file].replace("timeBox: 60", "timeBox: 25") };
+  await withVaultFiles(page, files, async () => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "10 minutes" }).click();
+    await expect(page.getByText("You have 10 minutes, so this 25-minute lesson is split, and this part takes about 9.")).toBeVisible();
+    await expect(start(page)).toBeVisible();
+    await page.getByRole("link", { name: "Review lesson How does a queue work?" }).click();
+    await expect(page.getByText("Step 1 of 5")).toBeVisible();
+  });
 });
 
 test("the time choice is remembered, and changing it keeps the place", async ({ page }) => {

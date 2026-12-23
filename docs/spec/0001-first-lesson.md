@@ -25,7 +25,7 @@ A private web app. The learner opens **Today**, says how much time they have, an
 13. Each step shows one short idea and at most one visual.
 14. I open "Under the hood" when I want depth, and see its reading time first.
 15. I see the source with book, chapter and page.
-16. A board reveals stage by stage as I press Next, then shows the whole map.
+16. A board reveals stage by stage as I press Next, and I can open its whole map at any stage.
 17. A scene lets me change something and see the effect.
 18. I write Python, run the tests, and see which failed and why.
 19. I get hints one at a time, and can always open the solution.
@@ -145,7 +145,7 @@ layers:
         requires: []              # node ids
 ```
 
-**Progress rules.** A lesson is `new`, `started` or `done`. It is done when the learner has reached the last step and every exercise has a passing attempt or an opened solution; the difference is recorded, because opened solutions come back in review later. Progress belongs to lesson ids, so a shared node counts in every roadmap.
+**Progress rules.** A lesson is `new`, `started` or `done`. It is done when the learner has seen the last step, every exercise has a passing attempt or was skipped, and every question was answered once (ADR 9, which replaced the first rule). Skipped exercises, solutions opened before passing and answers that are not "Got it" come back in review. Progress belongs to lesson ids, so a shared node counts in every roadmap.
 
 **Planner rules.** Resume a started lesson first if its remaining time fits; otherwise the first unlocked node whose time box fits; otherwise offer the smallest useful part of the next lesson, by steps. Pure function with the reason as output.
 

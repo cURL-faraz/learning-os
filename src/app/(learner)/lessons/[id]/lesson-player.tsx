@@ -1,16 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import { BoardViewer, type BoardControls, type BoardMoves } from "@/boards";
+import { BoardViewer, nextLabel, unknownMoves, type BoardControls, type BoardMoves } from "@/boards";
 import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
 import { count } from "@/words";
-import { saveAttempt, saveSolutionOpened } from "./actions";
+import { saveAttempt, saveSkip, saveSolutionOpened } from "./actions";
 import { LessonEnd } from "./lesson-end";
-import type { LessonView, PartView, Standing } from "./lesson-view";
+import type { LessonView, PartView } from "./lesson-view";
 import { Prose } from "./prose";
 import { openQuestion, QuestionCard, type QuestionState } from "./question-card";
+import { isPageOutdated, type Standing } from "./standing";
 import { StepContent } from "./step-content";
 import { StepRail } from "./step-rail";
 import { usePlace } from "./use-place";
@@ -20,10 +21,11 @@ interface Props {
   lesson: LessonView;
   initial: number;
   sessionEnd: number | null;
+  visitUntil: number | null;
   standing: Standing;
 }
 
-/** These use the arrow keys themselves. A scene's drawing scrolls with them; a board's moves with the lesson. */
+/** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map; a board's stages move with the lesson. */
 const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls], pre";
 const quiet =
   "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
@@ -31,10 +33,10 @@ const quiet =
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, sessionEnd, standing: known }] = useState(props);
+  const [{ lesson, initial, sessionEnd, visitUntil, standing: known }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
-  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, standing: known });
+  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, visitUntil, standing: known });
   const { step, isSeen, moves, isLast, standing, goTo, goOn, goBack } = place;
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
 
@@ -42,10 +44,10 @@ export function LessonPlayer(props: Props) {
   const start = useRef<HTMLHeadingElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const board = useRef<BoardControls>(null);
-  const [boardMoves, setBoardMoves] = useState<BoardMoves>({ canGoBack: false, canGoOn: true });
+  const [boardMoves, setBoardMoves] = useState<BoardMoves>(unknownMoves);
   const visual = useVisual(board);
-  /** Finished since the lesson was opened, saved or not. */
-  const [finishedHere, setFinishedHere] = useState<readonly string[]>([]);
+  /** Exercises passed or skipped since the lesson was opened, saved or not. */
+  const [doneHere, setDoneHere] = useState<Readonly<Record<string, "passed" | "skipped">>>({});
 
   useEffect(() => {
     if (!moves) return;
@@ -62,17 +64,18 @@ export function LessonPlayer(props: Props) {
   );
 
   const onNext = () => {
-    if (visual.bringBack()) return;
     if (board.current) board.current.goOn();
-    else goOn();
+    else if (!visual.bringBack()) goOn();
   };
   const onPrevious = () => {
-    if (!board.current?.canGoBack) goBack();
-    else if (!visual.bringBack()) board.current.goBack();
+    if (board.current) board.current.goBack();
+    else goBack();
   };
 
   const current = steps[step];
   const hasBoard = current?.core.some((part) => part.kind === "board" && part.result.ok) ?? false;
+  // The first press may only bring the board to the screen.
+  const nextText = hasBoard && visual.isBoardAway ? "See the board" : nextLabel(hasBoard && boardMoves.hasStageLeft);
   const hasNext = !isLast || (hasBoard && boardMoves.canGoOn);
 
   // The one listener for the arrow keys: they do what Previous and Next do.
@@ -92,13 +95,14 @@ export function LessonPlayer(props: Props) {
   }, []);
 
   if (!current) return null;
-  const isFinished = (exerciseId: string) => !standing.exercisesLeft.includes(exerciseId) || finishedHere.includes(exerciseId);
-  const hasExerciseToDo = current.core.some((part) => part.kind === "exercise" && !isFinished(part.exercise.id));
-  // Saved as the end, not done, and nothing of this lesson is left: then the vault has other steps or exercises now.
-  const isEndGone =
-    isLast && isSeen && place.isPlaceSaved && !standing.isDone &&
-    !steps.some(({ core }) => core.some((part) => part.kind === "exercise" && standing.exercisesLeft.includes(part.exercise.id)));
+  const stateOf = (exerciseId: string) => {
+    const [here, saved] = [doneHere[exerciseId], standing.exercises[exerciseId]?.state];
+    return here === "passed" || saved === "passed" ? "passed" : (here ?? saved ?? "left");
+  };
+  const hasExerciseToDo = current.core.some((part) => part.kind === "exercise" && stateOf(part.exercise.id) === "left");
+  const isEndGone = isLast && isSeen && place.isPlaceSaved && isPageOutdated(steps, standing);
   const { id: lessonId } = lesson;
+  const { isVisit } = place;
 
   const showPart = (part: PartView) => {
     switch (part.kind) {
@@ -107,7 +111,14 @@ export function LessonPlayer(props: Props) {
       case "board":
         return part.result.ok ? (
           <div ref={visual.watch} className="scroll-mt-4">
-            <BoardViewer board={part.result.board} controls={board} onPassed={isLast ? undefined : goOn} onMoved={setBoardMoves} />
+            <BoardViewer
+              board={part.result.board}
+              controls={board}
+              page={visual.page}
+              onPassed={isLast ? undefined : goOn}
+              onLeft={step === 0 ? undefined : goBack}
+              onMoved={setBoardMoves}
+            />
           </div>
         ) : (
           <div className="border-edge rounded-xl border border-dashed p-6">
@@ -127,14 +138,15 @@ export function LessonPlayer(props: Props) {
           <ExercisePanel
             key={exercise.id}
             exercise={exercise}
-            isFinished={isFinished(exercise.id)}
+            state={stateOf(exercise.id)}
             onAttempt={(attempt) => {
-              if (attempt.passed) setFinishedHere((all) => [...all, exercise.id]);
-              place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, ...attempt }));
+              if (attempt.passed) setDoneHere((all) => ({ ...all, [exercise.id]: "passed" }));
+              place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, isVisit, ...attempt }));
             }}
-            onSolutionOpened={() => {
-              setFinishedHere((all) => [...all, exercise.id]);
-              place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id }));
+            onSolutionOpened={() => { place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id, isVisit })); }}
+            onSkip={() => {
+              setDoneHere((all) => ({ ...all, [exercise.id]: "skipped" }));
+              place.saveWork(() => saveSkip({ lessonId, exerciseId: exercise.id, isVisit }));
             }}
           />
         );
@@ -147,6 +159,7 @@ export function LessonPlayer(props: Props) {
             question={question}
             state={questions[question.id] ?? openQuestion(question)}
             onChange={(state) => { setQuestions((all) => ({ ...all, [question.id]: state })); }}
+            onSave={place.answerQuestion}
             onLessonChanged={place.noteChange}
           />
         );
@@ -157,7 +170,8 @@ export function LessonPlayer(props: Props) {
   return (
     // At least as high as the screen below its scroll margin, and with nothing under the bar: so Next is
     // always at the bottom of the screen, however short the step.
-    <div ref={top} data-wide className="-mb-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
+    // On a wide screen it starts higher than other pages, so that a board there shows with its words as the lesson opens.
+    <div ref={top} data-wide className="-mb-10 lg:-mt-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 sm:mb-10">
         <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{lesson.title}</h1>
         {isSeen && <StepRail titles={titles} step={step} isDone={standing.isDone} onPick={goTo} />}
@@ -185,7 +199,7 @@ export function LessonPlayer(props: Props) {
 
       {isLast && isSeen && (
         <div ref={end} tabIndex={-1} aria-live="polite" className="mx-auto mt-12 max-w-[42rem] outline-none">
-          <LessonEnd lesson={lesson} {...standing} onPick={goTo} />
+          {!isEndGone && <LessonEnd lesson={lesson} standing={standing} onPick={goTo} />}
         </div>
       )}
 
@@ -195,7 +209,7 @@ export function LessonPlayer(props: Props) {
         {isSeen && (
           <div className="border-line flex justify-between gap-3 border-t py-3">
             <button type="button" aria-disabled={step === 0 && !boardMoves.canGoBack} onClick={onPrevious} className={quiet}>Previous</button>
-            {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>Next</PrimaryButton>}
+            {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>{nextText}</PrimaryButton>}
           </div>
         )}
       </div>

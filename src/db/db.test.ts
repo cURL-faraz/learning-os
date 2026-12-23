@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { inspect } from "node:util";
@@ -71,4 +71,39 @@ test("postgres:// uses the network driver, with transactions that roll back", as
   await close();
   await socket.stop();
   await server.close();
+});
+
+/** The migrations up to this one, in a folder of their own. */
+async function migrationsUntil(last: number): Promise<string> {
+  const folder = await mkdtemp(path.join(tmpdir(), "learning-os-"));
+  await cp("drizzle", folder, { recursive: true });
+  const journal = path.join(folder, "meta/_journal.json");
+  const all = JSON.parse(await readFile(journal, "utf8")) as { entries: { idx: number }[] };
+  await writeFile(journal, JSON.stringify({ ...all, entries: all.entries.filter(({ idx }) => idx <= last) }));
+  return folder;
+}
+
+test("the table for skipped exercises comes to a database with progress, and changes no row", async () => {
+  const client = await PGlite.create();
+  const db = drizzle(client);
+  const before = await migrationsUntil(2);
+  await migrate(db, { migrationsFolder: before });
+  await client.exec(`
+    insert into learner (id, name, email) values ('l1', 'Learner', 'learner@example.test');
+    insert into lesson_progress (learner_id, lesson_id, trail, end_trail, done_at) values ('l1', 'old', '{a,b}', '{a,b}', '2026-01-01Z'), ('l1', 'open', '{a}', null, null);
+    insert into exercise_attempt (learner_id, lesson_id, exercise_id, passed, duration_ms) values ('l1', 'old', 'x', false, 5);
+    insert into opened_solution (learner_id, lesson_id, exercise_id, before_passing) values ('l1', 'old', 'x', true);
+    insert into question_answer (learner_id, lesson_id, question_id, node_ids, response, result) values ('l1', 'old', 'q', '{n}', '["A"]', 'not-yet');
+    insert into learner_choice (learner_id, minutes, minutes_day, depth) values ('l1', 25, '2026-01-01', 'deep');
+  `);
+  const tables = ["learner", "lesson_progress", "exercise_attempt", "opened_solution", "question_answer", "learner_choice"];
+  const read = () => Promise.all(tables.map(async (table) => (await client.query(`select * from ${table}`)).rows));
+  const rows = await read();
+  expect(rows.map(({ length }) => length)).toEqual([1, 2, 1, 1, 1, 1]);
+
+  await migrate(db, { migrationsFolder: "drizzle" });
+  expect(await read()).toEqual(rows);
+  await client.exec("insert into skipped_exercise (learner_id, lesson_id, exercise_id) values ('l1', 'old', 'x')");
+  await client.close();
+  await rm(before, { recursive: true });
 });

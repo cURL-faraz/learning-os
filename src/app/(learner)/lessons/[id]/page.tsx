@@ -7,13 +7,13 @@ import { getLessonProgress } from "@/progress";
 import { PrimaryLink } from "@/ui";
 import { LessonPlayer } from "./lesson-player";
 import { standingOf, viewLesson } from "./lesson-view";
-import { readSessionEnd } from "./session-end";
+import { readFirstStep, readSessionEnd } from "./session-end";
 
 export const metadata: Metadata = { title: "Lesson" };
 
 export default async function LessonPage({ params, searchParams }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ until?: string | string[] }>;
+  searchParams: Promise<{ until?: string | string[]; step?: string | string[] }>;
 }) {
   const learner = await requireLearner();
   const lesson = await readLesson((await params).id);
@@ -33,12 +33,14 @@ export default async function LessonPage({ params, searchParams }: {
     );
   }
   const progress = await getLessonProgress(learner.id, lesson);
-  const sessionEnd = readSessionEnd((await searchParams).until, progress);
+  const { until, step } = await searchParams;
+  const visited = readFirstStep(step, lesson.steps.length);
   return (
     <LessonPlayer
-      lesson={await viewLesson(lesson, progress.answers)}
-      initial={progress.step}
-      sessionEnd={sessionEnd}
+      lesson={await viewLesson(lesson, progress.questions)}
+      initial={visited ?? progress.step}
+      visitUntil={visited === null ? null : progress.savedStep}
+      sessionEnd={readSessionEnd(until, progress)}
       standing={standingOf(progress)}
     />
   );

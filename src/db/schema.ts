@@ -134,6 +134,18 @@ export const openedSolution = pgTable(
   (table) => [primaryKey({ columns: [table.learnerId, table.exerciseId] })],
 );
 
+/** The first time "Skip for now" was pressed. A skip counts until the exercise passes. */
+export const skippedExercise = pgTable(
+  "skipped_exercise",
+  {
+    learnerId: learnerId(),
+    exerciseId: text("exercise_id").notNull(),
+    lessonId: text("lesson_id").notNull(),
+    skippedAt: moment("skipped_at").notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.exerciseId] })],
+);
+
 export const questionAnswer = pgTable(
   "question_answer",
   {
