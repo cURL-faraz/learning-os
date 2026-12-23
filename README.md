@@ -39,7 +39,7 @@ A board is described in YAML, never drawn by hand. [fixtures/vault/Boards](fixtu
 - **`arrows`** need a `label`. They find their own way and appear with the later of their two ends.
 - **`stages`** name what appears. List the most important shape first: a phone looks at that one. Shapes above each other fit a phone better than shapes side by side.
 
-Text is drawn exactly as written: `1.0` stays `1.0`. YAML aliases (`&` and `*`) are not used. The hand-drawn font has Latin letters and common signs, and lacks for example → ≥ ≤ ≈ ² √ λ π Σ: write those in words.
+Text is drawn exactly as written: `1.0` stays `1.0`. Put text that contains ` #` or `: ` in quotes, as YAML asks. YAML aliases (`&` and `*`) are not used. The hand-drawn font has Latin letters and common signs, and lacks for example → ≥ ≤ ≈ ² √ λ π Σ: write those in words.
 
 The command refuses a board that would be hard to read and says what to change. It only warns when a stage does not fit a phone, or when two arrows cross.
 

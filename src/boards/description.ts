@@ -52,21 +52,21 @@ function wholeNumber(name: string, most: number) {
 const id = z.string(say("has no id.", "Add an id, such as \"id: my-board\".")).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, say("has an id that is not simple.", "Use small letters, digits and dashes."));
 const textOr = (error: string) =>
   z
-  .string(error)
-  .trim()
-  .min(1, say("has an empty text.", "Write the text or remove the setting."))
-  .superRefine((value, context) => {
-    const missing = missingCharacters(value);
-    if (missing.length) {
-      context.addIssue({
-        code: "custom",
-        message: say(
-          `uses ${missing.map((character) => `"${character}"`).join(", ")}, which the hand-drawn font does not have.`,
-          "Write it with Latin letters and common signs. The visible space ␣ is allowed.",
-        ),
-      });
-    }
-  });
+    .string(error)
+    .trim()
+    .min(1, say("has an empty text.", "Write the text or remove the setting."))
+    .superRefine((value, context) => {
+      const missing = missingCharacters(value);
+      if (missing.length) {
+        context.addIssue({
+          code: "custom",
+          message: say(
+            `uses ${missing.map((character) => `"${character}"`).join(", ")}, which the hand-drawn font does not have.`,
+            "Write it with Latin letters and common signs. The visible space ␣ is allowed.",
+          ),
+        });
+      }
+    });
 const text = textOr(say("has a missing or unreadable text.", "Write a title, or put text with special signs in quotes."));
 const names = (name: string) => listOf(z.string(say(`has ${name} that are not ids.`, "Name one id per entry.")), name, "Write the ids as a list, such as [first, second].");
 const tooManyTiles = { count: 6, error: say("has more than six tiles.", "Show fewer; a few are enough to see the pattern.") };

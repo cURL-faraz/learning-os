@@ -74,7 +74,7 @@ export function routeArrows({ arrows, shapes, frames, lanes }: Request): { arrow
     const candidate = chosen.get(arrow);
     if (!candidate) return [];
     const { name, from, to, stage } = arrow;
-    return [{ name, from, to, stage, points: candidate.points, label: { ...label, x: candidate.label.x, y: candidate.label.y } }];
+    return [{ id: arrow.id, name, from, to, stage, points: candidate.points, label: { ...label, x: candidate.label.x, y: candidate.label.y } }];
   });
   return { arrows: routed, cost: [...chosen.values()].reduce((sum, { cost }) => sum + cost, 0) };
 }

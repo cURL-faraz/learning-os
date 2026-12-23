@@ -56,8 +56,8 @@ test("a file over 500 KB is refused before it is read", () => {
 });
 
 test.each([
-  ["nothing at all", undefined as unknown as string],
   ["a very long tag", `<svg${' a="b"'.repeat(80_000)}>`],
+  ["a board from before the phone view", svg.replaceAll(/ data-whole="[^"]+"/g, "")],
   ["a box without a size", svg.replace(/data-whole="[^"]+"/, 'data-whole="1 2 0 0"')],
   ["a number without end", svg.replace(/data-focus="\d+/, `data-focus="${"9".repeat(400)}`)],
 ])("%s gives a reason, never an error", (_name, text) => {

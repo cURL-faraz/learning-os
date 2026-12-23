@@ -115,7 +115,7 @@ export function warnAbout(layout: Layout): Problem[] {
     const { parts } = newIn(layout, i + 1);
     const { w, h } = union(parts);
     if (w <= mostWide && h <= mostHigh) return [];
-    const names = stage.show.filter((id) => layout.shapes.some((shape) => shape.id === id));
+    const names = stage.show.filter((id) => [...layout.shapes, ...layout.arrows].some((item) => item.id === id));
     const message = `does not fit a phone: ${(names.length ? names : stage.show).map((name) => `"${name}"`).join(", ")}.`;
     // With about 60 units between two shapes.
     const fitsAsColumn = parts.reduce((sum, part) => sum + part.h + 60, -60) <= mostHigh && parts.every((part) => part.w <= mostWide);

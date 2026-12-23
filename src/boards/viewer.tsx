@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { handDrawn } from "./font";
 import { centre, contains, grow, type Box } from "./geometry";
 import type { Colour } from "./palette";
@@ -102,7 +102,7 @@ export function BoardViewer({ board, onPassed }: Props) {
     };
     // Runs when the drawing is first measured, too.
     const observer = new ResizeObserver(() => {
-      svg.style.minWidth = `${board.width * stageScale(view, board.width, current)}px`;
+      svg.style.minWidth = `${board.width * stageScale(view, current)}px`;
       const seen = viewBox(view, svg, board.width);
       const fits = current.whole.w <= seen.w && current.whole.h <= seen.h;
       lookAt(view, svg, board.width, fits ? current.whole : current.focus);
@@ -121,6 +121,14 @@ export function BoardViewer({ board, onPassed }: Props) {
     lastPart.current = hidden.index;
     lookAt(scroller.current, drawing.current, board.width, hidden.box);
   }
+
+  // Runs while a button that is about to go still has the focus, which would otherwise be lost.
+  const keepFocus = useCallback(
+    (button: HTMLButtonElement) => () => {
+      if (button === document.activeElement) scroller.current?.focus({ preventScroll: true });
+    },
+    [],
+  );
 
   return (
     <section aria-label={`Board: ${board.title}`}>
@@ -166,7 +174,11 @@ export function BoardViewer({ board, onPassed }: Props) {
         >
           Whole map
         </Control>
-        {hidden && !isMap && <Control onPress={showHidden}>{hidden.label}</Control>}
+        {hidden && !isMap && (
+          <Control ref={keepFocus} onPress={showHidden}>
+            {hidden.label}
+          </Control>
+        )}
       </div>
       <div aria-live="polite" className="mt-3 max-w-[60ch]">
         <p className="text-muted text-sm">{isMap ? "Whole map" : `${stage} of ${last}`}</p>
@@ -195,12 +207,15 @@ function viewBox(view: HTMLElement, svg: SVGSVGElement, boardWidth: number): Box
   return { x, y: view.scrollTop / scale, w: view.clientWidth / scale, h: view.clientHeight / scale };
 }
 
-/** The usual scale, or a smaller one that is still readable when that shows everything new at once. */
-function stageScale(view: HTMLElement, boardWidth: number, { whole }: Stage): number {
+/**
+ * The least scale to draw at: the usual one, or a smaller one that is still readable when that shows
+ * everything new at once. A wide view draws larger, up to `largestScale`.
+ */
+function stageScale(view: HTMLElement, { whole }: Stage): number {
   const { w, h } = grow(whole, phone.margin);
   const largest = parseFloat(getComputedStyle(view).maxHeight);
   const fitting = Math.min(view.clientWidth / w, largest / h);
-  return Math.max(view.clientWidth / boardWidth, fitting >= phone.least ? Math.min(fitting, phone.usual) : phone.usual);
+  return fitting >= phone.least ? Math.min(fitting, phone.usual) : phone.usual;
 }
 
 function lookAt(view: HTMLElement, svg: SVGSVGElement, boardWidth: number, box: Box) {
@@ -252,12 +267,14 @@ interface ControlProps {
   onPress: () => void;
   isOff?: boolean;
   isPressed?: boolean;
+  ref?: Ref<HTMLButtonElement>;
 }
 
 /** Stays focusable when it is off, so keyboard focus is not lost at either end. */
-function Control({ children, onPress, isOff = false, isPressed }: ControlProps) {
+function Control({ children, onPress, isOff = false, isPressed, ref }: ControlProps) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-disabled={isOff || undefined}
       aria-pressed={isPressed}

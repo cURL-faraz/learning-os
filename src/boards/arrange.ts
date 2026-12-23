@@ -38,6 +38,8 @@ export interface PlacedFrame {
 }
 
 export interface PlacedArrow {
+  /** Only when the author gave one, to name the arrow in a stage. */
+  id?: string | undefined;
   name: string;
   from: string;
   to: string;

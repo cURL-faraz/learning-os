@@ -136,6 +136,26 @@ learnerTest("the button to a hidden shape is large enough, reachable by keyboard
   await expect(more(page)).toBeFocused();
 });
 
+learnerTest("keyboard focus stays on the board when the button to a hidden shape goes away", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await page.goto("/examples/boards/two-searches");
+  await more(page).focus();
+  // On to the whole map, where nothing is hidden.
+  for (let press = 0; press < 3; press++) await page.keyboard.press("ArrowRight");
+  await expect(more(page)).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Drawing" })).toBeFocused();
+});
+
+learnerTest("a small board is not blown up on a wide screen", async ({ page }) => {
+  await page.goto("/examples/boards/queue-flow");
+  const svg = page.locator("section svg");
+  const width = Number((await svg.getAttribute("viewBox"))?.split(" ")[2]);
+  const drawn = async () => ((await svg.boundingBox())?.width ?? 0) / width;
+  expect(await drawn()).toBeLessThanOrEqual(1.151);
+  await page.getByRole("button", { name: "Whole map" }).click();
+  expect(await drawn()).toBeLessThanOrEqual(1.151);
+});
+
 learnerTest("the browser draws board text in the hand-drawn font, as wide as it was measured", async ({ page }) => {
   await page.goto(url);
   await page.evaluate(() => document.fonts.ready);

@@ -78,13 +78,14 @@ function visibleSpaceMark(x: number, y: number, size: number, colour: string): s
 const numbersOf = ({ x, y, w, h }: Box) => [x, y, w, h].map(Math.round).join(" ");
 
 /**
- * What to look at in a stage: `parts` is every new shape in the order the author lists them, `focus`
- * holds as many of them as a phone shows at the usual size. Without a new shape it is the new arrows,
- * and the title of a frame only when it is all there is.
+ * What to look at in a stage: `parts` is every new shape, and the label of every new arrow the author
+ * names, in the order they are listed. `focus` holds as many of them as a phone shows at the usual
+ * size. When nothing of that is new it is the new arrows, and the title of a frame only when it is
+ * all there is.
  */
 export function newIn({ shapes, arrows, frames, stages }: Layout, stage: number): { focus: Box; parts: Box[] } {
   const isNew = (item: { stage: number }) => item.stage === stage;
-  const parts = (stages[stage - 1]?.show ?? []).flatMap((id) => shapes.find((shape) => shape.id === id)?.box ?? []);
+  const parts = (stages[stage - 1]?.show ?? []).flatMap((id) => shapes.find((shape) => shape.id === id)?.box ?? arrows.find((arrow) => arrow.id === id)?.label ?? []);
   const [first, ...rest] = parts;
   if (first) {
     const [w, h] = [phone.w / phone.usual, phone.h / phone.usual];

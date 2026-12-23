@@ -134,6 +134,19 @@ test("a stage that is too wide for a phone gets a warning, and the board is stil
   expect(lines(row(["a", "b"])).warnings).toEqual([]);
 });
 
+test("a new arrow that is named in a stage has to fit the phone too", () => {
+  const board = (show: string) => `
+id: b
+title: B
+goal: Goal
+grid: [a b c d]
+shapes: { a: { title: A }, b: { title: B }, c: { title: C }, d: { title: D } }
+arrows: [{ id: late, from: a, to: b, label: goes }]
+stages: [{ title: t, text: t, show: [a, b] }, { title: t, text: t, show: [${show}] }]`;
+  expect(lines(board("c, d")).warnings).toEqual([]);
+  expect(lines(board("c, d, late")).warnings[0]).toMatch(/^Stage 2 does not fit a phone: "c", "d", "late"\./);
+});
+
 test("a file that is not YAML gets a readable problem", () => {
   expect(generateBoard("id: [").problems[0]?.element).toBe("board");
   expect(generateBoard("").problems.length).toBeGreaterThan(0);

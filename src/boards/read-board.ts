@@ -124,7 +124,7 @@ function parse(svg: string): Board {
         whole: box(need(attributes, "data-whole")),
         parts: need(attributes, "data-parts").split(",").map(box),
         pieces,
-       };
+      };
     }),
   };
 }
@@ -150,7 +150,11 @@ function readText(attributes: Map<string, string>, text: string): Piece {
 
 function need(attributes: Map<string, string>, name: string): string {
   const value = attributes.get(name);
-  if (value === undefined) throw new Unreadable(`The attribute ${name} is missing.`);
+  if (value === undefined) {
+    throw new Unreadable(
+      name.startsWith("data-") ? "Another version of the generator made this board. Run `npm run boards` again." : `The attribute ${name} is missing.`,
+    );
+  }
   return value;
 }
 
