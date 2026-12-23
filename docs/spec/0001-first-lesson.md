@@ -172,7 +172,7 @@ props:
       text: ""                # empty: waits for the learner's text, and is left out of the comparison
 ```
 
-Every text is compared with the one that takes the fewest tokens. The counts are never written in a lesson.
+Every text is compared with the one that takes the fewest tokens. The counts are never written in a lesson. A learner's text can be longer than 1,000 UTF-16 units; then only its start is counted, and it is not compared.
 
 **History cost scene.** An agent that makes calls, where each call adds tokens and sends the whole history again. It shows a bar for each call, the total, and what it would be if each part were sent once. It counts input tokens sent, not a price, and does not load the tokenizer.
 
@@ -180,9 +180,12 @@ Every text is compared with the one that takes the fewest tokens. The counts are
 type: history-cost
 props:
   calls: 10                   # where the slider starts, 1 to 20
-  tokensPerCall: 1000         # where the slider starts, 100 to 5000 in steps of 100
+  tokensPerCall: 1000         # where the slider starts, 100 to 5000 in steps of 100;
+                              # it goes from 100 to twice this number
   shortTokensPerCall: 300     # optional: adds "Keep tool results short"; a call then adds at most this many tokens
 ```
+
+The chart keeps one scale: its top is 20 calls at the slider's largest value. So the bars grow with every step of both sliders, and equal numbers give equal bars. With 10 calls of 1,000 tokens the last bar starts at a quarter of the height.
 
 **Roadmap format**
 

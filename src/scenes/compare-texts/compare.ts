@@ -1,4 +1,4 @@
-import { count } from "@/words";
+import { count, inDigits } from "@/words";
 
 export interface TextCount {
   label: string;
@@ -18,14 +18,20 @@ export function compareCounts(counts: readonly TextCount[]): string[] {
     .filter((text) => text !== fewest)
     .map(({ label, tokens }) => {
       const more = tokens - fewest.tokens;
-      if (more === 0) return `${label}: as many tokens as ${fewest.label}.`;
-      if (tokens / fewest.tokens < fewestTimes) return `${label}: ${more} more ${more === 1 ? "token" : "tokens"} than ${fewest.label}.`;
+      if (more === 0) return `${label}: ${count(tokens, "token")}, as many as ${fewest.label}.`;
+      // The two counts come last: "instead of 1, 5 times" would read as 1.5.
+      const both = `${inDigits(tokens)} instead of ${inDigits(fewest.tokens)}`;
+      if (tokens / fewest.tokens < fewestTimes) return `${label}: ${inDigits(more)} more ${more === 1 ? "token" : "tokens"} than ${fewest.label}, ${both}.`;
       const tenths = Math.round((tokens * 10) / fewest.tokens);
       const about = tenths * fewest.tokens === tokens * 10 ? "" : "about ";
-      return `${label}: ${about}${tenths / 10} times as many tokens as ${fewest.label}, ${more} more.`;
+      return `${label}: ${about}${inDigits(tenths / 10)} times as many tokens as ${fewest.label}, ${both}.`;
     });
 }
 
-/** What screen readers hear: the counts, then the comparison. */
-export const inWords = (counts: readonly TextCount[], sentences: readonly string[]) =>
-  [...counts.map(({ label, tokens }) => `${label}: ${count(tokens, "token")}.`), ...sentences].join(" ");
+/** Shown when there is nothing to compare. It names no limit: one emoji can take as much room as ten letters. */
+export function askFor(tooLong: number): string {
+  if (tooLong === 0) return "Write something in two fields to compare them.";
+  return tooLong === 1
+    ? "1 text is too long to compare. Only its start is counted, so make it shorter."
+    : `${tooLong} texts are too long to compare. Only their starts are counted, so make them shorter.`;
+}

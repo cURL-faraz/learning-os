@@ -1,5 +1,11 @@
-/** How far the sliders go, and in which steps. A lesson can start them anywhere in between. */
-export const limits = { calls: 20, fewestTokens: 100, mostTokens: 5000, tokenStep: 100 } as const;
+export const mostCalls = 20;
+
+/** The slider for the tokens that each call adds, and the top of the chart, for a lesson that starts it at `tokensPerCall`. */
+export function rangeFrom(tokensPerCall: number) {
+  const most = 2 * tokensPerCall;
+  // The largest bar there can be. One scale for all, so that a bar grows with every step and equal numbers look equal.
+  return { fewest: 100, most, step: 100, top: mostCalls * most };
+}
 
 export interface HistoryCost {
   /** Input tokens of each call: all that was added so far. */

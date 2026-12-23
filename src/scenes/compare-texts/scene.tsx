@@ -11,7 +11,7 @@ import { isolate } from "../tokenizer/look";
 import { CutBy, Tokens } from "../tokenizer/result";
 import { TextArea } from "../tokenizer/text-field";
 import { TokenizerStatus, useTokenizer } from "../tokenizer/use-tokenizer";
-import { compareCounts, inWords } from "./compare";
+import { askFor, compareCounts } from "./compare";
 
 /** Two or three texts, the number of tokens each takes, and the difference in words. The learner can put in their own. */
 export function CompareTextsScene({ texts: given, onReady }: SceneProps["compare-texts"] & SceneEvents) {
@@ -26,15 +26,18 @@ export function CompareTextsScene({ texts: given, onReady }: SceneProps["compare
   const cuts = useMemo(() => tokenizer && textsToCut.map((text) => cutText(text, tokenizer)), [textsToCut, tokenizer]);
 
   // The count of only the start of a text says nothing about the whole.
-  const isTooLong = cuts?.some(isCutShort) ?? false;
+  const tooLong = cuts?.filter(isCutShort).length ?? 0;
   const counts = cuts?.map(({ tokens }, i) => ({ label: isolate(given[i]?.label ?? ""), tokens: tokens.length })) ?? [];
-  const sentences = isTooLong ? [] : compareCounts(counts);
+  const sentences = tooLong > 0 ? [] : compareCounts(counts);
   const most = Math.max(...counts.map(({ tokens }) => tokens), 1);
-  const ask = isTooLong ? "One text is too long to compare. Use up to 1,000 characters." : "Write something in two fields to compare them.";
+  const ask = askFor(tooLong);
+  // The sentences hold the counts already.
+  const spoken = sentences.length > 0 ? sentences : [...(cuts?.map((cut, i) => `${counts[i]?.label ?? ""}: ${count(cut.tokens.length, "token")}, ${charactersOf(cut)}.`) ?? []), ask];
 
   return (
     <section ref={section} tabIndex={-1} aria-label="Compare texts" className="space-y-5 outline-none">
-      <div className="min-h-14">
+      {/* Room for the longer words of two texts, so that the fields stay in place. */}
+      <div className="min-h-20 sm:min-h-14">
         {cuts ? (
           <>
             {sentences.length > 0 ? (
@@ -47,7 +50,7 @@ export function CompareTextsScene({ texts: given, onReady }: SceneProps["compare
               <p className="text-xl">{ask}</p>
             )}
             <CutBy />
-            <Spoken text={inWords(counts, sentences.length > 0 ? sentences : [ask])} />
+            <Spoken text={spoken.join(" ")} />
           </>
         ) : (
           <TokenizerStatus
@@ -67,7 +70,7 @@ export function CompareTextsScene({ texts: given, onReady }: SceneProps["compare
               label={label}
               text={texts[i] ?? ""}
               cut={cuts?.[i]}
-              share={isTooLong ? 0 : (counts[i]?.tokens ?? 0) / most}
+              share={tooLong > 0 ? 0 : (counts[i]?.tokens ?? 0) / most}
               onChange={(text) => {
                 setTexts(texts.with(i, text));
               }}
@@ -101,6 +104,7 @@ export function CompareTextsScene({ texts: given, onReady }: SceneProps["compare
 }
 
 const isCutShort = ({ shown, text }: Cut) => shown.length < text.length;
+const charactersOf = (cut: Cut) => `${isCutShort(cut) ? "only the first " : ""}${count(cut.characters, "character")}`;
 
 interface ComparedTextProps {
   label: string;
@@ -124,10 +128,7 @@ function ComparedText({ label, text, cut, share, onChange }: ComparedTextProps) 
           {cut && (
             <>
               <strong className="text-lg font-semibold">{count(cut.tokens.length, "token")}</strong>
-              <span className="text-muted text-sm">
-                , {isCutShort(cut) && "only the first "}
-                {count(cut.characters, "character")}
-              </span>
+              <span className="text-muted text-sm">, {charactersOf(cut)}</span>
             </>
           )}
         </p>
