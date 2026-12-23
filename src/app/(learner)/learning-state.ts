@@ -1,6 +1,6 @@
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
 import type { PlannerInput } from "@/planner";
-import { getChoices, getProgress, type Choices } from "@/progress";
+import { getChoices, getProgress, getReview, type Choices, type ReviewItem } from "@/progress";
 import { getToday } from "./today";
 
 export interface LearningState {
@@ -30,7 +30,7 @@ export async function getLearningState(learnerId: string): Promise<LearningState
     if (error instanceof ContentSourceError) return { kind: "unreadable-vault" };
     throw error;
   }
-  const lessons = await readLessons(roadmaps);
+  const lessons = await readLessons(roadmaps.flatMap(({ layers }) => layers.flatMap(({ nodes }) => nodes.flatMap(({ lesson }) => lesson ?? []))));
   const [choices, progress] = await Promise.all([
     getChoices(learnerId, await getToday()),
     getProgress(learnerId, lessons.values()),
@@ -42,16 +42,26 @@ export async function getLearningState(learnerId: string): Promise<LearningState
   return { kind: "ready", choices, lessons, input };
 }
 
-async function readLessons(roadmaps: readonly Roadmap[]): Promise<Map<string, Lesson>> {
-  const nodes = roadmaps.flatMap(({ layers }) => layers.flatMap((layer) => layer.nodes));
-  const ids = new Set(nodes.flatMap(({ lesson }) => lesson ?? []));
+/** Everything to review, in every lesson the learner started. Null when the vault cannot be read. */
+export async function getToReview(learnerId: string): Promise<ReviewItem[] | null> {
+  const started = await getProgress(learnerId, []);
+  try {
+    return await getReview(learnerId, [...(await readLessons(started.keys())).values()]);
+  } catch (error) {
+    if (error instanceof ContentSourceError) return null;
+    throw error;
+  }
+}
+
+/** Those that can be opened, by id. */
+async function readLessons(ids: Iterable<string>): Promise<Map<string, Lesson>> {
   const lessons = new Map<string, Lesson>();
-  for (const id of ids) {
+  for (const id of new Set(ids)) {
     try {
       const lesson = await getLesson(id);
       if (lesson) lessons.set(id, lesson);
     } catch (error) {
-      // One broken lesson leaves the rest of the roadmap usable; the vault's status names it.
+      // One broken lesson leaves the others usable; the vault's status names it.
       if (!(error instanceof ContentError)) throw error;
     }
   }
