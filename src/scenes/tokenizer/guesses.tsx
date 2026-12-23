@@ -1,10 +1,10 @@
 import { useId, useRef, useState } from "react";
 import type { TokenizerGuess } from "@/content";
 import { count } from "@/words";
-import { Control } from "./control";
+import { Control } from "../kit/control";
 import { Tick } from "./goal-note";
 import { lookOf, nameOf } from "./look";
-import { Spoken } from "./spoken";
+import { Spoken } from "../kit/spoken";
 import type { Tokenizer } from "./tokenizer";
 import { MarkedText } from "./visible-text";
 

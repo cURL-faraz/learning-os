@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { Control } from "./control";
+import { Control } from "../kit/control";
 import { VisibleText } from "./visible-text";
 
 interface Props {

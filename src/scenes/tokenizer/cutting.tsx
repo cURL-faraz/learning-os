@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { count } from "@/words";
 import { pieceColours } from "../kit";
-import { Control } from "./control";
+import { Control } from "../kit/control";
 import { isRightToLeft, lookOf, nameOf } from "./look";
 import { Stage, type StagePart } from "./stage";
 import { TokenLook } from "./token-look";
