@@ -26,3 +26,11 @@ npm run dev
 | `npm run db:migrate` | Apply the committed migrations; use this for production |
 
 The app applies migrations to a local PGlite folder by itself when it starts. Stop it before running a database command on that folder.
+
+## Logins
+
+- **Log out everywhere:** put a new `BETTER_AUTH_SECRET` in the environment and restart or redeploy. Every login session ends at once.
+- **Move to another GitHub account:** progress belongs to the learner, not to the GitHub account, so point the learner at the new one before logging in with it.
+  1. Look up the new account's numeric ID, as described in `.env.example`.
+  2. In the database: `update login_account set account_id = '<new ID>' where provider_id = 'github';`
+  3. Set `ALLOWED_GITHUB_ID` to the new ID and `BETTER_AUTH_SECRET` to a new value, then restart or redeploy.
