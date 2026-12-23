@@ -19,6 +19,12 @@ const marks = new Map<string, Mark>([
 const blank = /^[\s\p{C}\p{Z}\p{Variation_Selector}]$/u;
 /** Joins or parts the letters beside it, as Persian and emoji need. */
 const joiner = /^[\u200c\u200d\p{Variation_Selector}]$/u;
+/** What people call the invisible characters that turn up most. Persian writes with the first. */
+const plainNames = new Map([
+  ["U+200C", "half-space"],
+  ["U+200D", "joiner"],
+  ["U+00A0", "fixed space"],
+]);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
@@ -63,6 +69,12 @@ function addCharacter(look: Look[], character: string) {
 /** Keeps right-to-left text from changing the order of the English words around it. */
 export const isolate = (text: string) => (/^[\0-\x7f]*$/.test(text) ? text : `\u2068${text}\u2069`);
 
+/** A plain name if there is one, else the code. */
+export const plainName = (code: string) => plainNames.get(code) ?? code;
+
+/** Names one character in a sentence; one that shows nothing goes by its code in `Look`. */
+const inWords = (character: string) => (plainNames.has(character) ? `a ${plainName(character)} (${character})` : isolate(character));
+
 /** The same in words. */
 export function nameOf(looks: readonly Look[]): string {
   return looks
@@ -73,12 +85,37 @@ export function nameOf(looks: readonly Look[]): string {
         case "mark":
           return count(look.count, look.mark);
         case "code":
-          return look.code;
+          return inWords(look.code);
         case "bytes":
-          return `${look.bytes.length} of the ${look.total} bytes of ${isolate(look.of)}: ${look.bytes.join(" ")}`;
+          return `${look.bytes.length} of the ${look.total} bytes of ${inWords(look.of)}: ${look.bytes.join(" ")}`;
       }
     })
     .join(", ");
+}
+
+const list = new Intl.ListFormat("en-GB");
+
+/** Explains what a learner cannot see from the token itself. */
+export function explain(looks: readonly Look[]): string {
+  const parts = looks.filter((look) => look.kind === "bytes");
+  if (parts.length > 0) {
+    const held = looks.map((look) => {
+      if (look.kind === "bytes") return `${look.bytes.length} of the ${look.total} bytes of ${inWords(look.of)}`;
+      return look.kind === "mark" && look.count === 1 ? `a ${look.mark}` : nameOf([look]);
+    });
+    const areAllVisible = parts.every(({ of }) => !of.startsWith("U+"));
+    if (parts.length === looks.length && areAllVisible) return `It holds only ${list.format(held)}, so it shows no whole character.`;
+    const broken = [...new Set(parts.map(({ of }) => (plainNames.has(of) ? `the ${plainName(of)}` : isolate(of))))];
+    const only = parts.length === looks.length ? "only " : "";
+    return `It holds ${only}${list.format(held)}, so ${list.format(broken)} ${broken.length === 1 ? "is" : "are"} not whole here.`;
+  }
+  const unseen = looks.find((look) => look.kind === "code");
+  if (unseen) {
+    const name = inWords(unseen.code);
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)} shows nothing on its own.`;
+  }
+  const [first] = looks;
+  return looks.length > 1 && first?.kind === "mark" ? `The ${first.mark} in front belongs to it.` : "";
 }
 
 /** Whether text runs from right to left. As in a text field, its first letter decides. */

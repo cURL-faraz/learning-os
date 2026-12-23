@@ -1,4 +1,4 @@
-import type { Look, Mark } from "./look";
+import { plainName, type Look, type Mark } from "./look";
 
 /** Each mark is drawn in a box of 12 by 12, so no font has to have it. */
 export const markPaths: Record<Mark, string> = {
@@ -20,8 +20,8 @@ export function TokenLook({ looks }: { looks: readonly Look[] }) {
             return <Marks key={i} mark={look.mark} count={look.count} />;
           case "code":
             return (
-              <span key={i} dir="ltr" className="font-mono text-[0.8em]">
-                {look.code}
+              <span key={i} dir="ltr" className="inline-block rounded border border-dashed border-current px-1 font-mono text-[0.75em]">
+                {plainName(look.code)}
               </span>
             );
           case "bytes":

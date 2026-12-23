@@ -5,7 +5,9 @@ import { expect, learnerTest } from "./support/test";
 const url = (text = "unbelievable") => `/examples/scenes?${new URLSearchParams({ text }).toString()}`;
 const field = (page: Page) => page.getByRole("textbox", { name: "Change this text" });
 const tokens = (page: Page) => page.getByRole("list", { name: "Tokens" }).getByRole("button");
-const total = (page: Page, text: string) => expect(page.getByText(text, { exact: true })).toBeVisible();
+/** The count that is there to see, not its copy for screen readers. */
+const total = (page: Page, text: string) =>
+  expect(page.getByText(text, { exact: true }).and(page.locator(":not([role=status])"))).toBeVisible();
 
 /** Scripts of half a megabyte and more. Only the tokenizer's data is that large. */
 function largeScripts(page: Page) {
@@ -58,7 +60,7 @@ learnerTest("a token says more when it is tapped", async ({ page }) => {
   const part = tokens(page).filter({ hasText: /F0/ }).first();
   await part.click();
   await expect(part).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText(/It holds only \d of the 4 bytes of \u2068👩/)).toBeVisible();
+  await expect(page.getByText(/It holds a space and \d of the 4 bytes of \u2068👩\u2069, so/)).toBeVisible();
   await expect(page.locator("section")).not.toContainText("\ufffd");
   await field(page).press("End");
   await field(page).press("a");
@@ -88,11 +90,142 @@ learnerTest("the merges of a piece go forward and back, with the keyboard only",
   for (let press = 0; press < 12; press++) await page.keyboard.press("Enter");
   await expect(page.getByText("9 of 9 merges")).toBeVisible();
   await expect(drawing).toHaveAccessibleName("3 blocks: “un”; “bel”; “ievable”");
+  await expect(page.getByText("No neighbours can join any more. This piece is now 3 tokens.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Next merge" })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Space");
   await expect(page.getByText("8 of 9 merges")).toBeVisible();
 });
+
+learnerTest("the last merge counts the tokens of the piece, not of the whole text", async ({ page }) => {
+  await page.goto(url("Agents read tokens"));
+  await total(page, "3 tokens, 18 characters");
+  await page.getByRole("button", { name: "See how it was cut" }).click();
+  await expect(page.getByText("Piece: 1 space, “tokens”")).toBeAttached();
+  const next = page.getByRole("button", { name: "Next merge" });
+  while ((await next.getAttribute("aria-disabled")) !== "true") await next.click();
+  await expect(page.getByText("This piece is now 1 token.")).toBeVisible();
+});
+
+learnerTest("a piece that is too long asks for a shorter one", async ({ page }) => {
+  await page.goto(url("x".repeat(100)));
+  await page.getByRole("button", { name: "See how it was cut" }).click();
+  await expect(page.getByText("This piece is too long to show step by step. Type a shorter one.")).toBeVisible();
+});
+
+learnerTest("a token with a whole character and a part of another says both", async ({ page }) => {
+  await page.goto(url("Hello 👋"));
+  await tokens(page).nth(1).click();
+  await expect(page.getByText(/It holds a space and 3 of the 4 bytes of \u2068👋\u2069, so \u2068👋\u2069 is not whole here\./)).toBeVisible();
+});
+
+learnerTest("a half-space has its plain name on the block and in the words about it", async ({ page }) => {
+  await page.goto(url("می\u200cخواهم"));
+  const halfSpace = tokens(page).nth(1);
+  await expect(halfSpace).toContainText("half-space");
+  await expect(halfSpace).toHaveAccessibleName(/a half-space \(U\+200C\), id/);
+  await halfSpace.click();
+  await expect(page.getByText(/A half-space \(U\+200C\) shows nothing on its own\./)).toBeVisible();
+  await page.getByRole("button", { name: "See how it was cut" }).click();
+  const next = page.getByRole("button", { name: "Next merge" });
+  while ((await next.getAttribute("aria-disabled")) !== "true") await next.click();
+  await expect(page.getByRole("group", { name: "Drawing" }).locator("svg")).toContainText("U+200C");
+});
+
+learnerTest("screen readers hear the count once, after typing stops", async ({ page }) => {
+  await page.goto(url());
+  const spoken = page.locator("[role=status]").filter({ hasText: "characters" });
+  await expect(spoken).toHaveText("3 tokens, 12 characters");
+  await spoken.evaluate((status) => {
+    const heard: (string | null)[] = [];
+    Object.assign(window, { heard });
+    new MutationObserver(() => heard.push(status.textContent)).observe(status, { childList: true, characterData: true, subtree: true });
+  });
+  await field(page).press("End");
+  await field(page).pressSequentially(" things", { delay: 60 });
+  await total(page, "4 tokens, 19 characters");
+  await expect(spoken).toHaveText("4 tokens, 19 characters");
+  expect(await page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual(["4 tokens, 19 characters"]);
+});
+
+learnerTest("a key press shows in the field before the tokens are drawn again", async ({ page }) => {
+  await page.goto(url("a ".repeat(400)));
+  await expect(tokens(page).first()).toBeVisible();
+  const [before, during] = await field(page).evaluate(async (element: HTMLTextAreaElement) => {
+    const items = () => document.querySelectorAll("ol[aria-label=Tokens] li").length;
+    const before = items();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(element, "short");
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    // React has answered the key press by now.
+    await Promise.resolve();
+    return [before, items()];
+  });
+  expect(before).toBeGreaterThan(300);
+  expect(during).toBe(before);
+  await expect(tokens(page)).toHaveCount(1);
+  await expect(field(page)).toHaveValue("short");
+});
+
+learnerTest("without field-sizing the text field still has room for two lines", async ({ page }) => {
+  await page.goto(url());
+  const lines = await field(page).evaluate((element) => {
+    element.style.setProperty("field-sizing", "fixed");
+    return element.clientHeight / parseFloat(getComputedStyle(element).lineHeight);
+  });
+  expect(lines).toBeGreaterThan(2);
+});
+
+for (const [text, reducedMotion] of [
+  ["internationalization", "no-preference"],
+  ["internationalization", "reduce"],
+  ["نمی‌خواهیمشان", "reduce"],
+] as const) {
+  learnerTest(`on a phone each merge of ${text} comes into view, with motion: ${reducedMotion}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion });
+    await page.setViewportSize({ width: 375, height: 560 });
+    await page.goto(url(text));
+    await page.getByRole("button", { name: "See how it was cut" }).click();
+    const next = page.getByRole("button", { name: "Next merge" });
+    const frame = page.getByRole("group", { name: "Drawing" });
+    const blocks = async () => ((await frame.getByRole("img").getAttribute("aria-label")) ?? "").replace(/^\d+ blocks?: /, "").split("; ");
+    const outside = (index: number) =>
+      frame.evaluate((element, index) => {
+        const block = element.querySelectorAll("svg > g")[index]?.getBoundingClientRect();
+        const { left, right } = element.getBoundingClientRect();
+        return block ? Math.max(left - block.left, block.right - right, 0) : Infinity;
+      }, index);
+    // The page is not at its end, where shorter words below the drawing would move it.
+    await next.evaluate((button) => {
+      button.scrollIntoView({ block: "end" });
+    });
+    const pageAt = await page.evaluate(() => [scrollX, scrollY]);
+    const places = new Set<number>();
+    let before = await blocks();
+    while ((await next.getAttribute("aria-disabled")) !== "true") {
+      await next.click();
+      const after = await blocks();
+      const changed = after.findIndex((name, i) => name !== before[i]);
+      const joined = changed === -1 ? after.length - 1 : changed;
+      // With less motion it is there at once.
+      if (reducedMotion === "reduce") expect(await outside(joined)).toBeLessThan(2);
+      else await expect.poll(() => outside(joined)).toBeLessThan(2);
+      places.add(await frame.evaluate((element) => element.scrollLeft));
+      before = after;
+    }
+    expect(places.size).toBeGreaterThan(1);
+
+    // On the way back, the blocks that came apart are in view.
+    const previous = page.getByRole("button", { name: "Previous merge" });
+    while ((await previous.getAttribute("aria-disabled")) !== "true") {
+      await previous.click();
+      const after = await blocks();
+      const apart = after.findIndex((name, i) => name !== before[i]);
+      await expect.poll(() => outside(apart)).toBeLessThan(2);
+      before = after;
+    }
+    expect(await page.evaluate(() => [scrollX, scrollY])).toEqual(pageAt);
+  });
+}
 
 learnerTest("the keyboard can pass a long row of tokens in one go", async ({ page }) => {
   await page.goto(url("one two three four five six seven eight nine ten eleven twelve thirteen"));
@@ -141,7 +274,7 @@ learnerTest("a long text is cut in part, says so, and keeps the page in shape", 
   expect(Date.now() - started).toBeLessThan(3000);
   expect((await page.getByRole("list", { name: "Tokens" }).boundingBox())?.height).toBeLessThan(450);
   await field(page).fill("x".repeat(900));
-  await expect(page.getByText(/900 characters/)).toBeVisible();
+  await expect(page.getByText(/900 characters/).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
@@ -187,7 +320,10 @@ learnerTest("the tokenizer's data comes only with the scene, and can be asked fo
   const message = page.getByText("The tokenizer did not load. Check your connection, then try again.");
   await expect(message).toBeVisible();
   await page.unroute(data);
-  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Try again" }).press("Enter");
   await total(page, "3 tokens, 12 characters");
   await expect(message).toBeHidden();
+  await expect(page.getByRole("region", { name: "Tokenizer" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(field(page)).toBeFocused();
 });

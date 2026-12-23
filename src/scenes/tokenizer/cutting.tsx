@@ -5,10 +5,17 @@ import { Control } from "./control";
 import { isRightToLeft, lookOf, nameOf } from "./look";
 import { Stage, type StagePart } from "./stage";
 import { TokenLook } from "./token-look";
-import type { MergeStep, Part, Tokenizer } from "./tokenizer";
+import type { MergeStep, Part, Piece, Tokenizer } from "./tokenizer";
 
 /** More bytes than this do not fit in a drawing one can follow. */
 const mostBytes = 32;
+
+/** The piece to show when the learner chose none: of those one can follow, the one where most happens. */
+export function pieceToShow(pieces: readonly Piece[]): number {
+  const all = pieces.map(({ tokens }, index) => ({ index, tokens: tokens.length, bytes: tokens.reduce((sum, { bytes }) => sum + bytes.length, 0) }));
+  const good = all.filter(({ bytes }) => bytes >= 2 && bytes <= mostBytes).sort((a, b) => b.tokens - a.tokens || b.bytes - a.bytes);
+  return (good[0] ?? all.sort((a, b) => b.tokens - a.tokens)[0])?.index ?? -1;
+}
 
 interface Props {
   piece: string;
@@ -18,7 +25,7 @@ interface Props {
 }
 
 /** Shows how the tokenizer cuts one piece, merge by merge. */
-export function Cutting({ piece, before, tokenizer }: Props) {
+export function Cutting({ piece, isOnlyPiece, before, tokenizer }: Props & { isOnlyPiece: boolean }) {
   const bytes = new TextEncoder().encode(piece);
   const byteCount = bytes.length;
   const looks = lookOf([bytes])[0] ?? [];
@@ -29,7 +36,7 @@ export function Cutting({ piece, before, tokenizer }: Props) {
         <TokenLook looks={looks} />
       </p>
       {byteCount > mostBytes ? (
-        <p>This piece is too long to show step by step. Pick a shorter one.</p>
+        <p>This piece is too long to show step by step. {isOnlyPiece ? "Type" : "Pick"} a shorter one.</p>
       ) : byteCount === 1 ? (
         <p>This piece is a single byte, so there is nothing to join.</p>
       ) : (
@@ -41,6 +48,7 @@ export function Cutting({ piece, before, tokenizer }: Props) {
 
 function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: number }) {
   const [at, setAt] = useState(0);
+  const [isBack, setIsBack] = useState(false);
   const steps = useMemo(() => tokenizer.steps(piece), [tokenizer, piece]);
   const last = steps.length - 1;
   const step = steps[at];
@@ -60,6 +68,7 @@ function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: num
         isRightToLeft={isRightToLeft(piece)}
         joined={step.joined}
         next={next}
+        isBack={isBack}
         label={`${count(parts.length, "block")}: ${parts.map((_, i) => name(i)).join("; ")}`}
       />
       <div className="flex flex-wrap items-center gap-2">
@@ -67,6 +76,7 @@ function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: num
           isOff={at === 0}
           onPress={() => {
             setAt(at - 1);
+            setIsBack(true);
           }}
         >
           Previous merge
@@ -75,6 +85,7 @@ function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: num
           isOff={at === last}
           onPress={() => {
             setAt(at + 1);
+            setIsBack(false);
           }}
         >
           Next merge
@@ -86,7 +97,7 @@ function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: num
         </p>
         <p>{describe(step, name, byteCount, piece)}</p>
         {at === last ? (
-          <p>No neighbours can join any more. The model gets {count(tokens.length, "token")}.</p>
+          <p>No neighbours can join any more. This piece is now {count(tokens.length, "token")}.</p>
         ) : (
           next !== undefined && (
             <p>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import type { SceneProps } from "@/content";
 import { Control } from "./control";
 import { loadTokenizer } from "./load";
@@ -14,6 +14,9 @@ export function TokenizerScene({ text: startText }: SceneProps["tokenizer"]) {
   const [text, setText] = useState(startText);
   const [loading, setLoading] = useState<Loading>({ state: "loading" });
   const fieldId = useId();
+  const section = useRef<HTMLElement>(null);
+  // The field answers each key at once; the tokens follow as soon as they can.
+  const textToCut = useDeferredValue(text);
 
   useEffect(() => {
     if (loading.state !== "loading") return;
@@ -35,7 +38,7 @@ export function TokenizerScene({ text: startText }: SceneProps["tokenizer"]) {
   }, [loading.state]);
 
   return (
-    <section aria-label="Tokenizer" className="space-y-5">
+    <section ref={section} tabIndex={-1} aria-label="Tokenizer" className="space-y-5 outline-none">
       <div>
         <label htmlFor={fieldId} className="font-medium">
           Change this text
@@ -44,7 +47,7 @@ export function TokenizerScene({ text: startText }: SceneProps["tokenizer"]) {
           id={fieldId}
           value={text}
           dir="auto"
-          rows={1}
+          rows={2}
           spellCheck={false}
           autoComplete="off"
           autoCapitalize="off"
@@ -73,13 +76,15 @@ export function TokenizerScene({ text: startText }: SceneProps["tokenizer"]) {
           <Control
             onPress={() => {
               setLoading({ state: "loading" });
+              // This button goes away, and focus must not go with it.
+              section.current?.focus();
             }}
           >
             Try again
           </Control>
         </div>
       )}
-      {loading.state === "ready" && <Result text={text} tokenizer={loading.tokenizer} />}
+      {loading.state === "ready" && <Result text={textToCut} tokenizer={loading.tokenizer} />}
     </section>
   );
 }

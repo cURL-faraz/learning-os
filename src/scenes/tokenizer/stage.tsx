@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { project, type FloorPoint } from "@/ui";
 import { Block, Cable, Floor, Label, MovingItem, UNIT, type PieceColour } from "../kit";
 import type { Look } from "./look";
@@ -20,6 +21,8 @@ interface Props {
   joined: number | undefined;
   /** The first of the two parts that join next. */
   next: number | undefined;
+  /** The last step undid a merge, so the pair that came apart matters most. */
+  isBack: boolean;
   label: string;
 }
 
@@ -32,7 +35,8 @@ const EDGE = 0.4;
 const slope = { x: Math.cos(Math.PI / 6), y: 0.5 };
 
 /** A piece as a row of blocks, one cell for each byte. */
-export function Stage({ parts, byteCount, isRightToLeft, joined, next, label }: Props) {
+export function Stage({ parts, byteCount, isRightToLeft, joined, next, isBack, label }: Props) {
+  const frame = useRef<HTMLDivElement>(null);
   const point = (along: number, across: number, up: number): FloorPoint =>
     isRightToLeft ? [across, along, up] : [along, across, up];
   const area = (along: number, across: number, length: number, breadth: number) => {
@@ -45,14 +49,41 @@ export function Stage({ parts, byteCount, isRightToLeft, joined, next, label }: 
   // Room for the longest row, the one of single bytes, so that the drawing keeps its size.
   const length = byteCount * CELL + (byteCount - 1) * GAP;
   const [far, near] = [-EDGE, length + EDGE];
-  const xs = [point(far, DEPTH + EDGE, 0), point(near, -EDGE, 0), point(near, DEPTH + EDGE, 0), point(far, -EDGE, 0)].map((corner) => project(UNIT, corner).x);
-  const left = Math.min(...xs) - 6;
-  const width = Math.max(...xs) + 6 - left;
+  const across = (start: number, end: number, edge: number) => {
+    const corners = [point(start, -edge, 0), point(start, DEPTH + edge, 0), point(end, -edge, 0), point(end, DEPTH + edge, 0)];
+    const xs = corners.map((corner) => project(UNIT, corner).x);
+    return [Math.min(...xs) - 6, Math.max(...xs) + 6] as const;
+  };
+  const [left, right] = across(far, near, EDGE);
+  const width = right - left;
   const top = project(UNIT, point(far, 0, HEIGHT)).y - 34;
   const height = project(UNIT, point(near, DEPTH + EDGE, 0)).y + 4 - top;
 
+  // What the learner has to see now: the block that was made or, at the start and on the way back, the pair that joins next.
+  const pair = next === undefined ? [joined ?? 0] : [next, next + 1];
+  const made = joined === undefined || isBack ? pair : [joined];
+  const spanOf = (indexes: readonly number[]) => {
+    const last = Math.max(...indexes);
+    return across(from(Math.min(...indexes)), from(last) + (parts[last]?.length ?? 0) * CELL, 0).map((x) => x - left);
+  };
+  const [madeStart = 0, madeEnd = 0] = spanOf(made);
+  const [allStart = 0, allEnd = 0] = spanOf([...made, ...pair]);
+  useEffect(() => {
+    const box = frame.current?.getBoundingClientRect();
+    const drawing = frame.current?.firstElementChild?.getBoundingClientRect();
+    if (!box || !drawing) return;
+    const [start, end] = allEnd - allStart <= box.width ? [allStart, allEnd] : [madeStart, madeEnd];
+    // How far each end is from its side of the frame. If both cannot fit, the end that is read first wins.
+    const toStart = drawing.left + start - box.left;
+    const toEnd = drawing.left + end - box.right;
+    const by = isRightToLeft ? Math.max(toEnd, Math.min(toStart, 0)) : Math.min(toStart, Math.max(toEnd, 0));
+    const isStill = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    frame.current?.scrollBy({ left: by, behavior: isStill ? "instant" : "smooth" });
+    // The number of parts changes with every step, even when the places do not.
+  }, [parts.length, madeStart, madeEnd, allStart, allEnd, isRightToLeft]);
+
   return (
-    <div role="group" aria-label="Drawing" tabIndex={0} dir={isRightToLeft ? "rtl" : "ltr"} className="overflow-x-auto">
+    <div ref={frame} role="group" aria-label="Drawing" tabIndex={0} dir={isRightToLeft ? "rtl" : "ltr"} className="overflow-x-auto">
       <svg role="img" aria-label={label} viewBox={`${left} ${top} ${width} ${height}`} width={width} height={height} className="mx-auto block max-w-none">
         <Floor {...area(far, -EDGE, near - far, DEPTH + 2 * EDGE)} />
         {parts.map((part, index) => (

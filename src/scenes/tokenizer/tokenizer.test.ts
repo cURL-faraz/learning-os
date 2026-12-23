@@ -48,13 +48,19 @@ test("the merges of a piece go from single bytes to its tokens, one join at a ti
   expect(words[0]).toEqual(Array.from("unbelievable"));
   expect(words.at(-1)).toEqual(["un", "bel", "ievable"]);
   expect(words.map(({ length }) => length)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
-  // Each step joins the neighbours whose token has the lowest id.
   for (const [i, { parts, joined }] of steps.entries()) {
-    if (i === 0) expect(joined).toBeUndefined();
-    else expect(words[i]?.[joined ?? -1]).toBe(words[i - 1]?.slice(joined, (joined ?? 0) + 2).join(""));
     expect(parts.every(({ id }) => id < 199998)).toBe(true);
+    if (i === 0) {
+      expect(joined).toBeUndefined();
+      continue;
+    }
+    // Each step joins the neighbours whose token has the lowest id.
+    const before = words[i - 1] ?? [];
+    const pairs = before.slice(1).map((word, left) => encode(`${before[left]}${word}`));
+    const lowest = Math.min(...pairs.map(([id, ...more]) => (id === undefined || more.length > 0 ? Infinity : id)));
+    expect(parts[joined ?? -1]?.id).toBe(lowest);
+    expect(words[i]?.[joined ?? -1]).toBe(before.slice(joined, (joined ?? 0) + 2).join(""));
   }
-  expect(steps[1]?.parts[steps[1].joined ?? -1]?.id).toBe(encode("le")[0]);
 });
 
 test("a character of several bytes starts as those bytes", () => {

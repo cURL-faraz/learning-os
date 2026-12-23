@@ -1,10 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useState } from "react";
 import { count } from "@/words";
 import { pieceColours } from "../kit";
 import { Control } from "./control";
-import { Cutting } from "./cutting";
+import { Cutting, pieceToShow } from "./cutting";
 import { countCharacters, startOf } from "./limit";
-import { isolate, isRightToLeft, lookOf, type Look } from "./look";
+import { explain, isRightToLeft, lookOf } from "./look";
 import { TokenBlock } from "./token-block";
 import type { Tokenizer } from "./tokenizer";
 
@@ -12,7 +12,7 @@ import type { Tokenizer } from "./tokenizer";
 const fewTokens = 12;
 
 /** The tokens of a text, and on request what is in one and how its piece was cut. */
-export function Result({ text, tokenizer }: { text: string; tokenizer: Tokenizer }) {
+export const Result = memo(function Result({ text, tokenizer }: { text: string; tokenizer: Tokenizer }) {
   const [picked, setPicked] = useState<{ text: string; index: number }>();
   const [isOpen, setIsOpen] = useState(false);
   const afterId = useId();
@@ -27,18 +27,16 @@ export function Result({ text, tokenizer }: { text: string; tokenizer: Tokenizer
   // A token that was picked in another text means nothing in this one.
   const selected = picked?.text === text ? picked.index : undefined;
   const token = selected === undefined ? undefined : tokens[selected];
-  // Without a choice, show the piece where most happens.
-  const most = Math.max(...pieces.map((piece) => piece.tokens.length));
-  const pieceIndex = token?.pieceIndex ?? pieces.findIndex((piece) => piece.tokens.length === most);
+  const pieceIndex = token?.pieceIndex ?? pieceToShow(pieces);
   const piece = pieces[pieceIndex];
   const characters = countCharacters(shown);
+  const total = `${count(tokens.length, "token")}, ${count(characters, "character")}`;
 
   return (
     <>
       <div>
-        <p role="status" className="text-2xl font-semibold tracking-tight">
-          {count(tokens.length, "token")}, {count(characters, "character")}
-        </p>
+        <p className="text-2xl font-semibold tracking-tight">{total}</p>
+        <SpokenTotal total={total} />
         <p className="text-muted text-sm">
           Cut by <span className="font-mono">o200k_base</span>, the tokenizer of GPT-4o.
         </p>
@@ -75,7 +73,7 @@ export function Result({ text, tokenizer }: { text: string; tokenizer: Tokenizer
       )}
       <p id={afterId} tabIndex={-1} aria-live="polite" className="max-w-[60ch] outline-none">
         {token && selected !== undefined
-          ? `Token ${selected + 1} is ${count(token.bytes.length, "byte")}. ${describe(token.looks)}The model gets only its id, ${token.id}.`
+          ? [`Token ${selected + 1} is ${count(token.bytes.length, "byte")}.`, explain(token.looks), `The model gets only its id, ${token.id}.`].filter(Boolean).join(" ")
           : tokens.length > 0
             ? "The model gets only the ids, the numbers under the blocks. Tap a token to read more."
             : "Type something to see its tokens."}
@@ -94,6 +92,7 @@ export function Result({ text, tokenizer }: { text: string; tokenizer: Tokenizer
             <Cutting
               key={`${pieceIndex} ${piece.text}`}
               piece={piece.text}
+              isOnlyPiece={pieces.length === 1}
               before={tokens.findIndex((token) => token.pieceIndex === pieceIndex)}
               tokenizer={tokenizer}
             />
@@ -102,15 +101,22 @@ export function Result({ text, tokenizer }: { text: string; tokenizer: Tokenizer
       )}
     </>
   );
-}
+});
 
-/** Explains what a learner cannot see from the block itself. */
-function describe(looks: readonly Look[]): string {
-  const part = looks.find((look) => look.kind === "bytes");
-  if (part) return `It holds only ${part.bytes.length} of the ${part.total} bytes of ${isolate(part.of)}, so it shows no whole character. `;
-  const unseen = looks.find((look) => look.kind === "code");
-  if (unseen) return `${unseen.code} is a character that shows nothing on its own. `;
-  const [first] = looks;
-  if (looks.length > 1 && first?.kind === "mark") return `The ${first.mark} in front belongs to it. `;
-  return "";
+/** Tells screen readers the count once typing has stopped, not at every key. */
+function SpokenTotal({ total }: { total: string }) {
+  const [spoken, setSpoken] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSpoken(total);
+    }, 700);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [total]);
+  return (
+    <p role="status" className="sr-only">
+      {spoken}
+    </p>
+  );
 }
