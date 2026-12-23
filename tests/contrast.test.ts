@@ -30,6 +30,8 @@ const pairs = [
   ]),
   ["on-focus", "focus", 4.5] as const,
   ["ink", "line", 4.5] as const,
+  ...[1, 2, 3, 4].map((piece) => ["ink", `piece-${piece}`, 4.5] as const),
+  ...["surface", "result-soft", "agent-soft", "store-soft"].map((ground) => ["board-ink", ground, 4.5] as const),
 ];
 
 test.each(pairs)("%s on %s has contrast of at least %d in both themes", (front, back, least) => {

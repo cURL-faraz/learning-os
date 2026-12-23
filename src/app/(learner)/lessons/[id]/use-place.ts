@@ -1,0 +1,144 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { savePlace } from "./actions";
+import type { Standing } from "./lesson-view";
+
+interface Start {
+  lessonId: string;
+  titles: string[];
+  step: number;
+  /** The last step of a part session, or null when the session is the rest of the lesson. */
+  sessionEnd: number | null;
+  standing: Standing;
+}
+
+/** Saves one thing. Gives null when the lesson was edited and no longer has it. */
+type Save = () => Promise<Standing | null>;
+
+/** Where the learner is in an open lesson. Saves every move, and keeps what the server says is left. */
+export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing: known }: Start) {
+  // After the last step of a part session, the place is the next step, which is not shown yet.
+  // `moves` counts, so that going to the step already shown is a move too.
+  const [{ step, isSeen, moves }, setPlace] = useState({ step: initial, isSeen: true, moves: 0 });
+  const [isPart, setPart] = useState(sessionEnd !== null);
+  const [standing, setStanding] = useState(known);
+  const [hasChanged, setChanged] = useState(false);
+  /** How the last save of a place went. */
+  const [lastSave, setLastSave] = useState<{ step: number; isSeen: boolean; isSaved: boolean } | null>(null);
+  /** What the learner did in exercises that is not saved yet, oldest first. */
+  const unsavedWork = useRef<readonly Save[]>([]);
+  const [isWorkUnsaved, setWorkUnsaved] = useState(false);
+  const [isTrying, setTrying] = useState(false);
+  const title = titles[step] ?? "";
+  const isLast = step >= titles.length - 1;
+
+  const goTo = (next: number) => { setPlace({ step: next, isSeen: true, moves: moves + 1 }); };
+  const goOn = () => {
+    if (!isLast) setPlace({ step: step + 1, isSeen: !(isPart && step === sessionEnd), moves: moves + 1 });
+  };
+  const goBack = () => {
+    if (step > 0) goTo(step - 1);
+  };
+  const keepGoing = () => {
+    setPart(false);
+    goTo(step);
+  };
+
+  const router = useRouter();
+  const isOpening = useRef(true);
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+
+  /** Takes over what the server says, and makes leaving wait for it. Gives false when it was not saved. */
+  const send = useCallback((save: Save, isWork = false): Promise<boolean> => {
+    const sent = save()
+      .then(
+        (answer) => {
+          if (answer) setStanding(answer);
+          else setChanged(true);
+          return true;
+        },
+        () => false,
+      )
+      .then((isSaved) => {
+        if (isWork) {
+          const others = unsavedWork.current.filter((other) => other !== save);
+          unsavedWork.current = isSaved ? others : [...others, save];
+          setWorkUnsaved(unsavedWork.current.length > 0);
+        }
+        return isSaved;
+      });
+    saving.current = Promise.all([saving.current, sent]);
+    return sent;
+  }, []);
+
+  const sendPlace = useCallback(async () => {
+    const isSaved = await send(() => savePlace({ lessonId, step: { index: step, title, isSeen }, isOpening: isOpening.current }));
+    if (isSaved) isOpening.current = false;
+    return { step, isSeen, isSaved };
+  }, [send, lessonId, step, title, isSeen]);
+
+  useEffect(() => {
+    let isCurrent = true;
+    void sendPlace().then((save) => {
+      if (isCurrent) setLastSave(save);
+    });
+    return () => {
+      isCurrent = false;
+    };
+  }, [sendPlace]);
+
+  // On leaving: the next screen may have been read before the last step was saved, and the copy of this
+  // page that the browser keeps still starts at the step it was opened with. Work that could not be saved
+  // gets one more try, because nothing on the next screen asks for it.
+  useEffect(
+    () => () => {
+      void saving.current
+        .then(() => Promise.all(unsavedWork.current.map((save) => send(save, true))))
+        .then(() => { router.refresh(); });
+    },
+    [router, send],
+  );
+
+  /** Saves an attempt or an opened solution. */
+  const saveWork = (save: Save) => { void send(save, true); };
+
+  const isPlaceSaved = lastSave?.isSaved === true && lastSave.step === step && lastSave.isSeen === isSeen;
+  /** Gives true when nothing is left unsaved. */
+  const tryAgain = async (): Promise<boolean> => {
+    if (isTrying) return false;
+    setTrying(true);
+    // What is still on its way may fail, too.
+    await saving.current;
+    const place = isPlaceSaved ? lastSave : await sendPlace();
+    setLastSave(place);
+    for (const save of unsavedWork.current) await send(save, true);
+    setTrying(false);
+    return place.isSaved && unsavedWork.current.length === 0;
+  };
+  const openAgain = async () => {
+    if (await tryAgain()) window.location.reload();
+  };
+
+  return {
+    step,
+    isSeen,
+    moves,
+    isLast,
+    standing,
+    /** The server has taken this very place, so `standing` counts it. */
+    isPlaceSaved,
+    hasChanged,
+    noteChange: () => { setChanged(true); },
+    unsaved: { place: lastSave?.isSaved === false, work: isWorkUnsaved },
+    isTrying,
+    tryAgain,
+    openAgain,
+    goTo,
+    goOn,
+    goBack,
+    keepGoing,
+    saveWork,
+  };
+}

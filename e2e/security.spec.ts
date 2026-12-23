@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import { databaseQuery, expect, learnerTest, test } from "./support/test";
 
 test("responses carry the security headers", async ({ request }) => {
@@ -18,73 +17,29 @@ learnerTest("the app runs under its own policy without a violation", async ({ pa
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/");
   await page.getByRole("radio", { name: "Light theme" }).check();
-  await page.getByRole("link", { name: "See the roadmap" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Roadmap");
+  await page.getByRole("button", { name: "25 minutes" }).click();
+  await expect(page.getByRole("link", { name: "Start" })).toBeVisible();
+  await page.getByRole("navigation").getByRole("link", { name: "Roadmap" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Practice path");
   expect(errors).toEqual([]);
 });
 
-/** The policy on a script the build really emitted. A worker runs under the policy of its own file. */
-async function builtScriptPolicy(page: Page): Promise<string> {
+test("the build's own files are allowed nothing by themselves", async ({ page }) => {
   await page.goto("/login");
   const script = await page.locator("script[src*='/_next/static/']").first().getAttribute("src");
   const response = await page.request.get(script ?? "");
   expect(response.status()).toBe(200);
-  return response.headers()["content-security-policy"] ?? "";
-}
-
-test("a built worker may load its own scripts and run WebAssembly, and nothing else", async ({ page }) => {
-  const policy = await builtScriptPolicy(page);
-  expect(policy).toContain("default-src 'none'");
-
-  const javascript = { contentType: "text/javascript", headers: { "content-security-policy": policy } };
-  await page.route("**/_next/static/part.js", (route) => route.fulfill({ ...javascript, body: `self.part = "loaded";` }));
-  await page.route("**/_next/static/probe-worker.js", (route) =>
-    route.fulfill({
-      ...javascript,
-      // The bytes are the smallest valid WebAssembly module: magic number and version.
-      body: `
-        const outcome = (run) => run().then(() => "ran", () => "blocked");
-        importScripts("/_next/static/part.js");
-        Promise.all([
-          self.part,
-          outcome(() => WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))),
-          outcome(async () => eval("1")),
-          outcome(async () => importScripts("https://example.com/x.js")),
-          outcome(() => fetch("https://example.com/")),
-          outcome(() => fetch("/login")),
-        ]).then(postMessage);`,
-    }),
+  expect(response.headers()["content-security-policy"]).toBe(
+    "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   );
-  await page.route("https://example.com/**", (route) =>
-    route.fulfill({ contentType: "text/javascript", headers: { "access-control-allow-origin": "*" }, body: "" }),
-  );
-  const outcome = await page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        const probe = new Worker("/_next/static/probe-worker.js");
-        probe.onmessage = ({ data }) => {
-          resolve(data);
-        };
-        probe.onerror = () => {
-          resolve("worker blocked");
-        };
-      }),
-  );
-  expect(outcome).toEqual(["loaded", "ran", "blocked", "blocked", "blocked", "ran"]);
 });
 
-test("a page may run WebAssembly; injected and foreign scripts may not run", async ({ page }) => {
+test("a page may not start a worker or run WebAssembly; injected and foreign scripts may not run", async ({ page }) => {
+  // The worker's file is really there, so only the policy can stop it.
   await page.route("**/probe-worker.js", (route) =>
-    route.fulfill({
-      contentType: "text/javascript",
-      headers: { "content-security-policy": policy },
-      // The smallest valid WebAssembly module: magic number and version.
-      body: `WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))
-        .then(() => postMessage("ran"), (error) => postMessage(String(error)));`,
-    }),
+    route.fulfill({ contentType: "text/javascript", body: `postMessage("ran");` }),
   );
-  const response = await page.goto("/login");
-  const policy = response?.headers()["content-security-policy"] ?? "";
+  await page.goto("/login");
 
   const outcome = await page.evaluate(async () => {
     const worker = await new Promise((resolve) => {
@@ -96,15 +51,21 @@ test("a page may run WebAssembly; injected and foreign scripts may not run", asy
         resolve("blocked");
       };
     });
+    // The smallest valid WebAssembly module: magic number and version.
+    const webAssembly = await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])).then(
+      () => "ran",
+      () => "blocked",
+    );
     const blocked: string[] = [];
     document.addEventListener("securitypolicyviolation", (event) => blocked.push(event.blockedURI));
     document.body.insertAdjacentHTML("beforeend", `<img src="data:," onerror="window.injected = true">`);
     await fetch("https://example.com/").catch(() => undefined);
     await new Promise((resolve) => setTimeout(resolve, 200));
-    return { worker, blocked, injected: "injected" in window };
+    return { worker, webAssembly, blocked, injected: "injected" in window };
   });
   expect(outcome).toEqual({
-    worker: "ran",
+    worker: "blocked",
+    webAssembly: "blocked",
     blocked: expect.arrayContaining(["inline", "https://example.com/"]) as string[],
     injected: false,
   });
@@ -123,6 +84,6 @@ learnerTest("a screen that fails says so, and its button tries again", async ({ 
     await databaseQuery("alter table login_account_away rename to login_account");
   }
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("How much time do you have?");
   expect(violations).toEqual([]);
 });

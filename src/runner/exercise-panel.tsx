@@ -1,0 +1,301 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { flushSync } from "react-dom";
+import type { Exercise } from "@/content";
+import { PrimaryButton } from "@/ui";
+import type { EditorHandle } from "./code-editor";
+import { readDraft, readHints, saveDraft, saveHints } from "./draft";
+import { codeBlock, nextFix, RunDetails, RunSummary } from "./run-results";
+import { createRunner, type Loading, type Run, type Runner } from "./runner";
+
+/** Nothing else changes the opened hints while the panel shows. */
+const neverChanges = () => () => undefined;
+
+const CodeEditor = dynamic(() => import("./code-editor").then((module) => module.CodeEditor), {
+  ssr: false,
+  loading: () => <div className="border-edge bg-surface h-52 rounded-lg border" />,
+});
+
+export interface Attempt {
+  passed: boolean;
+  durationMs: number;
+}
+
+interface Props {
+  exercise: Exercise;
+  /** After each run, unless the learner stopped it. Code that ran too long or broke counts as not passed. */
+  onAttempt?: (attempt: Attempt) => void;
+  /** The first time the solution is opened here. */
+  onSolutionOpened?: () => void;
+  /** Passed, or its solution was opened: going on is the main thing to do now, and running the tests is not. */
+  isFinished?: boolean;
+  timeLimitMs?: number;
+}
+
+/**
+ * One exercise: read, write, run the tests, see what to fix. Python (about 6 MB) starts loading when
+ * the panel is mounted, so mount it when the learner gets to the exercise. Give it `key={exercise.id}`
+ * if one exercise can replace another. Side by side, a line of 80 characters fits the editor and the solution,
+ * also where the browser rounds each letter up to a whole pixel, as Chromium on Linux does.
+ */
+export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinished = false, timeLimitMs = 10_000 }: Props) {
+  const { title, prompt, tests, hints, solution } = exercise;
+  const names = tests.map(({ name }) => name);
+
+  const editor = useRef<EditorHandle>(null);
+  const runner = useRef<Runner>(null);
+  const status = useRef<HTMLDivElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  const [loading, setLoading] = useState<Loading | null>({ step: "downloading", percent: 0 });
+  const [hasFailedToLoad, setHasFailedToLoad] = useState(false);
+  const [phase, setPhase] = useState<"idle" | "waiting" | "running">("idle");
+  const [run, setRun] = useState<Run | null>(null);
+  const hintsBefore = useSyncExternalStore(neverChanges, () => readHints(exercise), () => 0);
+  const [hintsOpened, setHintsOpened] = useState<number | null>(null);
+  const hintsShown = Math.min(hintsOpened ?? hintsBefore, hints.length);
+  const [isSolutionOpen, setIsSolutionOpen] = useState(false);
+  const wasSolutionOpened = useRef(false);
+  /** The learner's code that a reset or a changed starter replaced, until they write again. */
+  const [replaced, setReplaced] = useState<{ code: string; by: "reset" | "new starter" } | null>(null);
+  const [isDraftSaved, setIsDraftSaved] = useState(true);
+  const [keysId, solutionId] = [useId(), useId()];
+
+  useEffect(() => {
+    const current = createRunner({
+      timeLimitMs,
+      onLoading: (next) => {
+        setHasFailedToLoad(false);
+        setLoading(next);
+      },
+      onFailure: () => {
+        setLoading(null);
+        setHasFailedToLoad(true);
+      },
+    });
+    runner.current = current;
+    return () => {
+      current.close();
+      runner.current = null;
+    };
+  }, [timeLimitMs]);
+
+  async function runTests() {
+    const current = runner.current;
+    if (phase !== "idle" || !current) return;
+    setPhase("waiting");
+    setRun(null);
+    let finished: Run;
+    try {
+      finished = await current.run(
+        // The editor may still be loading; then the draft is what it will show.
+        editor.current?.read() ?? readDraft(exercise).code,
+        tests.map(({ code }) => code),
+        () => {
+          setPhase("running");
+        },
+      );
+    } catch {
+      // The runner has already said that Python could not be loaded.
+      setPhase("idle");
+      return;
+    }
+    const isStopped = finished.ending === "stopped";
+    // The Stop button goes away, so do not leave the keyboard nowhere. Safari does not focus a
+    // button that is clicked.
+    const losesFocus = isStopped || document.activeElement === stopButton.current;
+    flushSync(() => {
+      setPhase("idle");
+      if (runner.current === current) setRun(finished);
+    });
+    if (runner.current !== current) return;
+    if (losesFocus) status.current?.focus();
+    // On a phone it is below the editor, out of view.
+    status.current?.scrollIntoView({ block: "nearest" });
+    if (!isStopped) onAttempt?.({ passed: finished.passed, durationMs: finished.durationMs });
+  }
+
+  function toggleSolution() {
+    setIsSolutionOpen(!isSolutionOpen);
+    if (wasSolutionOpened.current) return;
+    wasSolutionOpened.current = true;
+    onSolutionOpened?.();
+  }
+
+  function resetOrBringBack() {
+    if (!editor.current) return;
+    const before = editor.current.read();
+    editor.current.replace(replaced?.code ?? exercise.starter);
+    // Set after the editor has reported the change, which clears it.
+    setReplaced(replaced === null && before !== exercise.starter ? { code: before, by: "reset" } : null);
+  }
+
+  const fix = run?.ending === "finished" ? nextFix(run, names) : null;
+
+  return (
+    <section aria-label={`Exercise: ${title}`} className="@container">
+      <div className="grid grid-cols-1 gap-x-10 gap-y-6 @6xl:grid-cols-[minmax(0,1fr)_54rem] @6xl:grid-rows-[auto_auto_1fr]">
+        <div className="max-w-[42rem] min-w-0">
+          <h2 className="text-2xl font-semibold tracking-tight">{title}</h2>
+          <div className="mt-3 grid gap-3">
+            {prompt.trim().split(/\n\s*\n/).map((paragraph, index) => (
+              <p key={index} className="break-words whitespace-pre-line">
+                {paragraph}
+              </p>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid min-w-0 grid-cols-1 content-start gap-5 @6xl:row-span-2">
+          <div>
+            <CodeEditor
+              handle={editor}
+              initialCode={() => {
+                const { code, earlier } = readDraft(exercise);
+                if (earlier !== null) setReplaced({ code: earlier, by: "new starter" });
+                return code;
+              }}
+              onChange={(code) => {
+                setIsDraftSaved(saveDraft(exercise, code));
+                setReplaced(null);
+              }}
+              onRun={() => void runTests()}
+              label="Your code"
+              describedBy={keysId}
+            />
+            <p id={keysId} className="text-muted mt-2 text-sm">
+              Tab indents. To leave the editor, press Escape, then Tab.
+            </p>
+            <div aria-live="polite">
+              {replaced?.by === "new starter" && (
+                <p className="mt-2">
+                  This exercise has changed, so you see its new starter. Your earlier code is kept until you write here:
+                  select “Bring my code back” to see it.
+                </p>
+              )}
+              {!isDraftSaved && (
+                <p className="mt-2">
+                  Your latest changes could not be saved on this device. You can go on, but a reload would lose them.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <PrimaryButton isQuiet={isFinished} onClick={() => void runTests()}>
+              {phase === "idle" ? "Run tests" : phase === "waiting" ? "Waiting for Python…" : "Running…"}
+            </PrimaryButton>
+            {phase === "running" && (
+              <QuietButton ref={stopButton} onClick={() => runner.current?.stop()}>
+                Stop
+              </QuietButton>
+            )}
+            <QuietButton onClick={resetOrBringBack} isPlain>
+              {replaced === null ? "Reset to starter" : "Bring my code back"}
+            </QuietButton>
+          </div>
+
+          {loading && <LoadingPython loading={loading} isWaiting={phase === "waiting"} />}
+
+          {/* While empty it takes no room but stays known to screen readers, which can miss a region that appears already filled. */}
+          <div ref={status} role="status" tabIndex={-1} className="outline-none empty:sr-only">
+            {hasFailedToLoad && phase === "idle" && (
+              <p>Python could not be loaded. Check your connection, then run the tests again. Your code is safe.</p>
+            )}
+            {run && <RunSummary run={run} names={names} timeLimitMs={timeLimitMs} />}
+          </div>
+          {fix?.line && (
+            <div>
+              <QuietButton onClick={() => editor.current?.goToLine(fix.line?.number ?? 1)}>
+                Go to line {fix.line.number}
+              </QuietButton>
+            </div>
+          )}
+          {run && <RunDetails run={run} names={names} />}
+        </div>
+
+        {hints.length > 0 && (
+          <div className="max-w-[42rem] min-w-0 @6xl:row-span-2">
+            <ol aria-live="polite" className="grid gap-3 not-empty:mb-4">
+              {hints.slice(0, hintsShown).map((hint, index) => (
+                <li key={index} className="border-edge border-l-2 pl-4">
+                  <span className="text-muted block text-sm">
+                    Hint {index + 1} of {hints.length}
+                  </span>
+                  <span className="break-words whitespace-pre-line">{hint}</span>
+                </li>
+              ))}
+            </ol>
+            <QuietButton
+              isOff={hintsShown === hints.length}
+              onClick={() => {
+                const opened = Math.min(hintsShown + 1, hints.length);
+                setHintsOpened(opened);
+                saveHints(exercise, opened);
+              }}
+            >
+              {hintsShown === 0 ? "Show a hint" : hintsShown < hints.length ? "Show the next hint" : "No more hints"}
+            </QuietButton>
+          </div>
+        )}
+
+        <div className="min-w-0 @6xl:col-start-2">
+          <QuietButton onClick={toggleSolution} expands={{ id: solutionId, isOpen: isSolutionOpen }}>
+            {isSolutionOpen ? "Hide solution" : "Show solution"}
+          </QuietButton>
+          {isSolutionOpen && (
+            <pre id={solutionId} tabIndex={0} role="region" aria-label="Solution" className={`${codeBlock} mt-3`}>
+              {solution}
+            </pre>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function LoadingPython({ loading, isWaiting }: { loading: Loading; isWaiting: boolean }) {
+  const isDownloading = loading.step === "downloading";
+  return (
+    <div className="text-muted">
+      <p>
+        {isDownloading ? `Getting Python ready: ${loading.percent}%` : "Starting Python"}
+        {isWaiting ? ". Your tests run as soon as it is ready." : ". You can already write."}
+      </p>
+      <progress
+        aria-label="Getting Python ready"
+        max={100}
+        value={isDownloading ? loading.percent : 100}
+        className="accent-focus mt-2 h-1.5 w-full max-w-xs"
+      />
+    </div>
+  );
+}
+
+interface QuietButtonProps {
+  ref?: Ref<HTMLButtonElement>;
+  children: ReactNode;
+  onClick: () => void;
+  /** Still reachable, so focus stays, but does nothing. */
+  isOff?: boolean;
+  expands?: { id: string; isOpen: boolean };
+  /** Without a border, for what is rarely needed. */
+  isPlain?: boolean;
+}
+
+function QuietButton({ ref, children, onClick, isOff = false, expands, isPlain = false }: QuietButtonProps) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      onClick={onClick}
+      aria-disabled={isOff || undefined}
+      aria-expanded={expands?.isOpen}
+      aria-controls={expands?.isOpen ? expands.id : undefined}
+      className={`hover:bg-line min-h-12 cursor-pointer rounded-lg px-4 transition-colors aria-disabled:cursor-default aria-disabled:border-dashed aria-disabled:hover:bg-transparent ${isPlain ? "text-muted hover:text-ink" : "border-edge aria-disabled:text-muted border"}`}
+    >
+      {children}
+    </button>
+  );
+}

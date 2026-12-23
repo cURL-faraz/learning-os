@@ -38,7 +38,7 @@ This sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for you. Do not copy or edi
 2. Fill in:
    - **Application name**: anything. It is public.
    - **Homepage URL**: the site address.
-   - **Authorization callback URL**: the site address followed by `/api/auth/callback/github`.
+   - **Authorization callback URL** (some screens call it **Redirect URI**): the site address followed by `/api/auth/callback/github`.
    - Leave the other options as they are.
 3. Select **Register application**.
 4. Copy the **Client ID**. Select **Generate a new client secret** and copy the secret straight away.
@@ -62,13 +62,42 @@ On the same page, check that **Enable access to System Environment Variables** i
 1. Open **Deployments**, then the **...** menu of the newest deployment, and select **Redeploy**. Confirm with **Redeploy**.
 2. Wait until it is ready. If it fails, the log names the variable to fix. Fix it and redeploy: a changed variable only counts from the next deployment.
 
-## 7. Three checks
+## 7. Four checks
 
 1. Open the site address in a private window. You see the login page, not lessons.
 2. Log in with GitHub. You land on Today.
 3. In the private window, open the site address followed by `/roadmap`. You are sent to the login page.
+4. In a terminal, put your site address in place of `https://my-app.vercel.app`. Each of the three answers must have a line `content-security-policy` that contains `sandbox allow-scripts`. This policy keeps exercise code away from your data. The third address does not exist, and must carry it too. Repeat this check after every deployment that changes `next.config.ts`, `src/security` or `src/runner`.
+
+   ```
+   for path in frame.html pyodide-314.0.8/pyodide.mjs nope; do
+     curl -sI "https://my-app.vercel.app/runner/$path" | grep -i content-security-policy
+   done
+   ```
 
 If GitHub says the redirect address does not match, compare the callback URL (step 4) with `BETTER_AUTH_URL`, letter by letter. If the app refuses you, check `ALLOWED_GITHUB_ID`.
+
+## Connect the vault
+
+Do this when your vault is a private GitHub repository. Until then the app runs without lessons and the Roadmap screen says **No vault connected yet**.
+
+1. On GitHub: your picture > **Settings** > **Developer settings** > **Personal access tokens** > **Fine-grained tokens** > **Generate new token**. Under **Repository access** choose **Only select repositories** and pick the vault. Under **Permissions** add **Contents** with **Read-only** access. Copy the token.
+2. Make a secret in a terminal: `openssl rand -hex 32`
+3. In the Vercel project, open **Environment Variables** and add these three for **Production** only. A deployment stops if only some of them are set.
+
+| Name | Value |
+|---|---|
+| `VAULT_REPOSITORY` | The vault as `owner/name` |
+| `VAULT_READ_TOKEN` | The token from step 1 |
+| `VAULT_WEBHOOK_SECRET` | The secret from step 2 |
+
+   Add `VAULT_BRANCH` only if the vault does not use `main`. Do not set `VAULT_FOLDER`; it is for a laptop.
+
+4. Redeploy, as in step 6 above.
+5. In the vault repository: **Settings** > **Webhooks** > **Add webhook**. **Payload URL**: the site address followed by `/api/content/webhook`. **Content type**: `application/json`. **Secret**: the one from step 2. Keep **Just the push event**.
+6. Open the Roadmap screen. It says when the vault was last read and lists anything to fix.
+
+When the token expires, the app keeps the last content it read and says so on the Roadmap screen.
 
 ## What happens on each deployment
 
@@ -81,7 +110,7 @@ If GitHub says the redirect address does not match, compare the callback URL (st
 
 ## Not confirmed
 
-Checked against the documentation below in December 2026, without going through the screens. Marked (*) above:
+Followed once in December 2026, with the project made through Vercel's API instead of step 1: the address was there before the first deployment, and the first deployment with all variables set worked. Not seen on screen, and marked (*) above:
 
 - Vercel documents that a failed first deployment still creates the project, but not that **Settings > Domains** already shows the address then. If it does not, finish step 3, add the variables with a guess (`https://<project name>.vercel.app`), redeploy, and correct `BETTER_AUTH_URL` and the GitHub app if the real address differs.
 - The exact name of the free plan on Neon's plan screen.

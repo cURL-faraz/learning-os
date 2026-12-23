@@ -1,0 +1,169 @@
+import { z } from "zod";
+
+// Everything an author can write in the vault. Text is kept exactly as written, spaces included.
+
+const id = z
+  .string()
+  .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be an id: small letters, digits and single dashes");
+const line = z.string().regex(/\S/, "must not be empty");
+const difficulty = z.int().min(1).max(3);
+const minutes = z.int().min(1);
+
+function checkAnswer(question: { options: unknown; answer: unknown }, ctx: z.core.$RefinementCtx) {
+  const { options, answer } = question;
+  // Without a usable list of options, those problems are reported instead.
+  if (!Array.isArray(options) || !options.every((option) => typeof option === "string")) return;
+  const report = (path: PropertyKey[], message: string, fix: string) => {
+    ctx.addIssue({ code: "custom", path, message, params: { fix } });
+  };
+  const known = new Set<unknown>();
+  options.forEach((option, index) => {
+    if (known.has(option)) report(["options", index], `Option "${option}" is there twice.`, "Make every option different.");
+    known.add(option);
+  });
+  const seen = new Set<unknown>();
+  const answers: unknown[] = Array.isArray(answer) ? answer : [answer];
+  answers.forEach((entry, index) => {
+    if (typeof entry !== "string") return;
+    const path = Array.isArray(answer) ? ["answer", index] : ["answer"];
+    if (!known.has(entry)) {
+      report(path, `The answer "${entry}" is not one of the options.`, "Copy the option's text exactly.");
+    } else if (seen.has(entry)) {
+      report(path, `The answer "${entry}" is there twice.`, "Remove one of them.");
+    }
+    seen.add(entry);
+  });
+}
+// Runs next to the field checks, so one pass reports everything.
+const always = { when: () => true };
+
+const questionFields = {
+  id,
+  prompt: line,
+  explanation: line,
+  /** Roadmap nodes this question gives evidence for. */
+  nodes: z.array(id),
+};
+const options = z.array(z.string().min(1)).min(2);
+
+/** Shared by lessons and quizzes. */
+export const questionSchema = z.discriminatedUnion("kind", [
+  z
+    .strictObject({ ...questionFields, kind: z.literal("single"), options, answer: z.string() })
+    .superRefine(checkAnswer, always),
+  z
+    .strictObject({
+      ...questionFields,
+      kind: z.literal("multiple"),
+      options,
+      answer: z.array(z.string()).min(1),
+    })
+    .superRefine(checkAnswer, always),
+  z.strictObject({ ...questionFields, kind: z.literal("short"), /** A model answer. */ answer: line }),
+]);
+export type Question = z.infer<typeof questionSchema>;
+
+export const exerciseSchema = z.strictObject({
+  id,
+  title: line,
+  prompt: line,
+  starter: z.string(),
+  tests: z.array(z.strictObject({ name: line, code: line })).min(1),
+  hints: z.array(line).default([]),
+  solution: line,
+});
+export type Exercise = z.infer<typeof exerciseSchema>;
+
+export const boardReferenceSchema = z.strictObject({ id });
+export type BoardReference = z.infer<typeof boardReferenceSchema>;
+
+/** The rest of a board description belongs to the board generator. */
+export const boardDescriptionSchema = z.looseObject({ id });
+
+export const sceneSchema = z.strictObject({
+  type: line,
+  props: z.record(z.string(), z.unknown()).default({}),
+});
+export type Scene = z.infer<typeof sceneSchema>;
+
+export type SceneTypes = Readonly<Record<string, z.ZodType>>;
+/** Every scene type an author may use, with the schema of its props. `src/scenes` must draw each one, or it does not compile. */
+export const knownScenes = {
+  tokenizer: z.strictObject({ text: z.string() }),
+} satisfies SceneTypes;
+/** The props of every known scene, by type. */
+export type SceneProps = { [Type in keyof typeof knownScenes]: z.infer<(typeof knownScenes)[Type]> };
+
+export const sourceSchema = z.strictObject({
+  id,
+  title: line,
+  kind: z.enum(["book", "docs", "paper", "article"]),
+  url: z.url({ protocol: /^https?$/, error: "must be a full https:// address" }).optional(),
+});
+export type Source = z.infer<typeof sourceSchema>;
+
+export const lessonHeaderSchema = z.strictObject({
+  id,
+  title: line,
+  summary: line,
+  /** Minutes. */
+  timeBox: minutes,
+  difficulty,
+  outcome: line,
+  sources: z.array(sourceSchema),
+});
+
+/** What the file's header may hold. Obsidian writes `tags` and `aliases`; the app has no use for them. */
+export const lessonFrontmatterSchema = lessonHeaderSchema
+  .extend({ tags: z.unknown().optional(), aliases: z.unknown().optional() })
+  .transform(({ id, title, summary, timeBox, difficulty, outcome, sources }) => ({
+    id,
+    title,
+    summary,
+    timeBox,
+    difficulty,
+    outcome,
+    sources,
+  }));
+
+/** Safe to insert in a page: made from Markdown on the server, without raw HTML or script links. */
+const html = z.string();
+
+/** One piece of a step's core, in the order it was written. */
+export const partSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("text"), html }),
+  z.strictObject({ kind: z.literal("board"), board: boardReferenceSchema }),
+  z.strictObject({ kind: z.literal("scene"), scene: sceneSchema }),
+  z.strictObject({ kind: z.literal("exercise"), exercise: exerciseSchema }),
+  z.strictObject({ kind: z.literal("question"), question: questionSchema }),
+]);
+export type Part = z.infer<typeof partSchema>;
+
+export const stepSchema = z.strictObject({
+  title: line,
+  core: z.array(partSchema),
+  underTheHood: z.strictObject({ html, readingMinutes: minutes }).nullable(),
+  /** Where the step comes from; `detail` holds chapter and page as HTML, or nothing. */
+  sources: z.array(z.strictObject({ source: sourceSchema, detail: html })),
+});
+export type Step = z.infer<typeof stepSchema>;
+
+export const lessonSchema = lessonHeaderSchema.extend({ steps: z.array(stepSchema).min(1) });
+export type Lesson = z.infer<typeof lessonSchema>;
+
+export const nodeSchema = z.strictObject({
+  id,
+  title: line,
+  /** Without a lesson the node is "coming". */
+  lesson: id.optional(),
+  depth: z.enum(["job-ready", "deep"]),
+  minutes,
+  difficulty,
+  demand: z.number().min(0).max(1).optional(),
+  requires: z.array(id).default([]),
+});
+export const layerSchema = z.strictObject({ id, title: line, nodes: z.array(nodeSchema) });
+export const roadmapSchema = z.strictObject({ id, title: line, layers: z.array(layerSchema).min(1) });
+export type RoadmapNode = z.infer<typeof nodeSchema>;
+export type Layer = z.infer<typeof layerSchema>;
+export type Roadmap = z.infer<typeof roadmapSchema>;

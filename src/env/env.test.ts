@@ -17,6 +17,7 @@ test("a complete environment is parsed", async () => {
   expect(await load()).toMatchObject({
     DATABASE_URL: "pglite:memory",
     ALLOWED_GITHUB_ID: "1001",
+    vault: { kind: "folder", folder: "fixtures/vault" },
   });
 });
 
@@ -34,10 +35,23 @@ test.each([
   ["BETTER_AUTH_URL", "not a url"],
   ["GITHUB_CLIENT_ID", ""],
   ["GITHUB_CLIENT_SECRET", undefined],
+  ["VAULT_REPOSITORY", "https://github.com/someone/vault"],
+  ["VAULT_READ_TOKEN", "two\nlines"],
+  ["VAULT_WEBHOOK_SECRET", "short"],
+  ["SHOW_EXAMPLES", "perhaps"],
 ])("a bad %s is named in the error, without its value", async (name, value) => {
   const error = await load({ [name]: value }).catch((caught: unknown) => caught);
   expect(String(error)).toContain(name);
   if (value) expect(String(error)).not.toContain(value);
+});
+
+test.each([
+  [undefined, false],
+  ["", false],
+  ["no", false],
+  ["yes", true],
+])("SHOW_EXAMPLES %j gives %j", async (value, expected) => {
+  expect((await load({ SHOW_EXAMPLES: value })).SHOW_EXAMPLES).toBe(expected);
 });
 
 const remote = "postgres://someone:hidden-word@db.example.test/app";
@@ -75,6 +89,38 @@ test.each([
   expect(await load({ [name]: value })).toHaveProperty(name, value);
 });
 
+const github = {
+  VAULT_FOLDER: "",
+  VAULT_REPOSITORY: "someone/vault",
+  VAULT_READ_TOKEN: "token_1",
+  VAULT_WEBHOOK_SECRET: "s".repeat(32),
+};
+
+test("the vault can be a GitHub repository, on main unless told otherwise", async () => {
+  expect((await load(github)).vault).toEqual({
+    kind: "github",
+    repository: "someone/vault",
+    branch: "main",
+    token: "token_1",
+    webhookSecret: "s".repeat(32),
+  });
+});
+
+test("the vault is optional", async () => {
+  expect((await load({ VAULT_FOLDER: undefined })).vault).toBeNull();
+  expect((await load({ VAULT_FOLDER: "", VAULT_REPOSITORY: "", VAULT_READ_TOKEN: "" })).vault).toBeNull();
+});
+
+const badVaults: [name: string, value: string, fix: string][] = [
+  ["VAULT_FOLDER", "fixtures/vault", "VAULT_FOLDER: is set together with VAULT_REPOSITORY. Remove one of the two"],
+  ["VAULT_READ_TOKEN", "", "VAULT_READ_TOKEN: is missing"],
+  ["VAULT_WEBHOOK_SECRET", "", "VAULT_WEBHOOK_SECRET: is missing"],
+  ["VAULT_REPOSITORY", "", "VAULT_REPOSITORY: is missing"],
+];
+test.each(badVaults)("a GitHub vault with %s=%j is refused with the fix", async (name, value, fix) => {
+  await expect(load({ ...github, [name]: value })).rejects.toThrow(fix);
+});
+
 test.each([
   [remote, verified],
   [`${remote}?sslmode=prefer`, verified],
@@ -105,6 +151,7 @@ describe("a production deployment", () => {
     DATABASE_URL: "postgres://someone:hidden-word@ep-quiet-1-pooler.example.test/app?sslmode=require",
     DATABASE_URL_UNPOOLED: direct,
     BETTER_AUTH_URL: "https://app.example.test",
+    VAULT_FOLDER: "",
   };
   async function check(overrides: Record<string, string | undefined> = {}) {
     stubEnv({ ...production, ...overrides });
@@ -143,12 +190,22 @@ describe("a production deployment", () => {
     expect(error).not.toMatch(/hidden-word|example\.test|octocat/);
   });
 
+  test("needs no vault, and accepts a complete one", async () => {
+    await expect(check()).resolves.toBeDefined();
+    await expect(check(github)).resolves.toBeDefined();
+  });
+
+  test.each(badVaults)("is stopped by a GitHub vault with %s=%j", async (name, value, fix) => {
+    await expect(check({ ...github, [name]: value })).rejects.toThrow(fix);
+  });
+
   test("hears about every bad variable at once", async () => {
     const error = String(
-      await check({ BETTER_AUTH_SECRET: undefined, ALLOWED_GITHUB_ID: undefined }).catch((caught: unknown) => caught),
+      await check({ ...github, BETTER_AUTH_SECRET: undefined, ALLOWED_GITHUB_ID: undefined, VAULT_READ_TOKEN: "" }).catch((caught: unknown) => caught),
     );
     expect(error).toContain("BETTER_AUTH_SECRET");
     expect(error).toContain("ALLOWED_GITHUB_ID");
+    expect(error).toContain("VAULT_READ_TOKEN");
   });
 });
 

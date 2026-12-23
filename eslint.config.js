@@ -21,6 +21,7 @@ export default defineConfig(
     "coverage/",
     "next-env.d.ts",
     "playwright-report/",
+    "public/runner/",
     "test-results/",
   ]),
   next,
@@ -57,6 +58,12 @@ export default defineConfig(
     // Files that may name raw colours. Code that must write them into its output, such as a
     // generator of standalone SVG, gets its own narrow entry here, with the reason.
     files: ["src/**/*.test.{ts,tsx}"],
+    rules: { "los/no-raw-colour": "off" },
+  },
+  {
+    // Board files stand on their own, outside the app's stylesheet. A test keeps this palette
+    // equal to the tokens.
+    files: ["src/boards/palette.ts"],
     rules: { "los/no-raw-colour": "off" },
   },
 );

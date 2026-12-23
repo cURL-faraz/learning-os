@@ -44,9 +44,9 @@ test("a login that breaks off lands on the refused page", async ({ page }) => {
 
 learnerTest("the learner moves between Today and Roadmap, then logs out for good", async ({ page, context }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Today");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("How much time do you have?");
   await page.getByRole("navigation").getByRole("link", { name: "Roadmap" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Roadmap");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Practice path");
   await expect(page.getByRole("link", { name: "Roadmap" })).toHaveAttribute("aria-current", "page");
 
   const before = await context.cookies();

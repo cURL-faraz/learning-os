@@ -30,6 +30,8 @@ function tooSmallOrOutside(page: Page): Promise<string[]> {
   return page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>("a, button, input:not([type=hidden]), select, textarea, summary, [role=button]")].flatMap(
       (element) => {
+        // In a closed sheet, a folded layer, or a part for wide screens only.
+        if (!element.checkVisibility()) return [];
         const { width, height, left, right } = element.getBoundingClientRect();
         const isFine = width >= 44 && height >= 44 && left >= 0 && right <= 375;
         return isFine ? [] : [`${element.outerHTML.slice(0, 80)}: ${width}x${height}, ${left} to ${right}`];
@@ -54,7 +56,23 @@ async function expectScreensToFit(page: Page, paths: string[]) {
 }
 
 learnerTest("the learner's screens fit 375px and pass axe in both themes", async ({ page }) => {
+  const screens = ["/", "/roadmap", "/roadmap?show=the-long-path", "/lessons/how-queues-work"];
+  await expectScreensToFit(page, screens);
+  await page.goto("/");
+  await page.getByRole("button", { name: /minutes/ }).first().click();
+  await expect(page.getByRole("link", { name: "Resume" })).toBeVisible();
   await expectScreensToFit(page, ["/", "/roadmap"]);
+
+  await page.getByRole("button", { name: /^You are here/ }).click();
+  await page.getByText("See the steps").last().click();
+  expect(await tooSmallOrOutside(page)).toEqual([]);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
+learnerTest("the roadmap with its panel passes axe on a wide screen", async ({ page }) => {
+  await page.goto("/roadmap");
+  await expect(page.getByRole("complementary")).toBeVisible();
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
 test("public screens fit 375px and pass axe in both themes", async ({ page }) => {
@@ -64,7 +82,7 @@ test("public screens fit 375px and pass axe in both themes", async ({ page }) =>
 learnerTest("everything is reachable by keyboard, with a visible focus ring", async ({ page }) => {
   await page.goto("/");
   const stops: string[] = [];
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 10; i++) {
     await page.keyboard.press("Tab");
     const stop = await page.evaluate(() => {
       const element = document.activeElement as HTMLElement;
@@ -83,14 +101,17 @@ learnerTest("everything is reachable by keyboard, with a visible focus ring", as
     "Roadmap",
     "Same as device",
     "Log out",
-    "See the roadmap",
+    "10minutes",
+    "25minutes",
+    "50minutes",
+    "90minutes",
   ]);
 
   await page.reload();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("link", { name: "See the roadmap" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "10 minutes" })).toBeFocused();
 });
 
 learnerTest("reduced motion switches transitions off", async ({ page }) => {

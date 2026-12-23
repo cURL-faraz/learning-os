@@ -1,0 +1,20 @@
+import "server-only";
+
+// What the learner did, kept by lesson id, so a node shared by two roadmaps counts in both. The
+// caller passes the lesson as it is now; whether it is done is decided at each event and then stays. Where to go on in it is decided here too.
+export {
+  getLessonProgress,
+  getProgress,
+  isFinished,
+  recordAnswer,
+  recordAttempt,
+  recordSolutionOpened,
+  recordStep,
+  type ExerciseProgress,
+  type LessonProgress,
+  type LessonRecord,
+  type LessonStatus,
+} from "./lessons";
+export { LessonChangedError, type Answer } from "./answers";
+export type { Place, ShownStep } from "./place";
+export { chooseDepth, chooseTime, getChoices, timeChoices, type Choices, type Depth, type TimeChoice } from "./choices";

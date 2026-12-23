@@ -3,7 +3,9 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { logOut, requireLearner } from "@/auth";
 import { parseTheme, THEME_COOKIE, ThemeChoice } from "@/ui";
+import { DayKeeper } from "./day-keeper";
 import { MainNav } from "./main-nav";
+import { getToday } from "./today";
 
 // Layouts do not protect the pages inside them: every page calls the guard as well.
 export default async function LearnerLayout({ children }: { children: ReactNode }) {
@@ -11,6 +13,7 @@ export default async function LearnerLayout({ children }: { children: ReactNode 
   const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
   return (
     <>
+      <DayKeeper day={await getToday()} />
       <a
         href="#main"
         className="bg-surface text-ink fixed top-3 left-3 z-10 -translate-y-20 rounded-lg px-4 py-3 focus:translate-y-0"
@@ -18,7 +21,7 @@ export default async function LearnerLayout({ children }: { children: ReactNode 
         Skip to content
       </a>
       <header className="border-line border-b">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 px-5 sm:gap-x-8 sm:px-8">
+        <div className="mx-auto flex max-w-(--page) flex-wrap items-center gap-x-4 px-5 sm:gap-x-8 sm:px-8">
           <Link href="/" className="py-4 font-semibold tracking-tight">
             Learning OS
           </Link>
@@ -38,7 +41,7 @@ export default async function LearnerLayout({ children }: { children: ReactNode 
           </div>
         </div>
       </header>
-      <main id="main" tabIndex={-1} className="mx-auto max-w-5xl px-5 py-10 outline-none sm:px-8 sm:py-16">
+      <main id="main" tabIndex={-1} className="mx-auto max-w-(--page) px-5 py-10 outline-none sm:px-8 sm:py-16">
         {children}
       </main>
     </>

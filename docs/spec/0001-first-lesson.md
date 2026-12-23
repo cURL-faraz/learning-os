@@ -106,6 +106,10 @@ solution: |
 ```
 ~~~
 
+The header may also hold Obsidian's `tags` and `aliases`; the app ignores them.
+
+Every step in a lesson has its own title. The learner's place is saved by title, so the checker reports one that is there twice.
+
 A `los:question` block shares its schema with quizzes:
 
 ```yaml

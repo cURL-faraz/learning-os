@@ -1,0 +1,36 @@
+id: queue-flow
+title: How a queue moves
+goal: Items join at the back and leave from the front.
+source: made up for the tests
+
+grid:
+  - new   queue  served
+  - .     rule   .
+
+shapes:
+  new:
+    kind: input
+    title: New item
+    bullets: [waits its turn]
+  queue:
+    title: Queue
+    tiles: [back, middle, front]
+    follow: 3
+  rule:
+    kind: note
+    text: First in, first out!
+  served:
+    kind: result
+    title: Served
+
+arrows:
+  - { from: new, to: queue, label: joins }
+  - { from: queue, to: served, label: leaves }
+
+stages:
+  - title: An item joins
+    text: It goes to the back, behind everyone who came before it.
+    show: [queue, new]
+  - title: The front leaves
+    text: The item that has waited longest goes first.
+    show: [served, rule]

@@ -1,0 +1,17 @@
+import { expect, test } from "vitest";
+import { countCharacters, startOf } from "./limit";
+
+test("characters are counted as a reader sees them", () => {
+  expect(countCharacters("unbelievable")).toBe(12);
+  expect(countCharacters("👋🏽👨‍👩‍👧é")).toBe(3);
+});
+
+test("only the first 1,000 characters are cut", () => {
+  expect(startOf("a".repeat(1000))).toHaveLength(1000);
+  expect(startOf("a".repeat(1_000_000))).toHaveLength(1000);
+});
+
+test("the start of a long text never ends inside a character", () => {
+  expect(startOf(`a${"👋🏽".repeat(500)}`)).toBe(`a${"👋🏽".repeat(249)}`);
+  expect(startOf(`e${"\u0301".repeat(5000)}`)).toHaveLength(1000);
+});

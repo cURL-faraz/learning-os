@@ -1,14 +1,24 @@
 @import "tailwindcss";
 @import "./tokens.css";
+@import "./prose.css";
 
 @theme inline {
   --font-sans: var(--font-plex-sans), "Helvetica Neue", Arial, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, Menlo, monospace;
+
+  /* The next step slides in. Only the place changes, so text keeps its contrast. */
+  --animate-step-in: step-in 180ms ease-out;
+  @keyframes step-in {
+    from {
+      transform: translateX(16px);
+    }
+  }
 }
 
 @layer base {
   /* No choice made: follow the device. */
   :root {
+    --page: 64rem;
     color-scheme: light dark;
   }
   :root[data-theme="light"] {
@@ -16,6 +26,26 @@
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
+  }
+
+  /* A lesson puts a visual and its text side by side. */
+  :root:has([data-wide]) {
+    --page: 80rem;
+  }
+
+  /* The bar with Next stays at the bottom of a lesson. What gets the focus stops above it. */
+  :root:has([data-bar]) {
+    scroll-padding-bottom: 6rem;
+  }
+  :root:has([data-bar] [role="status"] > *) {
+    scroll-padding-bottom: 12rem;
+  }
+  :root:has([data-bar] [role="status"] > * + *) {
+    scroll-padding-bottom: 16rem;
+  }
+  /* The bar's own buttons always show, so the page need not move for them. */
+  [data-bar] * {
+    scroll-margin-bottom: -16rem;
   }
 
   body {
