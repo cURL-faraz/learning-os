@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Exercise, Lesson, Question } from "@/content";
 import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, type Db } from "@/db";
 import { judge, readResponse, type Answer } from "./answers";
-import { findStep, hasReachedEnd, placeIn, trailTo, type Place, type ShownStep } from "./place";
+import { goTo, hasReachedEnd, placeIn, trailTo, type Place, type ShownStep } from "./place";
 
 export type LessonStatus = "new" | "started" | "done";
 
@@ -61,18 +61,12 @@ export async function getLessonProgress(learnerId: string, lesson: Lesson): Prom
 }
 
 /**
- * The learner is now at this step. The first one makes the lesson started. A step that is no longer in
- * the lesson saves the closest place, and never counts as its end.
+ * Saves this step as the learner's place. The first one makes the lesson started. Only a step that was
+ * seen, and is still in the lesson, can count as its end.
  */
 export async function recordStep(learnerId: string, lesson: Lesson, shown: ShownStep): Promise<LessonProgress> {
-  const { step, isGone } = findStep(lesson, shown);
-  const trail = trailTo(lesson, step);
-  const isEnd = !isGone && step === lesson.steps.length - 1;
-  return record(learnerId, lesson, async (tx) => {
-    await tx
-      .update(lessonProgress)
-      .set({ trail, ...(isEnd && { endTrail: trail }) })
-      .where(rowOf(learnerId, lesson));
+  return record(learnerId, lesson, async (tx, savedTrail) => {
+    await tx.update(lessonProgress).set(goTo(lesson, shown, savedTrail)).where(rowOf(learnerId, lesson));
   });
 }
 
@@ -134,17 +128,22 @@ const rowOf = (learnerId: string, { id }: Lesson) =>
  * Saves one event and decides if the lesson is done with it. Touching the lesson's row first makes
  * events of one lesson wait for each other, so two at once cannot both miss that it is done.
  */
-async function record(learnerId: string, lesson: Lesson, save: (tx: Tx) => Promise<void>): Promise<LessonProgress> {
+async function record(
+  learnerId: string,
+  lesson: Lesson,
+  save: (tx: Tx, savedTrail: string[]) => Promise<void>,
+): Promise<LessonProgress> {
   const db = await getDb();
   return db.transaction(async (tx) => {
-    await tx
+    const [saved] = await tx
       .insert(lessonProgress)
       .values({ learnerId, lessonId: lesson.id, trail: trailTo(lesson, 0) })
       .onConflictDoUpdate({
         target: [lessonProgress.learnerId, lessonProgress.lessonId],
         set: { touchedAt: sql`now()` },
-      });
-    await save(tx);
+      })
+      .returning({ trail: lessonProgress.trail });
+    await save(tx, saved?.trail ?? []);
     const [row] = await tx.select().from(lessonProgress).where(rowOf(learnerId, lesson));
     const exercises = await readExercises(tx, learnerId, [lesson]);
     const isDone = [...exercises.keys()].every(isFinishedIn(exercises));

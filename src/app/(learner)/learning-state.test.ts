@@ -37,6 +37,16 @@ test.each<[string, VaultFiles | undefined, string]>([
   expect(await load(files)).toEqual({ kind });
 });
 
+test("a broken roadmap next to a good one is not hidden", async () => {
+  const files = { "Roadmaps/r.yaml": roadmap("a"), "Lessons/a/lesson.md": lesson("a") };
+  expect(await load(files)).toMatchObject({ input: { hasBrokenRoadmap: false } });
+  vi.resetModules();
+  // A missing lesson is a mistake too, but the roadmap can be read.
+  expect(await load({ "Roadmaps/r.yaml": roadmap("a", "gone") })).toMatchObject({ input: { hasBrokenRoadmap: false } });
+  vi.resetModules();
+  expect(await load({ ...files, "Roadmaps/s.yaml": "id: s" })).toMatchObject({ input: { hasBrokenRoadmap: true } });
+});
+
 test("a broken or missing lesson does not take the others with it", async () => {
   const state = await load({
     "Roadmaps/r.yaml": roadmap("good", "bad", "missing"),

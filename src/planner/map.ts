@@ -42,7 +42,7 @@ export interface MappedRoadmap {
   layers: MappedLayer[];
 }
 
-type Context = Omit<PlannerInput, "roadmaps">;
+type Context = Omit<PlannerInput, "roadmaps" | "hasBrokenRoadmap">;
 
 /** The nodes of a roadmap at this depth and every started one, each with its state. */
 export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {

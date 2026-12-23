@@ -22,9 +22,10 @@ export interface NoSession {
   kind: "nothing";
   /**
    * `job-ready-done`: only Deep lessons are left. `waiting`: everything that opens is done, and the rest
-   * is not ready. `broken`: the next lesson is written, but its file has a mistake.
+   * is not ready. `broken`: the next lesson is written, but its file has a mistake. `broken-roadmap`: a
+   * roadmap cannot be read, so nobody knows what is left.
    */
-  why: "all-done" | "job-ready-done" | "waiting" | "none-written" | "broken";
+  why: "all-done" | "job-ready-done" | "waiting" | "none-written" | "broken" | "broken-roadmap";
   /** Job-ready was asked for, and Deep has an open lesson. */
   hasDeep: boolean;
   reason: string;
@@ -137,6 +138,16 @@ function isNextBroken(roadmaps: MappedNode[][]): boolean {
   });
 }
 
+/** The broken lessons at this depth, each once, however many nodes point to it. */
+function brokenLessons(input: PlannerInput, depth: PlannerInput["depth"]): Set<string> {
+  const lessons = input.roadmaps.flatMap((roadmap) => {
+    const mapped = mapRoadmap(roadmap, { ...input, depth }).layers.flatMap(({ nodes }) => nodes);
+    const broken = new Set(mapped.filter(isBroken).map(({ id }) => id));
+    return roadmap.layers.flatMap(({ nodes }) => nodes).flatMap(({ id, lesson }) => broken.has(id) && lesson !== undefined ? lesson : []);
+  });
+  return new Set(lessons);
+}
+
 /** Why there is nothing to do at this depth. */
 function explain(input: PlannerInput): Pick<NoSession, "why" | "hasDeep" | "reason"> {
   const roadmaps = nodesOf(input);
@@ -145,18 +156,24 @@ function explain(input: PlannerInput): Pick<NoSession, "why" | "hasDeep" | "reas
   const all = withDeep.flat();
   const hasDeep = candidates(input, ["next", "open"], "deep").length > 0;
 
+  if (input.hasBrokenRoadmap) {
+    const reason = hasDeep
+      ? "A roadmap has a mistake in its file, but Deep has a lesson that opens."
+      : "A roadmap has a mistake in its file. There is no other lesson to start now.";
+    return { why: "broken-roadmap", hasDeep, reason };
+  }
   if (all.length && all.every(isDone)) {
     return { why: "all-done", hasDeep, reason: "Every lesson on your roadmap is done." };
   }
   if (shown.length && shown.every(isDone)) {
-    const rest = isNextBroken(withDeep)
-      ? "the next Deep one has a mistake in its file"
-      : "the rest of Deep is still coming";
-    return {
-      why: "job-ready-done",
-      hasDeep,
-      reason: `Every Job-ready lesson is done, and ${hasDeep ? "Deep has more" : rest}.`,
-    };
+    const rest = hasDeep
+      ? ", and Deep has more."
+      : isNextBroken(withDeep)
+        ? ", and the next Deep one has a mistake in its file."
+        : all.some(isBroken)
+          ? ". The rest of Deep is still coming or has a mistake in its file."
+          : ", and the rest of Deep is still coming.";
+    return { why: "job-ready-done", hasDeep, reason: `Every Job-ready lesson is done${rest}` };
   }
   if (isNextBroken(roadmaps)) {
     const reason = hasDeep
@@ -164,7 +181,8 @@ function explain(input: PlannerInput): Pick<NoSession, "why" | "hasDeep" | "reas
       : "The next lesson has a mistake in its file.";
     return { why: "broken", hasDeep, reason };
   }
-  const broken = shown.filter(isBroken).length;
+  // The sentences below are about Job-ready when Deep has a lesson, and else about every lesson.
+  const broken = brokenLessons(input, hasDeep ? input.depth : "deep").size;
   if (!(hasDeep ? shown : all).some(isDone)) {
     const reason = hasDeep
       ? `No Job-ready lesson ${broken ? "opens" : "is written"} yet, but Deep has one that opens.`

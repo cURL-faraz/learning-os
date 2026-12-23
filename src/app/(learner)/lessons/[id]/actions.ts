@@ -7,9 +7,9 @@ import { getLesson } from "@/content";
 import { recordStep } from "@/progress";
 
 const placeSchema = z.object({
-  lessonId: z.string(),
+  lessonId: z.string().max(300),
   /** The step as the open page shows it. The lesson may have been edited since. */
-  step: z.object({ index: z.int().min(0), title: z.string() }),
+  step: z.object({ index: z.int().min(0), title: z.string().max(2000), isSeen: z.boolean() }),
   /** The first save after a lesson was opened. */
   isOpening: z.boolean(),
 });

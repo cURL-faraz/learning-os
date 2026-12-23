@@ -23,6 +23,8 @@ export interface PlannedProgress {
 export interface PlannerInput {
   /** Earlier ones are looked at first. The vault gives them in the order of their file names. */
   roadmaps: readonly Roadmap[];
+  /** The vault has another roadmap, whose file cannot be read. */
+  hasBrokenRoadmap: boolean;
   depth: RoadmapNode["depth"];
   /** Every lesson that can be opened, by id. A node whose lesson is not here has a broken one. */
   lessons: ReadonlyMap<string, LessonOutline>;

@@ -279,6 +279,14 @@ test("exercise and question ids are unique in a lesson", () => {
   ]);
 });
 
+test("step titles are unique in a lesson, because the learner's place is saved by title", () => {
+  const { value, problems } = parse("## One\n\nText.\n\n## Two\n\nText.\n\n## One\n\nText.");
+  expect(value).toBeUndefined();
+  expect(problems).toMatchObject([
+    { line: headerLines + 9, message: 'The step title "One" is there twice.', fix: "Give every step its own title." },
+  ]);
+});
+
 test("a file without a header still reports its other problems", () => {
   expect(parseLesson("## Step\n\nText.\n\n# Oops", file).problems.map(({ line }) => line)).toEqual([1, 5]);
 });

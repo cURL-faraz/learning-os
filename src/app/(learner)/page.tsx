@@ -96,6 +96,7 @@ const nothing: Record<NoSession["why"], string> = {
   waiting: "You are up to date",
   "none-written": "No lesson is ready yet",
   broken: "The next lesson needs a fix",
+  "broken-roadmap": "A roadmap needs a fix",
 };
 
 function titleOf({ why, hasDeep }: NoSession): string {
@@ -104,13 +105,14 @@ function titleOf({ why, hasDeep }: NoSession): string {
 
 /** An open Deep lesson comes before anything else: it is the one thing that can be started. */
 function nextStep({ why, hasDeep }: NoSession): ReactNode {
-  if (!hasDeep) return why === "broken" ? vaultLink : <PrimaryLink href="/roadmap">See the roadmap</PrimaryLink>;
+  const isFixNeeded = why === "broken" || why === "broken-roadmap";
+  if (!hasDeep) return isFixNeeded ? vaultLink : <PrimaryLink href="/roadmap">See the roadmap</PrimaryLink>;
   return (
     <form action={pickDepth} className="flex flex-wrap items-center gap-6">
       <input type="hidden" name="depth" value="deep" />
       <PrimaryButton>Go on with Deep</PrimaryButton>
-      <Link href={why === "broken" ? "/roadmap#vault" : "/roadmap"} className="underline underline-offset-4">
-        {why === "broken" ? "See what to fix" : "See the roadmap"}
+      <Link href={isFixNeeded ? "/roadmap#vault" : "/roadmap"} className="underline underline-offset-4">
+        {isFixNeeded ? "See what to fix" : "See the roadmap"}
       </Link>
     </form>
   );

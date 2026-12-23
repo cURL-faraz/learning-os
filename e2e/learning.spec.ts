@@ -48,15 +48,70 @@ test("leaving a lesson and going back to it opens the step that was left", async
   await expect(page.getByText("Step 3 of 5")).toBeVisible();
 });
 
-test("a part session says in the lesson where it ends", async ({ page }) => {
-  await databaseQuery("insert into learner_choice (learner_id, minutes, minutes_day) select id, 10, current_date from learner");
+/** The practice path's lesson is done, so Today offers this one: 20 minutes a step. */
+const longLesson = {
+  "Lessons/sample-long/lesson.md":
+    "---\nid: sample-long\ntitle: A long sample\nsummary: S\ntimeBox: 60\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n## One\n\nText.\n\n## Two\n\nText.\n\n## Three\n\nText.\n",
+  "Roadmaps/sample-long-path.yaml": JSON.stringify({
+    id: "sample-long-path",
+    title: "Sample long path",
+    layers: [
+      {
+        id: "one",
+        title: "One",
+        nodes: [{ id: "long", title: "Long", lesson: "sample-long", depth: "job-ready", minutes: 60, difficulty: 1 }],
+      },
+    ],
+  }),
+};
+
+test("each part session goes on where the last one ended", async ({ page }) => {
+  await databaseQuery(
+    "insert into lesson_progress (learner_id, lesson_id, trail, done_at) select id, 'how-queues-work', '{a}', now() from learner",
+  );
+  const next = page.getByRole("button", { name: "Next" });
+  const isOver = page.getByText("This session ends here.");
+  await withVaultFiles(page, longLesson, async () => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "10 minutes" }).click();
+    await expect(page.getByText("20 minutes, step 1 of 3")).toBeVisible();
+    await start(page).click();
+    await expect(page.getByText("Step 1 of 3")).toBeVisible();
+    await expect(isOver).toHaveCount(0);
+    await next.click();
+    await expect(isOver).toBeVisible();
+    await page.getByRole("link", { name: "Go to Today" }).click();
+
+    await expect(page.getByText("20 minutes, step 2 of 3")).toBeVisible();
+    await resume(page).click();
+    await expect(page.getByText("Step 2 of 3")).toBeVisible();
+    await expect(isOver).toHaveCount(0);
+    await next.click();
+    await expect(page.getByText("Next time you start at step 3 of 3.")).toBeVisible();
+    await page.getByRole("link", { name: "Go to Today" }).click();
+
+    // The last step was saved as the place, but it still has to be read.
+    await expect(page.getByText("20 minutes, step 3 of 3")).toBeVisible();
+    await resume(page).click();
+    await expect(page.getByText("Step 3 of 3")).toBeVisible();
+    await page.getByRole("link", { name: "Today", exact: true }).click();
+    await expect(heading(page)).toHaveText("You are up to date");
+  });
+});
+
+test("at the end of a part session the learner can keep going", async ({ page }) => {
   await page.goto("/lessons/how-queues-work?until=2");
-  await expect(page.getByText("Step 1 of 5")).toBeVisible();
-  await expect(page.getByText("This session ends here.")).toHaveCount(0);
-  await page.getByRole("button", { name: "Next" }).click();
+  const next = page.getByRole("button", { name: "Next" });
+  await next.click();
+  await expect(page.getByText("Step 2 of 5")).toBeVisible();
+  await next.click();
   await expect(page.getByText("This session ends here.")).toBeVisible();
-  await page.getByRole("link", { name: "Go to Today" }).click();
-  await expect(resume(page)).toHaveAttribute("href", "/lessons/how-queues-work");
+  await page.getByRole("button", { name: "Keep going" }).click();
+  await expect(page.getByText("Step 3 of 5")).toBeVisible();
+  // It does not end a second time.
+  await page.getByRole("button", { name: "Previous" }).click();
+  await next.click();
+  await expect(page.getByText("Step 3 of 5")).toBeVisible();
 });
 
 test("when only the exercise is left, Today says so and opens it", async ({ page }) => {

@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import type { Lesson, Part } from "@/content";
 import { getDb, learner, questionAnswer } from "@/db";
+import { planSession } from "@/planner";
 import { stubEnv } from "../../tests/support/env";
 import {
   chooseDepth,
@@ -59,8 +60,8 @@ function lesson(titles: string[], core: Part[] = [], id = "l"): Lesson {
 const record = async (now: Lesson) => (await getProgress(me, [now])).get(now.id);
 const status = async (id = "l") => (await getProgress(me, [])).get(id)?.status;
 /** The learner is at this step of the lesson as it is now. */
-const recordStep = (learnerId: string, now: Lesson, index: number) =>
-  recordStepAt(learnerId, now, { index, title: now.steps[index]?.title ?? "" });
+const recordStep = (learnerId: string, now: Lesson, index: number, isSeen = true) =>
+  recordStepAt(learnerId, now, { index, title: now.steps[index]?.title ?? "", isSeen });
 const withExercises = (titles: string[], exercises: Record<number, string>): Lesson => {
   const plain = lesson(titles);
   return {
@@ -84,10 +85,10 @@ test("going back saves the earlier step, and a done lesson stays done", async ()
   await recordStep(me, plain, 1);
   expect(await recordStep(me, plain, 0)).toMatchObject({ status: "started", step: 0 });
   await recordStep(me, plain, 2);
-  expect(await recordStep(me, plain, 1)).toMatchObject({ status: "done", step: 1 });
+  expect(await recordStep(me, plain, 1)).toMatchObject({ status: "done", step: 0 });
 });
 
-test("a done lesson that was left at its end opens at the beginning", async () => {
+test("a done lesson opens at the beginning", async () => {
   const plain = lesson(["a", "b"]);
   await recordStep(me, plain, 1);
   expect((await getLessonProgress(me, plain)).step).toBe(0);
@@ -149,7 +150,6 @@ test.each([
   ["steps reordered", ["c", "a", "b", "d"], 0],
   ["everything rewritten", ["p", "q", "r", "s"], 2],
   ["everything rewritten and shorter", ["p"], 0],
-  ["another step with the same title before", ["c", "a", "b", "c", "d"], 3],
 ])("a saved place survives an edit: %s", async (_, titles, step) => {
   await recordStep(me, lesson(["a", "b", "c", "d"]), 2);
   const edited = lesson(titles);
@@ -163,14 +163,64 @@ test.each([
   ["the step itself removed", ["a", "b", "d", "e"], 2],
 ])("a step saved from a lesson that was open during an edit: %s", async (_, titles, step) => {
   const now = lesson(titles);
-  await recordStepAt(me, now, { index: 2, title: "c" });
+  await recordStepAt(me, now, { index: 2, title: "c", isSeen: true });
   expect(await record(now)).toMatchObject({ status: "started", step });
 });
 
 test("a lesson that got shorter while it was open saves its last step, and is not done by that", async () => {
   const now = lesson(["a", "b"]);
-  expect(await recordStepAt(me, now, { index: 4, title: "e" })).toMatchObject({ status: "started", step: 1 });
+  expect(await recordStepAt(me, now, { index: 4, title: "e", isSeen: true })).toMatchObject({ status: "started", step: 1 });
   expect(await recordStep(me, now, 1)).toMatchObject({ status: "done" });
+});
+
+test("a renamed step that is saved from an open lesson never moves the place back", async () => {
+  await recordStep(me, lesson(["a", "b", "c", "d"]), 1);
+  const now = lesson(["n1", "n2", "a", "b", "C", "d"]);
+  expect(await recordStepAt(me, now, { index: 2, title: "c", isSeen: true })).toMatchObject({ step: 3 });
+  // Going back to a step that is still there does.
+  expect(await recordStepAt(me, now, { index: 0, title: "a", isSeen: true })).toMatchObject({ step: 2 });
+});
+
+test("a last step that is only the next place is not the end, whatever happens after", async () => {
+  const hard = withExercises(["a", "b"], { 0: "x" });
+  await recordStep(me, hard, 0);
+  expect(await recordStep(me, hard, 1, false)).toMatchObject({ status: "started", step: 1, exercisesLeft: 0 });
+  expect(await recordAttempt(me, hard, "x", { passed: true, durationMs: 1 })).toMatchObject({ status: "started", step: 1 });
+  expect(await recordStep(me, hard, 1)).toMatchObject({ status: "done" });
+});
+
+test("part sessions in a row go through the whole lesson", async () => {
+  const long = { ...lesson(["a", "b", "c", "d"]), timeBox: 80 };
+  const node = { id: "n", title: "N", lesson: long.id, depth: "job-ready" as const, minutes: 80, difficulty: 1, requires: [] };
+  const played: unknown[] = [];
+  while (played.length < 5) {
+    const session = planSession(10, {
+      roadmaps: [{ id: "r", title: "R", layers: [{ id: "l", title: "L", nodes: [node] }] }],
+      hasBrokenRoadmap: false,
+      depth: "job-ready",
+      lessons: new Map([[long.id, { title: long.title, timeBox: long.timeBox, steps: long.steps.length }]]),
+      progress: await getProgress(me, [long]),
+    });
+    if (session.kind === "nothing") break;
+    const { from, to } = session.steps;
+    for (let step = from; step <= to; step++) await recordStep(me, long, step - 1);
+    if (session.isPart) await recordStep(me, long, to, false);
+    played.push([from, to, session.isPart, await status()]);
+  }
+  expect(played).toEqual([
+    [1, 1, true, "started"],
+    [2, 2, true, "started"],
+    [3, 3, true, "started"],
+    [4, 4, false, "done"],
+  ]);
+});
+
+test("a lesson finished by its last exercise opens at the beginning", async () => {
+  const hard = withExercises(["a", "b", "c"], { 1: "x" });
+  await recordStep(me, hard, 2);
+  await recordStep(me, hard, 1);
+  expect(await recordAttempt(me, hard, "x", { passed: true, durationMs: 1 })).toMatchObject({ status: "done", step: 0 });
+  expect(await record(hard)).toMatchObject({ status: "done", step: 0 });
 });
 
 test("when only exercises are left, the place is the first unfinished one", async () => {

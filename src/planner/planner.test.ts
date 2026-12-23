@@ -28,6 +28,7 @@ function input(
 ): PlannerInput {
   return {
     roadmaps: [roadmap(specs)],
+    hasBrokenRoadmap: false,
     depth: "job-ready",
     lessons: new Map(
       Object.entries(lessons).map(([id, [timeBox, steps]]) => [id, { title: `Lesson ${id}`, timeBox, steps }]),
@@ -212,6 +213,46 @@ test.each<[string, PlannerInput, object]>([
     "the next Job-ready lesson is broken, Deep is open",
     input([{ id: "a" }, { id: "b" }, { id: "c", ...deep }], { a: [10, 5], c: [10, 5] }, { a: "done" }),
     { why: "broken", hasDeep: true, reason: "The next Job-ready lesson has a mistake in its file, but Deep has one that opens." },
+  ],
+  [
+    "Job-ready written so far is done, and a Deep one is broken",
+    input([{ id: "a" }, { id: "b", ...coming }, { id: "c", ...deep }], { a: [10, 5] }, { a: "done" }),
+    { why: "waiting", hasDeep: false, reason: "Every lesson that opens is done, and one more has a mistake in its file." },
+  ],
+  [
+    "no lesson opens, and a Deep one is broken",
+    input([{ id: "a", ...coming }, { id: "b", ...deep }], {}),
+    { why: "none-written", reason: "The first lessons are still coming, and a later one has a mistake in its file." },
+  ],
+  [
+    "a broken lesson shared by two roadmaps is one",
+    input([], { a: [10, 5] }, { a: "done" }, {
+      roadmaps: ["one", "two"].map((id) => roadmap([{ id: "a" }, { id: `${id}-b`, ...coming }, { id: `${id}-c`, lesson: "c" }], id)),
+    }),
+    { why: "waiting", reason: "Every lesson that opens is done, and one more has a mistake in its file." },
+  ],
+  [
+    "two broken lessons",
+    input([{ id: "a" }, { id: "b", ...coming }, { id: "c" }, { id: "d" }], { a: [10, 5] }, { a: "done" }),
+    { why: "waiting", reason: "Every lesson that opens is done, and 2 more have mistakes in their files." },
+  ],
+  [
+    "Job-ready done, Deep first coming and then broken",
+    input([{ id: "a" }, { id: "b", ...deep, ...coming }, { id: "c", ...deep }], { a: [10, 5] }, { a: "done" }),
+    {
+      why: "job-ready-done",
+      reason: "Every Job-ready lesson is done. The rest of Deep is still coming or has a mistake in its file.",
+    },
+  ],
+  [
+    "everything done, but a roadmap cannot be read",
+    input([{ id: "a" }], { a: [10, 5] }, { a: "done" }, { hasBrokenRoadmap: true }),
+    { why: "broken-roadmap", hasDeep: false, reason: "A roadmap has a mistake in its file. There is no other lesson to start now." },
+  ],
+  [
+    "Job-ready done, Deep open, but a roadmap cannot be read",
+    input([{ id: "a" }, { id: "b", ...deep }], { a: [10, 5], b: [10, 5] }, { a: "done" }, { hasBrokenRoadmap: true }),
+    { why: "broken-roadmap", hasDeep: true, reason: "A roadmap has a mistake in its file, but Deep has a lesson that opens." },
   ],
   ["the only lesson is broken", input([{ id: "a" }], {}), { why: "broken" }],
   ["no lesson is written", input([{ id: "a", ...coming }], {}), { why: "none-written", reason: "No lesson is written yet." }],

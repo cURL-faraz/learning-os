@@ -19,9 +19,12 @@ export interface NoRoadmap {
 /** Everything Today and Roadmap are made from. */
 export async function getLearningState(learnerId: string): Promise<LearningState | NoRoadmap> {
   let roadmaps: Roadmap[];
+  let hasBrokenRoadmap: boolean;
   try {
     roadmaps = await getRoadmaps();
-    if (!roadmaps.length) return { kind: (await getContentStatus()) ? "no-roadmap" : "no-vault" };
+    const status = await getContentStatus();
+    if (!roadmaps.length) return { kind: status ? "no-roadmap" : "no-vault" };
+    hasBrokenRoadmap = status?.hasBrokenRoadmap ?? false;
   } catch (error) {
     if (error instanceof ContentError) return { kind: "broken-roadmap" };
     if (error instanceof ContentSourceError) return { kind: "unreadable-vault" };
@@ -35,7 +38,8 @@ export async function getLearningState(learnerId: string): Promise<LearningState
   const outlines = new Map(
     [...lessons].map(([id, { title, timeBox, steps }]) => [id, { title, timeBox, steps: steps.length }]),
   );
-  return { kind: "ready", choices, lessons, input: { roadmaps, depth: choices.depth, lessons: outlines, progress } };
+  const input = { roadmaps, hasBrokenRoadmap, depth: choices.depth, lessons: outlines, progress };
+  return { kind: "ready", choices, lessons, input };
 }
 
 async function readLessons(roadmaps: readonly Roadmap[]): Promise<Map<string, Lesson>> {

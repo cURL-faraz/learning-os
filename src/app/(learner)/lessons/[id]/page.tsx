@@ -18,17 +18,16 @@ export default async function LessonPage({ params, searchParams }: {
 }) {
   const learner = await requireLearner();
   const lesson = await readLesson((await params).id);
-  if (!lesson) {
+  if (typeof lesson === "string") {
+    const { title, text, link } = unopened[lesson];
     return (
       <>
-        <h1>This lesson can’t be opened</h1>
-        <p className="text-muted mt-5 mb-8 max-w-[46ch] text-xl leading-normal">
-          Its file in the vault needs a fix. Your progress is safe.
-        </p>
+        <h1>{title}</h1>
+        <p className="text-muted mt-5 mb-8 max-w-[46ch] text-xl leading-normal">{text}</p>
         <div className="flex flex-wrap items-center gap-6">
           <PrimaryLink href="/">Go to Today</PrimaryLink>
           <Link href="/roadmap#vault" className="underline underline-offset-4">
-            See what to fix
+            {link}
           </Link>
         </div>
       </>
@@ -49,12 +48,26 @@ export default async function LessonPage({ params, searchParams }: {
   );
 }
 
-/** Undefined when there is one but it cannot be read. */
+const unopened = {
+  "broken-lesson": {
+    title: "This lesson can’t be opened",
+    text: "Its file in the vault needs a fix. Your progress is safe.",
+    link: "See what to fix",
+  },
+  "unreadable-vault": {
+    title: "The vault could not be read",
+    text: "Your progress is safe. Reading it again often helps.",
+    link: "See what to do",
+  },
+};
+
+/** The lesson, or why it cannot be opened. */
 async function readLesson(id: string) {
   try {
     return (await getLesson(id)) ?? notFound();
   } catch (error) {
-    if (error instanceof ContentError || error instanceof ContentSourceError) return undefined;
+    if (error instanceof ContentError) return "broken-lesson";
+    if (error instanceof ContentSourceError) return "unreadable-vault";
     throw error;
   }
 }
