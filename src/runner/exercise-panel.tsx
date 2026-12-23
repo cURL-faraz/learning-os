@@ -37,7 +37,8 @@ interface Props {
 /**
  * One exercise: read, write, run the tests, see what to fix. Python (about 6 MB) starts loading when
  * the panel is mounted, so mount it when the learner gets to the exercise. Give it `key={exercise.id}`
- * if one exercise can replace another. Side by side, a line of 80 characters fits the editor and the solution.
+ * if one exercise can replace another. Side by side, a line of 80 characters fits the editor and the solution,
+ * also where the browser rounds each letter up to a whole pixel, as Chromium on Linux does.
  */
 export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinished = false, timeLimitMs = 10_000 }: Props) {
   const { title, prompt, tests, hints, solution } = exercise;
@@ -134,7 +135,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinishe
 
   return (
     <section aria-label={`Exercise: ${title}`} className="@container">
-      <div className="grid grid-cols-1 gap-x-10 gap-y-6 @6xl:grid-cols-[minmax(0,1fr)_52rem] @6xl:grid-rows-[auto_auto_1fr]">
+      <div className="grid grid-cols-1 gap-x-10 gap-y-6 @6xl:grid-cols-[minmax(0,1fr)_54rem] @6xl:grid-rows-[auto_auto_1fr]">
         <div className="max-w-[42rem] min-w-0">
           <h2 className="text-2xl font-semibold tracking-tight">{title}</h2>
           <div className="mt-3 grid gap-3">
