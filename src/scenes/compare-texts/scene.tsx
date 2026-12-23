@@ -133,7 +133,7 @@ function ComparedText({ label, text, cut, share, onChange }: ComparedTextProps) 
         </p>
       </div>
       <div aria-hidden="true" className="bg-line mt-1 h-2 overflow-hidden rounded-full">
-        <div className="bg-piece-1-side h-full rounded-full transition-[width] duration-300 ease-out" style={{ width: `${share * 100}%` }} />
+        <div className="bg-focus h-full rounded-full transition-[width] duration-300 ease-out" style={{ width: `${share * 100}%` }} />
       </div>
       <TextArea id={id} text={text} onChange={onChange} describedBy={`${id}-count`} />
     </>

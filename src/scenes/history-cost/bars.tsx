@@ -11,8 +11,8 @@ interface Props {
   top: number;
 }
 
-const again = "bg-piece-1 border-piece-1-side border";
-const fresh = "bg-piece-1-side";
+const again = "bg-piece-1 border-edge border";
+const fresh = "bg-focus";
 const without = "border-edge border border-dashed";
 const columns = "grid grid-cols-20 gap-x-0.5 sm:gap-x-1";
 
