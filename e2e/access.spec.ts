@@ -1,8 +1,8 @@
-import { discoverEntries, publicFiles } from "../tests/support/routes";
+import { discoverEntries, publicExports } from "../tests/support/routes";
 import { expect, learnerTest, test } from "./support/test";
 
 for (const { file, kind, url } of discoverEntries("src")) {
-  if (publicFiles.includes(file) || kind === "actions") continue;
+  if (file in publicExports || kind === "actions") continue;
 
   test(`${file} refuses an anonymous request`, async ({ request }) => {
     if (kind === "screen") {

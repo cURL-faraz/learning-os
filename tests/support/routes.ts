@@ -1,4 +1,4 @@
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 export interface Entry {
@@ -12,7 +12,7 @@ export interface Entry {
 // Everything Next may call to answer a request. Loading, error and not-found files hold no data.
 const screens =
   /^(page|layout|template|default|sitemap|robots|manifest|icon\d*|apple-icon\d*|opengraph-image\d*|twitter-image\d*)\.[jt]sx?$/;
-const api = /^route\.[jt]s$/;
+const api = /^route\.[jt]sx?$/;
 
 /** Finds pages, layouts, API routes and server actions on disk, so a new one cannot be missed. */
 export function discoverEntries(root: string): Entry[] {
@@ -38,11 +38,19 @@ function addressOf(file: string): string {
   return `/${parts.join("/")}`;
 }
 
-/** What an anonymous visitor may reach. Adding a line here is a decision to make something public. */
-export const publicFiles = [
-  "src/app/layout.tsx",
-  "src/app/login/page.tsx",
-  "src/app/login/refused/page.tsx",
-  "src/app/api/auth/callback/github/route.ts",
-  "src/auth/actions.ts",
-];
+/** Folders Next would also serve from, but `discoverEntries("src")` does not understand. */
+export function uncheckedFolders(root: string): string[] {
+  return ["app", "pages", "src/pages"].filter((folder) => existsSync(path.join(root, folder)));
+}
+
+/**
+ * What an anonymous visitor may reach, by file and export name.
+ * Adding a name here is a decision to make something public.
+ */
+export const publicExports: Record<string, string[]> = {
+  "src/app/layout.tsx": ["default"],
+  "src/app/login/page.tsx": ["default"],
+  "src/app/login/refused/page.tsx": ["default"],
+  "src/app/api/auth/callback/github/route.ts": ["GET"],
+  "src/auth/actions.ts": ["logIn", "logOut"],
+};

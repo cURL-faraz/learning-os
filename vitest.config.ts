@@ -13,6 +13,9 @@ export default defineConfig({
     environment: "node",
     unstubEnvs: true,
     restoreMocks: true,
+    // The first test to load Better Auth and start PGlite takes about 7 s on a cold CI runner.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     // Better Auth loads next/headers itself; inlining lets tests supply the request.
     server: { deps: { inline: [/better-auth/] } },
   },
