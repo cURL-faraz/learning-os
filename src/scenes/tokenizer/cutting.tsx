@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { count } from "@/words";
 import { pieceColours } from "../kit";
 import { Control } from "./control";
@@ -22,31 +22,37 @@ interface Props {
   /** Tokens before this piece, so that blocks keep the colours they have in the whole text. */
   before: number;
   tokenizer: Tokenizer;
+  /** This is what the scene is for, so what to press comes first and is on the screen at once. */
+  isMain: boolean;
 }
 
 /** Shows how the tokenizer cuts one piece, merge by merge. */
-export function Cutting({ piece, isOnlyPiece, before, tokenizer }: Props & { isOnlyPiece: boolean }) {
+export function Cutting({ piece, isOnlyPiece, before, tokenizer, isMain }: Props & { isOnlyPiece: boolean }) {
   const bytes = new TextEncoder().encode(piece);
   const byteCount = bytes.length;
   const looks = lookOf([bytes])[0] ?? [];
+  const canStep = byteCount > 1 && byteCount <= mostBytes;
+  const title = (
+    <p dir={isRightToLeft(piece) ? "rtl" : "ltr"} className="text-xl font-medium">
+      <span className="sr-only">Piece: {nameOf(looks)}</span>
+      <TokenLook looks={looks} />
+    </p>
+  );
   return (
     <>
-      <p dir={isRightToLeft(piece) ? "rtl" : "ltr"} className="text-xl font-medium">
-        <span className="sr-only">Piece: {nameOf(looks)}</span>
-        <TokenLook looks={looks} />
-      </p>
+      {!(isMain && canStep) && title}
       {byteCount > mostBytes ? (
         <p>This piece is too long to show step by step. {isOnlyPiece ? "Type" : "Pick"} a shorter one.</p>
       ) : byteCount === 1 ? (
         <p>This piece is a single byte, so there is nothing to join.</p>
       ) : (
-        <Steps piece={piece} byteCount={byteCount} before={before} tokenizer={tokenizer} />
+        <Steps piece={piece} byteCount={byteCount} before={before} tokenizer={tokenizer} isMain={isMain} title={title} />
       )}
     </>
   );
 }
 
-function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: number }) {
+function Steps({ piece, byteCount, before, tokenizer, isMain, title }: Props & { byteCount: number; title: ReactNode }) {
   const [at, setAt] = useState(0);
   const [isBack, setIsBack] = useState(false);
   const steps = useMemo(() => tokenizer.steps(piece), [tokenizer, piece]);
@@ -59,38 +65,50 @@ function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: num
   const name = (index: number) => nameOf(parts[index]?.looks ?? []);
   const next = steps[at + 1]?.joined;
 
+  const stage = (
+    <Stage
+      parts={parts}
+      byteCount={byteCount}
+      isRightToLeft={isRightToLeft(piece)}
+      joined={step.joined}
+      next={next}
+      isBack={isBack}
+      label={`${count(parts.length, "block")}: ${parts.map((_, i) => name(i)).join("; ")}`}
+    />
+  );
+  const controls = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Control
+        isOff={at === 0}
+        onPress={() => {
+          setAt(at - 1);
+          setIsBack(true);
+        }}
+      >
+        Previous merge
+      </Control>
+      <Control
+        isOff={at === last}
+        onPress={() => {
+          setAt(at + 1);
+          setIsBack(false);
+        }}
+      >
+        Next merge
+      </Control>
+    </div>
+  );
+
   return (
     <>
-      <p className="text-muted max-w-[60ch]">Neighbours join, two at a time. Of all pairs that are tokens, the one with the lowest id goes first.</p>
-      <Stage
-        parts={parts}
-        byteCount={byteCount}
-        isRightToLeft={isRightToLeft(piece)}
-        joined={step.joined}
-        next={next}
-        isBack={isBack}
-        label={`${count(parts.length, "block")}: ${parts.map((_, i) => name(i)).join("; ")}`}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Control
-          isOff={at === 0}
-          onPress={() => {
-            setAt(at - 1);
-            setIsBack(true);
-          }}
-        >
-          Previous merge
-        </Control>
-        <Control
-          isOff={at === last}
-          onPress={() => {
-            setAt(at + 1);
-            setIsBack(false);
-          }}
-        >
-          Next merge
-        </Control>
-      </div>
+      {/* However long the words above the scene are, the buttons stay on a phone's screen. */}
+      {isMain && controls}
+      {isMain && title}
+      <p className="text-muted max-w-[60ch]">
+        {isMain ? "Press Next merge to join two neighbours" : "Neighbours join, two at a time"}. Of all pairs that are tokens, the one with the lowest id goes first.
+      </p>
+      {stage}
+      {!isMain && controls}
       <div aria-live="polite" className="min-h-[4.7em] max-w-[60ch]">
         <p className="text-muted text-sm">
           {at} of {count(last, "merge")}

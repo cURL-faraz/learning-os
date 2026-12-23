@@ -52,4 +52,6 @@ export {
   type SceneTypes,
   type Source,
   type Step,
+  type TokenizerGoal,
+  type TokenizerGuess,
 } from "./schemas";

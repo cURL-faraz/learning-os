@@ -86,10 +86,59 @@ export const sceneSchema = z.strictObject({
 });
 export type Scene = z.infer<typeof sceneSchema>;
 
+/** The tokenizer scene cuts no more than this many UTF-16 units of a text; its own test compares the two. */
+const longestCut = 1000;
+
+const tokenizerGoalSchema = z
+  .strictObject({
+    /** Reached by exactly this text. */
+    text: z.string().min(1).max(longestCut).optional(),
+    /** Reached by any other text than the first with this many tokens. */
+    tokens: z.int().min(1).optional(),
+    /** Shown after "Yes: 1 token". */
+    message: line,
+    /** Shown when only the spaces are not right yet. */
+    spaceHint: line.optional(),
+  })
+  .superRefine(({ text, tokens }, ctx) => {
+    const report = (message: string, fix: string) => { ctx.addIssue({ code: "custom", message, params: { fix } }); };
+    if (text === undefined && tokens === undefined) report("The goal has nothing to reach.", 'Add "text:" with the text to reach, or "tokens:" with a number of tokens.');
+    if (text !== undefined && tokens !== undefined) report("The goal has both a text and a token count.", 'Keep one of "text:" and "tokens:".');
+  });
+export type TokenizerGoal = z.infer<typeof tokenizerGoalSchema>;
+
+const tokenizerGuessSchema = z.strictObject({
+  label: line,
+  text: z.string().min(1).max(longestCut),
+  /** Shown beside the real count, which comes from the tokenizer. */
+  explanation: line.optional(),
+});
+export type TokenizerGuess = z.infer<typeof tokenizerGuessSchema>;
+
+const tokenizerSchema = z
+  .strictObject({
+    /** What the learner starts with. */
+    text: z.string(),
+    goal: tokenizerGoalSchema.optional(),
+    /** Opens on the merges instead of the tokens. */
+    view: z.literal("merges").optional(),
+    guesses: z.array(tokenizerGuessSchema).min(1).optional(),
+  })
+  .superRefine(({ text, goal, view, guesses }, ctx) => {
+    if ([goal, view, guesses].filter((prop) => prop !== undefined).length > 1) {
+      const message = 'This scene has more than one of "goal", "view" and "guesses".';
+      ctx.addIssue({ code: "custom", message, params: { fix: "Keep one, and give the others their own step." } });
+    }
+    if (goal?.text === text) {
+      const message = "The goal is the same as the text the learner starts with.";
+      ctx.addIssue({ code: "custom", path: ["goal", "text"], message, params: { fix: "Change one of the two." } });
+    }
+  });
+
 export type SceneTypes = Readonly<Record<string, z.ZodType>>;
 /** Every scene type an author may use, with the schema of its props. `src/scenes` must draw each one, or it does not compile. */
 export const knownScenes = {
-  tokenizer: z.strictObject({ text: z.string() }),
+  tokenizer: tokenizerSchema,
 } satisfies SceneTypes;
 /** The props of every known scene, by type. */
 export type SceneProps = { [Type in keyof typeof knownScenes]: z.infer<(typeof knownScenes)[Type]> };
