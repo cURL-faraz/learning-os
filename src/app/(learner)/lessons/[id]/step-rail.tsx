@@ -50,7 +50,7 @@ export function StepRail({ titles, step, isDone, onPick }: Props) {
                 }}
                 className="hover:bg-paper aria-[current=step]:bg-paper flex min-h-11 w-full cursor-pointer items-baseline gap-3 rounded-lg px-3 py-2 text-left aria-[current=step]:font-semibold"
               >
-                <span className="text-muted w-5 shrink-0 text-right tabular-nums">{index + 1}</span>
+                <span className="text-muted min-w-6 shrink-0 text-right whitespace-nowrap tabular-nums">{index + 1}</span>
                 <span dir="auto">{title}</span>
               </button>
             </li>

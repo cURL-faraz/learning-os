@@ -267,8 +267,72 @@ learnerTest("if Python cannot be loaded the panel says so, and running again tri
   await expect(outcome(page)).toContainText("All 3 tests pass");
 });
 
+learnerTest("the tests cannot be run before Python is ready, and the panel says so", async ({ page }) => {
+  const { promise: released, resolve: release } = Promise.withResolvers<undefined>();
+  await page.route("**/runner/frame.html", async (route) => {
+    await released;
+    await route.continue();
+  });
+  await page.goto(url);
+  await expect(page.getByText("Starting Python")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("run the tests once Python is ready")).toBeVisible();
+  // Nobody knows how long starting takes, so there is no bar, and least of all a full one.
+  await expect(page.getByRole("progressbar")).toHaveCount(0);
+  await expect(runButton(page)).toBeDisabled();
+  await expect(runButton(page)).toHaveAccessibleDescription(/once Python is ready/);
+
+  await write(page, right);
+  await editor(page).press("ControlOrMeta+Enter");
+  await expect(outcome(page)).toHaveText("Python is not ready yet, so the tests did not run.");
+  await runButton(page).click({ force: true });
+  await expect(runButton(page)).toBeVisible();
+
+  release(undefined);
+  await expect(runButton(page)).toBeEnabled({ timeout: 30_000 });
+  // What was pressed too early is not kept.
+  await expect(outcome(page)).toBeEmpty();
+  await expect(events(page)).toHaveCount(0);
+  await editor(page).press("ControlOrMeta+Enter");
+  await expect(outcome(page)).toContainText("All 3 tests pass");
+});
+
+for (const [name, address, wait] of [
+  ["a download that stands still", "**/*.wasm", "Getting Python ready"],
+  ["a sandbox that never opens", "**/runner/frame.html", "Starting Python"],
+] as const) {
+  learnerTest(`${name} ends in a message, and running again tries again`, async ({ page }) => {
+    await page.clock.install();
+    await page.route(address, () => undefined);
+    await page.goto(url);
+    await expect(page.getByText(wait)).toBeVisible();
+    // The other files are here.
+    await page.waitForLoadState("load");
+    await page.waitForTimeout(1_000);
+    await page.clock.runFor(61_000);
+    await expect(outcome(page)).toContainText("Python could not be loaded");
+    await expect(page.getByRole("progressbar")).toHaveCount(0);
+    await expect(runButton(page)).toBeEnabled();
+    await page.unroute(address);
+    await runCode(page, right);
+    await expect(outcome(page)).toContainText("All 3 tests pass", { timeout: 20_000 });
+  });
+}
+
+for (const [name, address, answer] of [
+  ["a sandbox that is not the sandbox", "**/runner/frame.html", { contentType: "text/html", body: "<p>Offline</p>" }],
+  ["a damaged file", "**/*.wasm", { contentType: "application/wasm", body: "damaged" }],
+] as const) {
+  learnerTest(`${name} is noticed without a long wait`, async ({ page }) => {
+    await page.route(address, (route) => route.fulfill(answer));
+    await page.goto(url);
+    await expect(outcome(page)).toContainText("Python could not be loaded", { timeout: 25_000 });
+    await expect(runButton(page)).toBeEnabled();
+  });
+}
+
 learnerTest("the editor works by keyboard alone, and Escape then Tab leaves it", async ({ page }) => {
   await page.goto(url);
+  await expect(runButton(page)).toBeEnabled({ timeout: 30_000 });
   await editor(page).focus();
   await page.keyboard.press("ControlOrMeta+A");
   const secondLine = () => page.locator(".cm-line").nth(1).evaluate((line) => line.textContent);

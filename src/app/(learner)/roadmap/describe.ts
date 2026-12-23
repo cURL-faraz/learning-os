@@ -52,7 +52,7 @@ function statusOf({ state, minutes, neededFirst }: MappedNode): string {
     case "open":
       return `Open, ${minutes} min`;
     case "locked":
-      return neededFirst ? `After ${neededFirst.title}` : "Needs something first";
+      return neededFirst ? `After “${neededFirst.title}”` : "Needs something first";
     case "coming":
       return "Coming";
     case "broken":

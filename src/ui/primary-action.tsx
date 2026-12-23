@@ -16,15 +16,18 @@ interface ButtonProps {
   isQuiet?: boolean;
   /** Still reachable, so focus stays, but shows that it waits. */
   isOff?: boolean;
+  /** The id of the text that says why it is off. */
+  describedBy?: string | undefined;
 }
 
 /** Submits its form, unless it is given something else to do. */
-export function PrimaryButton({ ref, children, onClick, isQuiet = false, isOff = false }: ButtonProps) {
+export function PrimaryButton({ ref, children, onClick, isQuiet = false, isOff = false, describedBy }: ButtonProps) {
   return (
     <button
       ref={ref}
       type={onClick ? "button" : "submit"}
       aria-disabled={isOff || undefined}
+      aria-describedby={describedBy}
       onClick={onClick}
       className={`aria-disabled:cursor-default aria-disabled:opacity-60 ${isQuiet ? quietLook : look} ${normal}`}
     >

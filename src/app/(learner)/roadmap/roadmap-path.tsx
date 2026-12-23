@@ -16,7 +16,10 @@ const buttonId = (id: string) => `node-${id}`;
 export function RoadmapPath({ layers, hereId }: { layers: ShownLayer[]; hereId: string | null }) {
   const nodes = layers.flatMap((layer) => layer.nodes);
   const here = nodes.find(({ id }) => id === hereId);
-  const [chosenId, setChosenId] = useState(hereId);
+  /** Null until the learner chooses one. It is kept while another depth leaves it out. */
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  /** Each layer that was opened or folded, so that another depth leaves it as it was. */
+  const [folds, setFolds] = useState<Readonly<Record<string, boolean>>>({});
   const chosen = nodes.find(({ id }) => id === chosenId) ?? here ?? nodes.at(-1);
   const panel = useRef<HTMLElement>(null);
   const sheet = useRef<HTMLDialogElement>(null);
@@ -65,7 +68,8 @@ export function RoadmapPath({ layers, hereId }: { layers: ShownLayer[]; hereId: 
             isFirst={index === 0}
             isLast={index === layers.length - 1}
             isAfterDone={layers[index - 1]?.isDone ?? false}
-            isOpen={layers.some(({ isHere }) => isHere) ? layer.isHere : index === layers.length - 1}
+            isOpen={folds[layer.id] ?? (layers.some(({ isHere }) => isHere) ? layer.isHere : index === layers.length - 1)}
+            onToggle={(isOpen) => { setFolds((all) => ({ ...all, [layer.id]: isOpen })); }}
             hereId={hereId}
             chosenId={chosen?.id}
             onChoose={choose}
@@ -156,12 +160,14 @@ interface LayerProps {
   /** The layer before it is done, so the path up to here is walked. */
   isAfterDone: boolean;
   isOpen: boolean;
+  /** The browser opens and folds it; this tells of it afterwards. */
+  onToggle: (isOpen: boolean) => void;
   hereId: string | null;
   chosenId: string | undefined;
   onChoose: (id: string) => void;
 }
 
-function LayerOnPath({ layer, isFirst, isLast, isAfterDone, isOpen, hereId, chosenId, onChoose }: LayerProps) {
+function LayerOnPath({ layer, isFirst, isLast, isAfterDone, isOpen, onToggle, hereId, chosenId, onChoose }: LayerProps) {
   const { title, progress, isDone, isHere, nodes } = layer;
   const { entry, nodes: places } = shapeOf(nodes.length);
   /** The path up to this node, or out of the layer. */
@@ -172,7 +178,7 @@ function LayerOnPath({ layer, isFirst, isLast, isAfterDone, isOpen, hereId, chos
   };
   return (
     <li>
-      <details open={isOpen} className="group/layer">
+      <details open={isOpen} onToggle={(event) => { onToggle(event.currentTarget.open); }} className="group/layer">
         <summary className="hover:bg-surface relative flex cursor-pointer list-none items-center rounded-xl pr-3 transition-colors [&::-webkit-details-marker]:hidden">
           {!isFirst && <Straight look={isAfterDone ? walked : ahead} style={{ left: px(LEFT), top: 0, height: "50%" }} />}
           <span className={isLast ? "hidden group-open/layer:contents" : "contents"}>
@@ -229,7 +235,7 @@ function NodeOnPath({ node, x, leg, look, isHere, isChosen, onChoose }: {
   isChosen: boolean;
   onChoose: (id: string) => void;
 }) {
-  const { id, title, status, state, marker } = node;
+  const { id, title, topic, status, state, marker } = node;
   const isFaint = state === "coming" || state === "locked";
   return (
     // As tall as the label needs, so that labels never touch.
@@ -256,8 +262,11 @@ function NodeOnPath({ node, x, leg, look, isHere, isChosen, onChoose }: {
             className="group-hover:bg-surface group-aria-pressed:bg-surface min-w-0 rounded-lg px-2 py-1 leading-snug wrap-anywhere transition-colors"
           >
             {marker && <span className="text-focus block text-sm font-semibold">{marker}</span>}
-            <span className={isFaint ? "text-muted block" : "block font-medium"}>{title}</span>
-            <span className="text-muted block text-sm">{status}</span>
+            <span dir="auto" className={isFaint ? "text-muted block" : "block font-medium"}>{title}</span>
+            <span className="text-muted block text-sm">
+              {topic && <><bdi>{topic}</bdi> · </>}
+              {status}
+            </span>
           </span>
         </span>
       </button>
