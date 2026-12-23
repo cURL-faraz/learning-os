@@ -15,8 +15,9 @@ export interface PlannedProgress {
   step: number;
   /** The last step with something left to do. */
   lastStep: number;
-  /** How many exercises are left once every step was reached. 0 while there are steps to see. */
+  /** How many exercises and questions are left once every step was reached. 0 while there are steps to see. */
   exercisesLeft: number;
+  questionsLeft: number;
   touchedAt: Date;
 }
 

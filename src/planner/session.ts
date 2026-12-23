@@ -1,4 +1,4 @@
-import { count } from "@/words";
+import { amounts, count, listOf } from "@/words";
 import { minutesFor, type LessonOutline, type PlannerInput } from "./input";
 import { mapRoadmap, type MappedNode, type NodeState } from "./map";
 
@@ -14,8 +14,10 @@ export interface LessonSession {
   isPart: boolean;
   /** Counted from 1. */
   steps: { from: number; to: number; total: number };
-  /** One line, in plain words. */
+  /** Why this lesson, in one plain sentence. */
   reason: string;
+  /** How the chosen time compares with the lesson's time box, in one plain sentence. */
+  timing: string;
 }
 
 export interface NoSession {
@@ -42,6 +44,7 @@ interface Candidate {
   /** The step after the last one with something left to do. */
   end: number;
   exercisesLeft: number;
+  questionsLeft: number;
 }
 
 /**
@@ -54,39 +57,45 @@ export function planSession(minutes: number, input: PlannerInput): Session {
   const fits = (candidate: Candidate) => minutesLeft(candidate) <= minutes;
 
   const resumed = started.find(fits);
-  if (resumed) return session(resumed, resumed.end, whyResume(resumed, minutes));
+  if (resumed) return session(resumed, resumed.end, minutes, whyResume(resumed));
   const whole = open.find(fits);
-  if (whole) return session(whole, whole.end, whyWhole(whole, minutes, started[0], open[0]));
+  if (whole) return session(whole, whole.end, minutes, whyWhole(whole, started[0], open[0]));
   const next = started[0] ?? open[0];
-  return next ? part(next, minutes) : { kind: "nothing", ...explain(input) };
+  if (!next) return { kind: "nothing", ...explain(input) };
+  const { outline, step, end } = next;
+  const steps = Math.max(1, Math.floor((minutes * outline.steps) / outline.timeBox));
+  return session(next, Math.min(end, step + steps), minutes, next.isStarted ? whyResume(next) : isNext);
 }
 
 const minutesLeft = ({ outline, step, end }: Candidate) => minutesFor(outline, end - step);
+const isNext = "It is next on your roadmap.";
 
-function whyResume({ step, exercisesLeft }: Candidate, minutes: number): string {
-  if (exercisesLeft === 1) return "Only its exercise is left to do.";
-  if (exercisesLeft) return `Only its ${count(exercisesLeft, "exercise")} are left to do.`;
-  if (step === 0) return `You opened it before, and it fits in ${minutes} minutes.`;
-  return "You are partway through, and the rest fits.";
+function whyResume({ step, exercisesLeft, questionsLeft }: Candidate): string {
+  const left = amounts(exercisesLeft, questionsLeft);
+  if (left.length) return `Only ${listOf(left)} ${exercisesLeft + questionsLeft === 1 ? "is" : "are"} left to do.`;
+  return step === 0 ? "You opened it before." : "You are partway through.";
 }
 
-function whyWhole(whole: Candidate, minutes: number, started?: Candidate, next?: Candidate): string {
-  if (started) return `Your started lesson needs about ${count(minutesLeft(started), "minute")}; this one fits in ${minutes}.`;
-  if (whole === next) return `It is next on your roadmap and fits in ${minutes} minutes.`;
-  return `It is the first open lesson that fits in ${minutes} minutes.`;
+function whyWhole(whole: Candidate, started?: Candidate, next?: Candidate): string {
+  if (started) return `Your started lesson needs about ${count(minutesLeft(started), "minute")}, and this one fits.`;
+  return whole === next ? isNext : "It is the first open lesson that fits.";
 }
 
-function part(candidate: Candidate, minutes: number): LessonSession {
-  const { outline, step, end, exercisesLeft } = candidate;
-  const to = Math.min(end, step + Math.max(1, Math.floor((minutes * outline.steps) / outline.timeBox)));
-  if (to === end && exercisesLeft) return session(candidate, to, whyResume(candidate, minutes));
-  const first = minutesFor(outline, 1) > minutes ? "One step is the smallest part." : "A part that fits.";
-  const all = count(minutesLeft(candidate), "minute");
-  if (exercisesLeft) return session(candidate, to, `${first} The exercises that are left take about ${all}.`);
-  return session(candidate, to, `${first} ${step ? "The rest of this lesson" : "The whole lesson"} is about ${all}.`);
+/** Steps are never split, so one that is longer than the chosen time is a session of its own. */
+function timingOf({ outline, step, end }: Candidate, to: number, chosen: number): string {
+  const { timeBox, steps } = outline;
+  const takes = minutesFor(outline, to - step);
+  const have = `You have ${count(chosen, "minute")}`;
+  if (takes > chosen) {
+    if (steps === 1) return `${have}, but this lesson is a single step of about ${takes}.`;
+    return `${have}, but one step of this ${timeBox}-minute lesson takes about ${takes}.`;
+  }
+  if (to < end) return `${have}, so this ${timeBox}-minute lesson is split, and this part takes about ${takes}.`;
+  if (to - step === steps) return `${have}, and the whole lesson takes about ${takes}.`;
+  return `${have}, and what is left of this ${timeBox}-minute lesson takes about ${takes}.`;
 }
 
-function session(candidate: Candidate, to: number, reason: string): LessonSession {
+function session(candidate: Candidate, to: number, chosen: number, reason: string): LessonSession {
   const { lessonId, isStarted, outline, step, end } = candidate;
   return {
     kind: "lesson",
@@ -97,6 +106,7 @@ function session(candidate: Candidate, to: number, reason: string): LessonSessio
     isPart: to < end,
     steps: { from: step + 1, to, total: outline.steps },
     reason,
+    timing: timingOf(candidate, to, chosen),
   };
 }
 
@@ -119,6 +129,7 @@ function candidates(input: PlannerInput, states: NodeState[], depth?: PlannerInp
       step: record?.step ?? 0,
       end: record ? record.lastStep + 1 : outline.steps,
       exercisesLeft: record?.exercisesLeft ?? 0,
+      questionsLeft: record?.questionsLeft ?? 0,
     });
   }
   return [...found.values()];
