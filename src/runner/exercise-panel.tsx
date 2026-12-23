@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 import type { Exercise } from "@/content";
 import { PrimaryButton } from "@/ui";
@@ -41,6 +41,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
   const editor = useRef<EditorHandle>(null);
   const runner = useRef<Runner>(null);
   const status = useRef<HTMLDivElement>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
   const [loading, setLoading] = useState<Loading | null>({ step: "downloading", percent: 0 });
   const [hasFailedToLoad, setHasFailedToLoad] = useState(false);
   const [phase, setPhase] = useState<"idle" | "waiting" | "running">("idle");
@@ -48,8 +49,9 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
   const [hintsShown, setHintsShown] = useState(0);
   const [isSolutionOpen, setIsSolutionOpen] = useState(false);
   const wasSolutionOpened = useRef(false);
-  /** The code that a reset replaced, until the learner writes again. */
-  const [replaced, setReplaced] = useState<string | null>(null);
+  /** The learner's code that a reset or a changed starter replaced, until they write again. */
+  const [replaced, setReplaced] = useState<{ code: string; by: "reset" | "new starter" } | null>(null);
+  const [isDraftSaved, setIsDraftSaved] = useState(true);
   const [keysId, solutionId] = [useId(), useId()];
 
   useEffect(() => {
@@ -76,27 +78,32 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
     if (phase !== "idle" || !current) return;
     setPhase("waiting");
     setRun(null);
+    let finished: Run;
     try {
-      const finished = await current.run(
+      finished = await current.run(
         // The editor may still be loading; then the draft is what it will show.
-        editor.current?.read() ?? readDraft(exercise),
+        editor.current?.read() ?? readDraft(exercise).code,
         tests.map(({ code }) => code),
         () => {
           setPhase("running");
         },
       );
-      if (runner.current !== current) return;
-      flushSync(() => {
-        setRun(finished);
-      });
-      // The Stop button goes away, so do not leave the keyboard nowhere.
-      if (finished.ending === "stopped") status.current?.focus();
-      if (finished.ending !== "stopped") onAttempt?.({ passed: finished.passed, durationMs: finished.durationMs });
     } catch {
       // The runner has already said that Python could not be loaded.
-    } finally {
       setPhase("idle");
+      return;
     }
+    const isStopped = finished.ending === "stopped";
+    // The Stop button goes away, so do not leave the keyboard nowhere. Safari does not focus a
+    // button that is clicked.
+    const losesFocus = isStopped || document.activeElement === stopButton.current;
+    flushSync(() => {
+      setPhase("idle");
+      if (runner.current === current) setRun(finished);
+    });
+    if (runner.current !== current) return;
+    if (losesFocus) status.current?.focus();
+    if (!isStopped) onAttempt?.({ passed: finished.passed, durationMs: finished.durationMs });
   }
 
   function toggleSolution() {
@@ -109,9 +116,9 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
   function resetOrBringBack() {
     if (!editor.current) return;
     const before = editor.current.read();
-    editor.current.replace(replaced ?? exercise.starter);
+    editor.current.replace(replaced?.code ?? exercise.starter);
     // Set after the editor has reported the change, which clears it.
-    setReplaced(replaced === null && before !== exercise.starter ? before : null);
+    setReplaced(replaced === null && before !== exercise.starter ? { code: before, by: "reset" } : null);
   }
 
   const fix = run?.ending === "finished" ? nextFix(run, names) : null;
@@ -134,9 +141,13 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
           <div>
             <CodeEditor
               handle={editor}
-              initialCode={() => readDraft(exercise)}
+              initialCode={() => {
+                const { code, earlier } = readDraft(exercise);
+                if (earlier !== null) setReplaced({ code: earlier, by: "new starter" });
+                return code;
+              }}
               onChange={(code) => {
-                saveDraft(exercise, code);
+                setIsDraftSaved(saveDraft(exercise, code));
                 setReplaced(null);
               }}
               onRun={() => void runTests()}
@@ -146,13 +157,30 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
             <p id={keysId} className="text-muted mt-2 text-sm">
               Tab indents. To leave the editor, press Escape, then Tab.
             </p>
+            <div aria-live="polite">
+              {replaced?.by === "new starter" && (
+                <p className="mt-2">
+                  This exercise has changed, so you see its new starter. Your earlier code is kept until you write here:
+                  select “Bring my code back” to see it.
+                </p>
+              )}
+              {!isDraftSaved && (
+                <p className="mt-2">
+                  Your latest changes could not be saved on this device. You can go on, but a reload would lose them.
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <PrimaryButton onClick={() => void runTests()}>
               {phase === "idle" ? "Run tests" : phase === "waiting" ? "Waiting for Python…" : "Running…"}
             </PrimaryButton>
-            {phase === "running" && <QuietButton onClick={() => runner.current?.stop()}>Stop</QuietButton>}
+            {phase === "running" && (
+              <QuietButton ref={stopButton} onClick={() => runner.current?.stop()}>
+                Stop
+              </QuietButton>
+            )}
             <QuietButton onClick={resetOrBringBack} isPlain>
               {replaced === null ? "Reset to starter" : "Bring my code back"}
             </QuietButton>
@@ -160,7 +188,8 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
 
           {loading && <LoadingPython loading={loading} isWaiting={phase === "waiting"} />}
 
-          <div ref={status} role="status" tabIndex={-1} className="outline-none empty:hidden">
+          {/* While empty it takes no room but stays known to screen readers, which can miss a region that appears already filled. */}
+          <div ref={status} role="status" tabIndex={-1} className="outline-none empty:sr-only">
             {hasFailedToLoad && phase === "idle" && (
               <p>Python could not be loaded. Check your connection, then run the tests again. Your code is safe.</p>
             )}
@@ -234,6 +263,7 @@ function LoadingPython({ loading, isWaiting }: { loading: Loading; isWaiting: bo
 }
 
 interface QuietButtonProps {
+  ref?: Ref<HTMLButtonElement>;
   children: ReactNode;
   onClick: () => void;
   /** Still reachable, so focus stays, but does nothing. */
@@ -243,9 +273,10 @@ interface QuietButtonProps {
   isPlain?: boolean;
 }
 
-function QuietButton({ children, onClick, isOff = false, expands, isPlain = false }: QuietButtonProps) {
+function QuietButton({ ref, children, onClick, isOff = false, expands, isPlain = false }: QuietButtonProps) {
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
       aria-disabled={isOff || undefined}

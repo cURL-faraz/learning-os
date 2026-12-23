@@ -92,6 +92,7 @@ export function RunDetails({ run, names }: Omit<Props, "timeLimitMs">) {
         <ul className="grid gap-2" aria-label="Tests">
           {names.map((name, index) => {
             const result = run.tests[index];
+            const state = result?.passed ? "passes" : result ? "not yet" : index === run.lastStarted ? "did not finish" : "did not run";
             return (
               <li key={index} className="flex items-start gap-3">
                 <span className={result?.passed ? "text-result" : "text-muted"}>
@@ -99,7 +100,7 @@ export function RunDetails({ run, names }: Omit<Props, "timeLimitMs">) {
                 </span>
                 <span>
                   {name}
-                  <span className="text-muted"> · {result ? (result.passed ? "passes" : "not yet") : "did not run"}</span>
+                  <span className="text-muted"> · {state}</span>
                 </span>
               </li>
             );

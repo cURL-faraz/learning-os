@@ -13,19 +13,40 @@ function stubStorage(): Map<string, string> {
   return items;
 }
 
-test("a draft belongs to one exercise and one version of its starter", () => {
+test("a draft belongs to one exercise", () => {
   stubStorage();
+  expect(saveDraft(exercise, "mine")).toBe(true);
+  expect(readDraft(exercise)).toEqual({ code: "mine", earlier: null });
+  expect(readDraft({ ...exercise, id: "other" })).toEqual({ code: "pass\n", earlier: null });
+});
+
+test("a changed starter is shown, and the earlier code is kept until the learner writes", () => {
+  stubStorage();
+  const changed = { ...exercise, starter: "new\n" };
   saveDraft(exercise, "mine");
-  expect(readDraft(exercise)).toBe("mine");
-  expect(readDraft({ ...exercise, starter: "new\n" })).toBe("new\n");
-  expect(readDraft({ ...exercise, id: "other" })).toBe("pass\n");
+  expect(readDraft(changed)).toEqual({ code: "new\n", earlier: "mine" });
+  expect(readDraft(changed)).toEqual({ code: "new\n", earlier: "mine" });
+  saveDraft(changed, "mine, again");
+  expect(readDraft(changed)).toEqual({ code: "mine, again", earlier: null });
 });
 
 test("going back to the starter removes the draft", () => {
   const items = stubStorage();
   saveDraft(exercise, "mine");
-  saveDraft(exercise, exercise.starter);
+  expect(saveDraft(exercise, exercise.starter)).toBe(true);
   expect(items.size).toBe(0);
+});
+
+test("code that is too long is not saved, and the draft before it stays", () => {
+  stubStorage();
+  saveDraft(exercise, "mine");
+  expect(saveDraft(exercise, "x".repeat(100_001))).toBe(false);
+  expect(readDraft(exercise).code).toBe("mine");
+});
+
+test.each(["mine", "null", `{"code":1,"starter":"pass"}`])("a stored draft that is %j is ignored", (stored) => {
+  stubStorage().set("exercise-draft:count-boxes", stored);
+  expect(readDraft(exercise)).toEqual({ code: "pass\n", earlier: null });
 });
 
 test("storage that fails costs nothing but the draft", () => {
@@ -33,8 +54,8 @@ test("storage that fails costs nothing but the draft", () => {
     throw new Error("full");
   };
   vi.stubGlobal("localStorage", { getItem: fail, setItem: fail, removeItem: fail });
-  saveDraft(exercise, "mine");
-  expect(readDraft(exercise)).toBe("pass\n");
+  expect(saveDraft(exercise, "mine")).toBe(false);
+  expect(readDraft(exercise).code).toBe("pass\n");
   vi.unstubAllGlobals();
-  expect(readDraft(exercise)).toBe("pass\n");
+  expect(readDraft(exercise).code).toBe("pass\n");
 });

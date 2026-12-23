@@ -11,13 +11,20 @@ beforeAll(async () => {
   python = await loadPyodide();
 });
 
-async function run(code: string, ...tests: string[]): Promise<RunReport> {
-  const report = collect(tests.length);
+/** Every line the harness sends for one run. */
+async function send(code: string, ...tests: string[]): Promise<string[]> {
+  const lines: string[] = [];
   python.runPython(await readFile("src/runner/sandbox/harness.py", "utf8"));
   const start = python.runPython("run") as (code: string, tests: string, send: (line: string) => void) => void;
   start(code, JSON.stringify(tests), (line) => {
-    report.add(line);
+    lines.push(line);
   });
+  return lines;
+}
+
+async function run(code: string, ...tests: string[]): Promise<RunReport> {
+  const report = collect(tests.length);
+  for (const line of await send(code, ...tests)) report.add(line);
   return report.current;
 }
 
@@ -102,6 +109,27 @@ test("huge output is cut, and the tests still finish", async () => {
   expect(report.tests[0]?.passed).toBe(true);
 });
 
+test.each([
+  ["long Persian text", "print('سلام ' * 5000)", "سلام سلام"],
+  ["many short Persian lines", "for i in range(5000):\n    print('سلام')", "سلام\nسلام"],
+  ["emoji", "print('🎉' * 6000)", "🎉🎉"],
+  ["control characters", "print('\\x01' * 50_000)", "\u0001\u0001"],
+  ["half characters", "print('a\\ud83d' + 'b' + '\\ud83d\\ude00' + '\\udc00' * 30_000)", "a\ufffdb😀\ufffd"],
+  ["many flushed lines", "for i in range(5000):\n    print(i, flush=True)", "0\n1\n"],
+])("printing %s stays below the frame's limits", async (_name, code, start) => {
+  const frame = await readFile("src/runner/sandbox/frame.js", "utf8");
+  expect(frame).toContain("LINE_LIMIT = 64 * 1024;");
+  expect(frame).toContain("LINES_LIMIT = 2_000;");
+  // The same text also comes back as an error.
+  const lines = await send(code, `raise ValueError(${JSON.stringify("\u0001سلام🎉".repeat(5000))})`);
+  expect(Math.max(...lines.map((line) => line.length))).toBeLessThanOrEqual(64 * 1024);
+  expect(lines.length).toBeLessThan(1_000);
+  const report = collect(1);
+  for (const line of lines) report.add(line);
+  expect(report.current.output.startsWith(start)).toBe(true);
+  expect(report.current).toMatchObject({ isDone: true, tests: [{ passed: false }] });
+});
+
 test("a huge message and a long traceback are cut", async () => {
   const code = "def a(n):\n    return b(n)\ndef b(n):\n    return a(n)\n";
   const { tests } = await run(code, "assert False, 'x' * 1_000_000", "a(1)");
@@ -112,6 +140,87 @@ test("a huge message and a long traceback are cut", async () => {
 test("one test's variables do not reach the next", async () => {
   const { tests } = await run(double, "double = None", "assert double(1) == 2");
   expect(tests.map((result) => result?.passed)).toEqual([true, true]);
+});
+
+test("a test sees what the learner's function changed, and the next test starts afresh", async () => {
+  const code = "count = 0\ndef hit():\n    global count\n    count += 1\n";
+  const { tests } = await run(code, "hit()\nassert count == 1", "hit()\nassert count == 1\nextra = 1\ndel hit", "hit()\nassert count == 1\nextra");
+  expect(tests.map((result) => result?.passed)).toEqual([true, true, false]);
+  expect(tests[2]?.message).toContain("“extra”");
+});
+
+const forgotten = "def total(items):\n    result = sum(items)\n";
+test.each([
+  "len(total([1]))",
+  "total([1])[0]",
+  "assert total([1]) > 0",
+  "sorted(total([1]))",
+  "total([1]).upper()",
+  "got = total([1])\ngot + 1",
+])("%j without a return says so, with the line", async (source) => {
+  const { tests } = await run(forgotten, source);
+  expect(tests[0]).toMatchObject({
+    message: "Your function gave back None. Did you forget return?",
+    line: { number: 2, is: "returned" },
+  });
+  expect(tests[0]?.detail).toContain("NoneType");
+});
+
+test("a check of a value that is None keeps the test's own words", async () => {
+  const { tests } = await run(forgotten, "assert total([1]) == 1", `got = total([1])\nassert got == 1, f"Expected 1, but got {got}"`);
+  const question = "\nYour function gave back None. Did you forget return?";
+  expect(tests.map((result) => result?.message)).toEqual([
+    `This should be true, but is not: total([1]) == 1${question}`,
+    `Expected 1, but got None${question}`,
+  ]);
+});
+
+test("an error in the test after a wrong value names the line that returned it", async () => {
+  const { tests } = await run(double, "double(1).upper()");
+  expect(tests[0]).toMatchObject({
+    message: "AttributeError: 'int' object has no attribute 'upper'",
+    line: { number: 3, is: "returned" },
+  });
+});
+
+test.each([
+  ["a function that only changes its list", "def add(items):\n    items.append(2)\n", "items = [1]\nadd(items)\nassert items == [1, 3]"],
+  ["a method", "class Box:\n    def fill(self):\n        self.n = 1\n", "box = Box()\nbox.fill()\nassert box.n == 2"],
+  ["a generator", "def evens(n):\n    for i in range(n):\n        yield i\n", "assert list(evens(2)) == [0]"],
+])("%s is not asked about a forgotten return", async (_name, code, source) => {
+  const { tests } = await run(code, source);
+  expect(tests[0]?.message).toMatch(/^This should be true, but is not: [^\n]*$/);
+});
+
+test("an error message of several lines is shown whole", async () => {
+  const { tests } = await run("def f():\n    raise ValueError('first\\nsecond')", "f()", "assert False, 'one\\ntwo'");
+  expect(tests.map((result) => result?.message)).toEqual(["ValueError: first\nsecond", "one\ntwo"]);
+});
+
+test.each([
+  ["sum = 0\ndef f():\n    return sum([1])", "f()", 3],
+  ["def f():\n    list = [1]\n    return len(list) + len(list(range(3)))", "f()", 3],
+  ["max = 3", "max([1])", null],
+])("%j says which built-in name was replaced", async (code, source, line) => {
+  const { tests } = await run(code, source);
+  const name = /sum|list|max/.exec(code)?.[0] ?? "";
+  expect(tests[0]?.message).toBe(`You gave the name “${name}” to a value, so Python’s own ${name}() is hidden. Choose another name for your value.`);
+  expect(tests[0]?.line?.number ?? null).toBe(line);
+});
+
+test("calling a value that hides nothing keeps Python's message", async () => {
+  const { tests } = await run("sum = 0\ndef f():\n    x = 1\n    return x(2)", "f()");
+  expect(tests[0]?.message).toBe("TypeError: 'int' object is not callable");
+});
+
+// These tests enter Python in the way that cannot pause, as the worker does in such a browser.
+test("asyncio.run says when the browser cannot wait", async () => {
+  const code = "import asyncio\nasync def later():\n    await asyncio.sleep(0)\n    return 1\ndef f():\n    return asyncio.run(later())\n";
+  const { tests } = await run(code, "assert f() == 1");
+  expect(tests[0]).toMatchObject({
+    message: "This browser cannot pause Python, so asyncio.run() does not work here. Try the newest Chrome or Edge.",
+    line: { number: 6, is: "failed" },
+  });
 });
 
 test("lines that are not events are ignored, whatever the sandbox sends", () => {

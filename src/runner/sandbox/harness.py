@@ -5,9 +5,11 @@ src/runner/events.ts reads the lines. This file runs only inside the sandbox (do
 
 import ast
 import builtins
+import inspect
 import io
 import json
 import linecache
+import re
 import sys
 import time
 import traceback
@@ -16,6 +18,8 @@ CODE = "your code"
 TEST = "the test"
 HERE = (lambda: None).__code__.co_filename
 OUTPUT_LIMIT = 20_000
+# JSON can turn one character into six, and the frame ends a run that sends a line of over 65,536.
+PART_LIMIT = 10_000
 MESSAGE_LIMIT = 600
 DETAIL_LIMIT = 4_000
 
@@ -47,20 +51,26 @@ class Printed(io.TextIOBase):
             self.waiting.append(text[: self.room])
             self.is_cut = len(text) > self.room
             self.room -= len(text)
-            if self.is_cut or self.sent < 200 or time.monotonic() - self.last > 0.1:
-                self.flush()
+            self.flush()
         return len(text)
 
     def flush(self):
+        """Learner code can call this too, so it keeps to the batches."""
+        if self.is_cut or self.sent < 200 or time.monotonic() - self.last > 0.1:
+            self.send_waiting()
+
+    def send_waiting(self):
         if self.waiting:
-            self.emit(kind="output", text="".join(self.waiting), isCut=self.is_cut)
+            text = "".join(self.waiting)
+            for start in range(0, len(text), PART_LIMIT):
+                self.emit(kind="output", text=text[start : start + PART_LIMIT], isCut=self.is_cut)
             self.waiting.clear()
             self.sent += 1
             self.last = time.monotonic()
 
 
 class Returns:
-    """Remembers the line the learner's functions last returned from, at almost no cost in speed."""
+    """Remembers where the learner's functions last returned, at almost no cost in speed."""
 
     def __init__(self, module):
         self.last = None
@@ -73,17 +83,29 @@ class Returns:
             monitor.set_local_events(monitor.PROFILER_ID, code, monitor.events.PY_RETURN)
             waiting += [c for c in code.co_consts if hasattr(c, "co_consts")]
 
-    def note(self, code, offset, _value):
-        self.last = (code, offset)
+    def note(self, code, offset, value):
+        self.last = (code, offset, value is None)
 
     def line(self):
         if self.last is None:
             return None
-        code, offset = self.last
+        code, offset, _ = self.last
         for start, end, number in code.co_lines():
             if start <= offset < end and number:
                 return {"number": number, "is": "returned"}
         return None
+
+    def lacks_value(self, test_source):
+        """Whether the function gave back None although the test uses what it gives back."""
+        if self.last is None:
+            return False
+        code, _, is_none = self.last
+        if not is_none or code.co_flags & (inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR):
+            return False
+        nodes = list(ast.walk(ast.parse(test_source)))
+        unused = [node.value for node in nodes if isinstance(node, ast.Expr)]
+        calls = [node for node in nodes if isinstance(node, ast.Call) and node not in unused]
+        return any(code.co_name in (getattr(c.func, "id", None), getattr(c.func, "attr", None)) for c in calls)
 
     def close(self):
         sys.monitoring.free_tool_id(sys.monitoring.PROFILER_ID)
@@ -114,7 +136,20 @@ def failed_check(source, frames):
     return None
 
 
-def describe(error, test_source=None, returned=None):
+def replaced_builtin(error, message):
+    """The built-in function that the failed line calls, if its name now stands for a value."""
+    if type(error) is not TypeError or not message.endswith("object is not callable"):
+        return None
+    trace = error.__traceback__
+    while trace.tb_next:
+        trace = trace.tb_next
+    frame = trace.tb_frame
+    names = {**frame.f_globals, **frame.f_locals}
+    called = re.findall(r"\b(\w+)\s*\(", linecache.getline(frame.f_code.co_filename, trace.tb_lineno))
+    return next((n for n in called if hasattr(builtins, n) and n in names and not callable(names[n])), None)
+
+
+def describe(error, test_source=None, returned=None, lacks_value=False):
     """message, line and detail of an error, without the frames of this file."""
     report = traceback.TracebackException.from_exception(error)
     report.stack = traceback.StackSummary.from_list(
@@ -122,22 +157,30 @@ def describe(error, test_source=None, returned=None):
     )
     frames = list(report.stack)
     line = own_line(error, frames)
-    message = "".join(report.format_exception_only()).strip().splitlines()[-1]
+    message = "".join(report.format_exception_only()).strip()
+    if isinstance(error, SyntaxError):
+        # The lines before it only show the code.
+        message = message.splitlines()[-1]
     if isinstance(error, RecursionError):
         message = "Your code keeps calling itself and never stops (RecursionError)."
     elif isinstance(error, MemoryError):
         message = "Your code asked for more memory than there is here (MemoryError)."
     elif isinstance(error, SystemExit):
         message = "Your code called exit(), which ends the program. Remove that call."
+    elif isinstance(error, RuntimeError) and "stack switch" in message:
+        message = "This browser cannot pause Python, so asyncio.run() does not work here. Try the newest Chrome or Edge."
+    elif name := replaced_builtin(error, message):
+        message = f"You gave the name “{name}” to a value, so Python’s own {name}() is hidden. Choose another name for your value."
     elif line is None and isinstance(error, NameError) and error.name:
         message = f"The test needs “{error.name}”, but your code does not define it."
-    elif line is None and type(error) is AssertionError:
+    elif line is None:
         line = returned
-        condition = None if error.args else failed_check(test_source, frames)
-        if condition:
-            message = f"This should be true, but is not: {condition}"
-        elif error.args:
-            message = str(error)
+        if type(error) is AssertionError:
+            condition = None if error.args else failed_check(test_source, frames)
+            message = f"This should be true, but is not: {condition}" if condition else message.removeprefix("AssertionError: ")
+        if lacks_value:
+            question = "Your function gave back None. Did you forget return?"
+            message = question if "NoneType" in message else f"{message}\n{question}"
     return {
         "message": cut(message, MESSAGE_LIMIT),
         "line": line,
@@ -147,7 +190,9 @@ def describe(error, test_source=None, returned=None):
 
 def run(code, tests, send_line):
     def send(**event):
-        send_line(json.dumps(event))
+        line = json.dumps(event, ensure_ascii=False)
+        # Half of a pair of surrogates is not a character, so it becomes “�”.
+        send_line(line.encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
 
     printed = Printed(send)
     sys.stdout = sys.stderr = printed
@@ -162,20 +207,24 @@ def run(code, tests, send_line):
     except BaseException as error:
         send(kind="problem", **describe(error))
     else:
+        before = dict(learner)
         for index, source in enumerate(json.loads(tests)):
             send(kind="test", test=index)
             register(TEST, source)
             returns.last = None
             try:
-                exec(compile(source, TEST, "exec"), dict(learner))
+                exec(compile(source, TEST, "exec"), learner)
             except BaseException as error:
-                result = {"passed": False, **describe(error, source, returns.line())}
+                result = {"passed": False, **describe(error, source, returns.line(), returns.lacks_value(source))}
             else:
                 result = {"passed": True, "message": None, "line": None, "detail": None}
-            printed.flush()
+            # The test ran among the learner's own names; the next one gets them as they were.
+            learner.clear()
+            learner.update(before)
+            printed.send_waiting()
             send(kind="result", test=index, **result)
     finally:
         if returns:
             returns.close()
-        printed.flush()
+        printed.send_waiting()
         send(kind="done")

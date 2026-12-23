@@ -62,11 +62,18 @@ On the same page, check that **Enable access to System Environment Variables** i
 1. Open **Deployments**, then the **...** menu of the newest deployment, and select **Redeploy**. Confirm with **Redeploy**.
 2. Wait until it is ready. If it fails, the log names the variable to fix. Fix it and redeploy: a changed variable only counts from the next deployment.
 
-## 7. Three checks
+## 7. Four checks
 
 1. Open the site address in a private window. You see the login page, not lessons.
 2. Log in with GitHub. You land on Today.
 3. In the private window, open the site address followed by `/roadmap`. You are sent to the login page.
+4. In a terminal, put your site address in place of `https://my-app.vercel.app`. Each of the three answers must have a line `content-security-policy` that contains `sandbox allow-scripts`. This policy keeps exercise code away from your data. The third address does not exist, and must carry it too. Repeat this check after every deployment that changes `next.config.ts`, `src/security` or `src/runner`.
+
+   ```
+   for path in frame.html pyodide-314.0.8/pyodide.mjs nope; do
+     curl -sI "https://my-app.vercel.app/runner/$path" | grep -i content-security-policy
+   done
+   ```
 
 If GitHub says the redirect address does not match, compare the callback URL (step 4) with `BETTER_AUTH_URL`, letter by letter. If the app refuses you, check `ALLOWED_GITHUB_ID`.
 

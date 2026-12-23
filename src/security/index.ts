@@ -10,11 +10,11 @@ export function contentSecurityPolicy(options: { nonce: string; isDevelopment: b
       "'self'",
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
-      "'wasm-unsafe-eval'",
       // React's development build needs eval.
       ...(isDevelopment ? ["'unsafe-eval'"] : []),
     ],
-    "worker-src": ["'self'"],
+    // Without this line script-src decides, and there 'strict-dynamic' lets our scripts start one.
+    "worker-src": ["'none'"],
     "style-src": ["'self'", isDevelopment ? "'unsafe-inline'" : `'nonce-${nonce}'`],
     // Style attributes place scenes and boards; they cannot run code.
     "style-src-attr": ["'unsafe-inline'"],
@@ -31,13 +31,11 @@ export function contentSecurityPolicy(options: { nonce: string; isDevelopment: b
 }
 
 /**
- * Policy for the build's own files. A worker obeys the policy its script arrives with, not the
- * page's, and these files are served without passing through the proxy.
+ * Policy for the build's own files, which are served without passing through the proxy. A page that
+ * loads them uses its own policy; by themselves they may do nothing.
  */
 export const staticFilePolicy = write({
   "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "connect-src": ["'self'"],
   "base-uri": ["'none'"],
   "form-action": ["'none'"],
   "frame-ancestors": ["'none'"],
