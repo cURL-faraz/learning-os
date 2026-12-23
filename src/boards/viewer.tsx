@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { handDrawn } from "./font";
-import { centre, contains, grow, type Box } from "./geometry";
+import { centre, contains, grow, union, type Box } from "./geometry";
 import type { Colour } from "./palette";
 import { phone } from "./phone";
 import type { Board, Piece, Stage } from "./read-board";
@@ -36,15 +36,22 @@ const largestScale = 1.15;
 interface Props {
   board: Board;
   /** Called when the learner goes on from the whole map, which follows the last stage. */
-  onPassed?: () => void;
+  onPassed?: (() => void) | undefined;
   /**
    * For a lesson with its own Previous, Next and arrow keys: they move the board. It shows no such buttons
    * and does not listen for keys. The drawing is lower and its words come right under it, so both show
    * above the lesson's buttons.
    */
   controls?: Ref<BoardControls>;
-  /** Told each time `canGoBack` changes, for a button that shows it. */
-  onCanGoBack?: (canGoBack: boolean) => void;
+  /** Told each time one of them changes, for the buttons that show it. */
+  onMoved?: (can: BoardMoves) => void;
+}
+
+export interface BoardMoves {
+  /** False at the first stage. */
+  canGoBack: boolean;
+  /** False at the whole map after the last stage, unless there is an `onPassed`. */
+  canGoOn: boolean;
 }
 
 export interface BoardControls {
@@ -60,17 +67,22 @@ export interface BoardControls {
  * Shows a board stage by stage, then as a whole map. Buttons and the left and right arrow keys move
  * through it, or the lesson around it does with `controls`.
  */
-export function BoardViewer({ board, onPassed, controls, onCanGoBack }: Props) {
+export function BoardViewer({ board, onPassed, controls, onMoved }: Props) {
   const last = board.stages.length;
   const [stage, setStage] = useState(1);
   const [isMap, setIsMap] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const drawing = useRef<SVGSVGElement>(null);
+  const title = useRef<SVGGElement>(null);
+  /** The camera of a stage would cut the title of the drawing. */
+  const [isTitleCut, setTitleCut] = useState(false);
   /** Which new part the learner was last taken to, so that every one gets its turn. */
   const lastPart = useRef(0);
   const [hidden, setHidden] = useState<HiddenPart>();
   const detailId = useId();
 
+  // The title comes first, with a line under it. The source follows.
+  const titleEnd = board.always.findIndex((piece) => "d" in piece) + 1;
   const canGoBack = isMap || stage > 1;
   const canGoOn = !isMap || stage < last || onPassed !== undefined;
 
@@ -89,9 +101,9 @@ export function BoardViewer({ board, onPassed, controls, onCanGoBack }: Props) {
   useImperativeHandle(controls, () => ({ goOn, goBack, canGoBack, drawing: () => scroller.current }));
 
   useEffect(() => {
-    onCanGoBack?.(canGoBack);
-    return () => onCanGoBack?.(false);
-  }, [canGoBack, onCanGoBack]);
+    onMoved?.({ canGoBack, canGoOn });
+    return () => onMoved?.({ canGoBack: false, canGoOn: true });
+  }, [canGoBack, canGoOn, onMoved]);
 
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -115,11 +127,13 @@ export function BoardViewer({ board, onPassed, controls, onCanGoBack }: Props) {
 
   const current = board.stages[stage - 1];
   useEffect(() => {
-    const [view, svg] = [scroller.current, drawing.current];
-    if (!view || !svg || !current || isMap) return;
+    const [view, svg, heading] = [scroller.current, drawing.current, title.current];
+    if (!view || !svg || !heading || !current || isMap) return;
     lastPart.current = 0;
     const findHidden = () => {
-      const next = nextHidden(current.parts, lastPart.current, viewBox(view, svg, board.width));
+      const seen = viewBox(view, svg, board.width);
+      setTitleCut(!contains(grow(seen, 2), boxOf(heading)));
+      const next = nextHidden(current.parts, lastPart.current, seen);
       // Scrolling asks again and again; mostly the answer stays the same.
       setHidden((known) => (JSON.stringify(known) === JSON.stringify(next) ? known : next));
     };
@@ -127,11 +141,14 @@ export function BoardViewer({ board, onPassed, controls, onCanGoBack }: Props) {
     const observer = new ResizeObserver(() => {
       svg.style.minWidth = `${board.width * stageScale(view, current)}px`;
       const seen = viewBox(view, svg, board.width);
-      const fits = current.whole.w <= seen.w && current.whole.h <= seen.h;
-      lookAt(view, svg, board.width, fits ? current.whole : current.focus);
+      const fits = ({ w, h }: Box) => w <= seen.w && h <= seen.h;
+      const withTitle = union([boxOf(heading), current.whole]);
+      lookAt(view, svg, board.width, fits(withTitle) ? withTitle : fits(current.whole) ? current.whole : current.focus);
       findHidden();
     });
     observer.observe(view);
+    // Its size changes when its font comes.
+    observer.observe(heading);
     view.addEventListener("scroll", findHidden);
     return () => {
       observer.disconnect();
@@ -212,7 +229,10 @@ export function BoardViewer({ board, onPassed, controls, onCanGoBack }: Props) {
           className={`${handDrawn.className} mx-auto block w-full ${isMap ? (controls ? "max-h-[49svh]" : "max-h-[59svh] sm:max-h-[71svh]") : ""}`}
           style={{ maxWidth: board.width * largestScale, minWidth: isMap ? undefined : board.width * phone.usual }}
         >
-          <Pieces pieces={board.always} />
+          <g ref={title} className={`transition-opacity duration-500 ${isTitleCut && !isMap ? "invisible opacity-0" : ""}`}>
+            <Pieces pieces={board.always.slice(0, titleEnd)} />
+          </g>
+          <Pieces pieces={board.always.slice(titleEnd)} />
           {board.stages.map(({ pieces }, i) => (
             <g key={i} data-stage={i + 1} className={`transition-opacity duration-500 ${emphasis(i + 1, stage, isMap)}`}>
               <Pieces pieces={pieces} />
@@ -231,6 +251,11 @@ interface HiddenPart {
   index: number;
   box: Box;
   label: string;
+}
+
+function boxOf(group: SVGGElement): Box {
+  const { x, y, width, height } = group.getBBox();
+  return { x, y, w: width, h: height };
 }
 
 /** The part of the drawing that shows, in board units. */

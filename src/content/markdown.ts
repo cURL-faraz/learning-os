@@ -12,6 +12,8 @@ export interface Markdown {
 }
 
 const obsidianLink = /!?\[\[[^[\]\n]+\]\]/g;
+/** Inline code up to this length fits one line on a phone, also in a list. */
+const shortCode = 24;
 const htmlTag = /<(?:\/?[a-z][^<>]*>|!--)/i;
 
 /**
@@ -64,7 +66,10 @@ export function readMarkdown(text: string, problems: FileProblems): Markdown {
         problems.error(lineAt(at), "Images are not supported in lessons.", "Use a los:board or los:scene block.");
       }
       // Leaving code out of the direction of the text around it needs a direction of its own.
-      if (token.type === "code_inline") token.attrSet("dir", "auto");
+      if (token.type === "code_inline") {
+        token.attrSet("dir", "auto");
+        if (token.content.length <= shortCode) token.attrSet("data-short", "");
+      }
       if (token.type === "link_open") {
         const address = String(token.attrGet("href") ?? "");
         if (!/^(https?:\/\/|mailto:)/i.test(address)) {

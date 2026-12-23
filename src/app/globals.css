@@ -40,9 +40,12 @@
   :root:has([data-bar] [role="status"] > *) {
     scroll-padding-bottom: 12rem;
   }
+  :root:has([data-bar] [role="status"] > * + *) {
+    scroll-padding-bottom: 16rem;
+  }
   /* The bar's own buttons always show, so the page need not move for them. */
   [data-bar] * {
-    scroll-margin-bottom: -12rem;
+    scroll-margin-bottom: -16rem;
   }
 
   body {

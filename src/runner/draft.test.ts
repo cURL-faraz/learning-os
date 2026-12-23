@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { readDraft, saveDraft } from "./draft";
+import { readDraft, readHints, saveDraft, saveHints } from "./draft";
 
 const exercise = { id: "count-boxes", starter: "pass\n" };
 
@@ -49,6 +49,17 @@ test.each(["mine", "null", `{"code":1,"starter":"pass"}`])("a stored draft that 
   expect(readDraft(exercise)).toEqual({ code: "pass\n", earlier: null });
 });
 
+test("opened hints are counted for each exercise, whatever happens to its draft", () => {
+  const items = stubStorage();
+  expect(readHints(exercise)).toBe(0);
+  saveHints(exercise, 2);
+  saveDraft(exercise, exercise.starter);
+  expect(readHints({ ...exercise, starter: "new\n" })).toBe(2);
+  expect(readHints({ ...exercise, id: "other" })).toBe(0);
+  items.set("exercise-hints:count-boxes", "many");
+  expect(readHints(exercise)).toBe(0);
+});
+
 test("storage that fails costs nothing but the draft", () => {
   const fail = () => {
     throw new Error("full");
@@ -56,6 +67,8 @@ test("storage that fails costs nothing but the draft", () => {
   vi.stubGlobal("localStorage", { getItem: fail, setItem: fail, removeItem: fail });
   expect(saveDraft(exercise, "mine")).toBe(false);
   expect(readDraft(exercise).code).toBe("pass\n");
+  saveHints(exercise, 1);
+  expect(readHints(exercise)).toBe(0);
   vi.unstubAllGlobals();
   expect(readDraft(exercise).code).toBe("pass\n");
 });

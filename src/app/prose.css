@@ -24,15 +24,15 @@
       border-color: var(--color-line);
     }
 
-    ul,
-    ol {
-      padding-left: 1.6rem;
-    }
     ul {
       list-style: disc;
     }
     ol {
       list-style: decimal;
+    }
+    /* The mark of an item stands in this space: on the right when the item reads from right to left. */
+    li {
+      margin-inline-start: 1.6rem;
     }
     li + li,
     li > * + * {
@@ -41,18 +41,15 @@
     ::marker {
       color: var(--color-muted);
     }
-    /* The marks of right-to-left items stand on the right. */
-    :is(ul, ol):has(> li:dir(rtl)) {
-      padding-right: 1.6rem;
-    }
 
-    blockquote {
-      border-left: 3px solid var(--color-edge);
+    /* Each part draws its piece of the line, on the side where its text starts. */
+    blockquote > * {
+      border-inline-start: 3px solid var(--color-edge);
       padding: 0.1rem 1.1rem;
     }
-    blockquote:has(> :dir(rtl)) {
-      border-left: 0;
-      border-right: 3px solid var(--color-edge);
+    blockquote > * + * {
+      margin-top: 0;
+      padding-top: 1.1rem;
     }
 
     /* Every space counts: lessons teach with a space in front of a word. */
@@ -66,6 +63,10 @@
       padding: 0.1em 0.3em;
       box-decoration-break: clone;
       -webkit-box-decoration-break: clone;
+    }
+    /* Else a line could end after the space in front of a word. */
+    code[data-short] {
+      white-space: pre;
     }
     pre {
       overflow-x: auto;
@@ -92,12 +93,10 @@
     th,
     td {
       border-bottom: 1px solid var(--color-line);
-      padding: 0.55rem 1.5rem 0.55rem 0;
+      padding-block: 0.55rem;
+      padding-inline-end: 1.5rem;
       text-align: start;
       overflow-wrap: normal;
-    }
-    :is(th, td):dir(rtl) {
-      padding: 0.55rem 0 0.55rem 1.5rem;
     }
     th {
       color: var(--color-muted);

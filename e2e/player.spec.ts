@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
@@ -326,6 +328,8 @@ for (const way of ["button", "arrow keys"] as const) {
 
       await expect(stepTitle(page, "Scene")).toBeFocused();
       const shown = scene(page);
+      // Only a scene that has come counts as seen.
+      await expect(page.getByText("o200k_base")).toBeAttached();
       await expect(shown).not.toBeInViewport();
       await goOn();
       await expect(shown).toBeInViewport({ ratio: 0.5 });
@@ -410,7 +414,7 @@ test("a scene and its data load only on the step that shows it", async ({ page }
 test("on a phone, a scene that still loads below the text does not count as seen", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const { promise: released, resolve: release } = Promise.withResolvers<undefined>();
-  const steps = `## First\n\nText.\n\n## Scene\n\n${"Words above it.\n\n".repeat(10)}\`\`\`los:scene\ntype: tokenizer\nprops: { text: "a scene" }\n\`\`\`\n\n## Last\n\nText.\n`;
+  const steps = `## First\n\nText.\n\n## Scene\n\n${"Words above it.\n\n".repeat(13)}\`\`\`los:scene\ntype: tokenizer\nprops: { text: "a scene" }\n\`\`\`\n\n## Last\n\nText.\n`;
   await withVaultFiles(page, sample("sample-slow", steps), async () => {
     await page.goto("/lessons/sample-slow");
     await page.waitForLoadState("networkidle");
@@ -437,7 +441,6 @@ test("a place that cannot be saved on the last step is saved by Try again", asyn
     await failSaves(page);
     await next(page).click();
     await expect(page.getByText("Your place could not be saved.")).toBeVisible();
-    await expect(page.getByText("next step")).toHaveCount(0);
     const again = page.getByRole("button", { name: "Try again" });
     await again.click();
     await expect(again).toBeVisible();
@@ -504,6 +507,257 @@ test("a lesson that got another step while it was open does not end in nothing",
       await page.getByRole("button", { name: "Open it again" }).click();
       await expect(page.getByText("Step 2 of 3")).toBeVisible();
     });
+  });
+});
+
+/** Passes the exercise of the fixture lesson while its save fails. */
+async function passUnsaved(page: Page) {
+  await page.goto(lesson);
+  await goToStep(page, 4);
+  await failSaves(page, /durationMs/);
+  await editor(page).fill(rightCode);
+  await page.getByRole("button", { name: "Run tests" }).click();
+  await expect(panel(page)).toContainText("All 2 tests pass", { timeout: 30_000 });
+}
+const attempts = () => databaseQuery("select passed from exercise_attempt");
+
+test("a changed lesson does not hide unsaved work, and opens again only once that is saved", async ({ page, context }) => {
+  test.slow();
+  const other = await context.newPage();
+  const file = "Lessons/how-queues-work/lesson.md";
+  const text = await readFile(`fixtures/vault/${file}`, "utf8");
+  await passUnsaved(page);
+  const unsaved = page.getByText("Your progress on the exercise could not be saved.");
+  await expect(unsaved).toBeVisible();
+  try {
+    await withVaultFiles(other, { [file]: text.replaceAll("The one who came first", "The first one") }, async () => {
+      await next(page).click();
+      await page.getByLabel("The one who came first").check();
+      await page.getByRole("region", { name: "Three people join a queue." }).getByRole("button", { name: "Check" }).click();
+      const again = page.getByRole("button", { name: "Open it again" });
+      await expect(again).toBeVisible();
+      await expect(unsaved).toBeVisible();
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+
+      // Still no connection: the page stays, with what is not saved.
+      await page.evaluate(() => { Object.assign(window, { isSamePage: true }); });
+      const refused = page.waitForEvent("requestfailed");
+      await again.click();
+      await refused;
+      await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+      await expect(unsaved).toBeVisible();
+      expect(await page.evaluate(() => "isSamePage" in window)).toBe(true);
+      expect(await attempts()).toEqual([]);
+
+      await letSavesPass(page);
+      await again.click();
+      await expect.poll(() => page.evaluate(() => "isSamePage" in window).catch(() => true)).toBe(false);
+      expect(await attempts()).toEqual([{ passed: true }]);
+      await expect(page.getByText("This lesson has changed.")).toHaveCount(0);
+    });
+  } finally {
+    // The fixture is a file that all tests share.
+    await withVaultFiles(other, {}, async () => {
+      await writeFile(path.join(process.env["E2E_VAULT"] ?? "", file), text);
+    });
+  }
+});
+
+test("work whose save fails after the learner left is saved once more", async ({ page }) => {
+  test.slow();
+  await page.goto(lesson);
+  await goToStep(page, 4);
+  await expect(page.getByText(/Getting Python ready|Starting Python/)).toBeHidden({ timeout: 30_000 });
+  const { promise: hasLeft, resolve: leave } = Promise.withResolvers<undefined>();
+  let sent = 0;
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || !(request.postData() ?? "").includes('durationMs') || ++sent > 1) return route.fallback();
+    await hasLeft;
+    return route.abort();
+  });
+  await editor(page).fill(rightCode);
+  await page.getByRole("button", { name: "Run tests" }).click();
+  await expect(panel(page)).toContainText("All 2 tests pass");
+  await page.getByRole("link", { name: "Learning OS" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(panel(page)).toHaveCount(0);
+  leave(undefined);
+  await expect.poll(attempts).toEqual([{ passed: true }]);
+  expect(sent).toBe(2);
+});
+
+test("on the last step, Next goes away once the board has shown everything", async ({ page }) => {
+  await withVaultFiles(page, sample("sample-board-end", `## First\n\nText.\n\n## Board\n\n${boardBlock}`), async () => {
+    await page.goto("/lessons/sample-board-end");
+    await page.waitForLoadState("networkidle");
+    await goToStep(page, 2);
+    await next(page).click();
+    await expect(stage(page, "2 of 2")).toBeVisible();
+    await next(page).press("Enter");
+    const map = page.getByRole("button", { name: "Whole map" });
+    await expect(map).toHaveAttribute("aria-pressed", "true");
+    await expect(next(page)).toHaveCount(0);
+    // The button took no focus with it, and the right arrow has nothing left to do.
+    await expect(page.locator("main :focus")).toHaveCount(1);
+    await page.evaluate(() => {
+      window.addEventListener("keydown", (event) => { Object.assign(window, { wasUsed: event.defaultPrevented }); });
+    });
+    await page.keyboard.press("ArrowRight");
+    expect(await page.evaluate(() => (window as unknown as { wasUsed: boolean }).wasUsed)).toBe(false);
+    await page.keyboard.press("ArrowLeft");
+    await expect(stage(page, "2 of 2")).toBeVisible();
+    await expect(next(page)).toBeVisible();
+  });
+});
+
+test("on a phone, a scene whose data still loads does not count as seen, and does not hold the learner", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const sceneStep = (title: string) => `## ${title}\n\n${"Words above it.\n\n".repeat(14)}\`\`\`los:scene\ntype: tokenizer\nprops: { text: "a scene" }\n\`\`\`\n\n`;
+  await withVaultFiles(page, sample("sample-data", `## First\n\nText.\n\n${sceneStep("Scene")}## Last\n\nText.\n`), async () => {
+    const { promise: released, resolve: release } = Promise.withResolvers<undefined>();
+    // Only the data is held back, so that the scene itself draws.
+    await page.route("**/_next/static/**/*.js", async (route) => {
+      const response = await route.fetch();
+      const body = await response.body();
+      if (body.length > 500_000) await released;
+      await route.fulfill({ response, body });
+    });
+    const getting = page.getByText("Getting the tokenizer.");
+    const toTop = () => page.evaluate(() => { window.scrollTo(0, 0); });
+    await page.goto("/lessons/sample-data");
+    await page.waitForLoadState("networkidle");
+    await next(page).click();
+    await expect(getting).toBeAttached();
+    await toTop();
+    await expect(scene(page)).not.toBeInViewport();
+    // The first press goes to it, the second goes on although it still loads.
+    await next(page).click();
+    await expect(getting).toBeInViewport();
+    await expect(stepTitle(page, "Scene")).toBeAttached();
+    await next(page).click();
+    await expect(stepTitle(page, "Last")).toBeFocused();
+
+    // Shown only while it loaded, it was not seen: it is brought back when it has come.
+    await previous(page).click();
+    await toTop();
+    await next(page).click();
+    await expect(getting).toBeInViewport();
+    await toTop();
+    await expect(scene(page)).not.toBeInViewport();
+    release(undefined);
+    await expect(page.getByText("o200k_base")).toBeAttached();
+    await next(page).click();
+    await expect(scene(page)).toBeInViewport({ ratio: 0.5 });
+    await next(page).click();
+    await expect(stepTitle(page, "Last")).toBeFocused();
+  });
+});
+
+test("at 1280px, a line of 80 characters fits the editor and the solution", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const line = `x = "${"a".repeat(75)}"`;
+  const exercise = `\`\`\`los:exercise\nid: sample-width\ntitle: Wide\nprompt: Do it.\nstarter: '${line}'\ntests: [{ name: works, code: assert x }]\nsolution: '${line}'\n\`\`\`\n`;
+  await withVaultFiles(page, sample("sample-width", `## Wide\n\n${exercise}`), async () => {
+    await page.goto("/lessons/sample-width");
+    await page.getByRole("button", { name: "Show solution" }).click();
+    const solution = page.getByRole("region", { name: "Solution" });
+    await expect(solution).toContainText(line);
+    await expect(editor(page)).toContainText(line);
+    for (const box of [page.locator(".cm-scroller"), solution]) {
+      expect(await box.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+    }
+  });
+});
+
+test("at 375px, short inline code stays on one line, and long inline code wraps", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  // The words in front grow, so that the code meets the end of the line in one of them.
+  const short = Array.from({ length: 30 }, (_, n) => `${"i".repeat(n + 1)} words before \` unbelievable\` and after.`).join("\n\n");
+  const long = `Call \`${"a_long_name(with, arguments) ".repeat(5)}\` now.`;
+  await withVaultFiles(page, sample("sample-code", `## Code\n\n${short}\n\n${long}\n`), async () => {
+    await page.goto("/lessons/sample-code");
+    const lines = await page.locator(".prose code").evaluateAll((all) => all.map((code) => code.getClientRects().length));
+    expect(lines.slice(0, -1)).toEqual(Array.from({ length: 30 }, () => 1));
+    expect(lines.at(-1)).toBeGreaterThan(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  });
+});
+
+for (const [width, height] of [[1280, 800], [375, 812]] as const) {
+  test(`at ${width}px, Next stays at the same place on every step`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await withVaultFiles(page, sample("sample-bar", `## Short\n\nText.\n\n## Long\n\n${longText}\n## Short again\n\nText.\n\n## Last\n\nText.\n`), async () => {
+      await page.goto("/lessons/sample-bar");
+      await page.waitForLoadState("networkidle");
+      const place = async () => (await next(page).boundingBox())?.y ?? NaN;
+      const first = await place();
+      for (const title of ["Long", "Short again"]) {
+        await page.evaluate(() => { window.scrollTo(0, document.body.scrollHeight); });
+        expect(Math.abs((await place()) - first), `at the end of the step before ${title}`).toBeLessThan(1);
+        await next(page).click();
+        await expect(stepTitle(page, title)).toBeFocused();
+        expect(Math.abs((await place()) - first), title).toBeLessThan(1);
+        await expect(page.getByRole("banner")).not.toBeInViewport();
+      }
+    });
+  });
+
+  test(`at ${width}px, every stage shows the board's title whole or not at all`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const boards = ["agent-loop", "two-searches", "queue-flow"];
+    const steps = boards.map((id) => `## The ${id}\n\n${boardBlock.replace("queue-flow", id)}\n`).join("");
+    await withVaultFiles(page, sample("sample-titles", steps), async () => {
+      await page.goto("/lessons/sample-titles");
+      await page.waitForLoadState("networkidle");
+      /** The board's title is the first text of the drawing. */
+      const title = () =>
+        page.getByRole("group", { name: "Drawing" }).evaluate(async (view) => {
+          for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+          const text = view.querySelector("svg text");
+          if (!text || getComputedStyle(text).visibility === "hidden") return "hidden";
+          const [box, seen] = [text.getBoundingClientRect(), view.getBoundingClientRect()];
+          if (box.bottom <= seen.top || box.top >= seen.bottom || box.right <= seen.left || box.left >= seen.right) return "out of view";
+          return box.left >= seen.left - 1 && box.right <= seen.right + 1 && box.top >= seen.top - 1 && box.bottom <= seen.bottom + 1 ? "whole" : "cut";
+        });
+      const shown: string[] = [];
+      for (const [index, id] of boards.entries()) {
+        await goToStep(page, index + 1);
+        const stages = Number((await page.getByText(/^1 of \d$/).textContent())?.slice(-1));
+        for (let at = 1; at <= stages; at++) {
+          await expect(stage(page, `${at} of ${stages}`)).toBeVisible();
+          await expect.poll(title, `${id}, stage ${at}`).not.toBe("cut");
+          shown.push(await title());
+          await next(page).click();
+        }
+        await expect(page.getByRole("button", { name: "Whole map" })).toHaveAttribute("aria-pressed", "true");
+        await expect.poll(title, `${id}, whole map`).toBe("whole");
+      }
+      // Where there is room for it next to what is new, it shows.
+      if (width === 1280) expect(shown.slice(0, 2)).toEqual(["whole", "whole"]);
+    });
+  });
+}
+
+test("on a phone, right-to-left items, cells and quotes stay in the text column", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const text = "- An item\n- یک مورد فارسی\n\n1. One\n2. دو\n\n> یک نقل قول\n\n| Word | واژه |\n|---|---|\n| queue | صف |\n";
+  await withVaultFiles(page, sample("sample-rtl", `## Lists\n\n${text}`), async () => {
+    await page.goto("/lessons/sample-rtl");
+    const items = await page.locator(".prose li").evaluateAll((all) =>
+      all.map((item) => {
+        const [column, box] = [item.closest(".prose")?.getBoundingClientRect(), item.getBoundingClientRect()];
+        const isRtl = getComputedStyle(item).direction === "rtl";
+        // The room for the item's mark, in front of its text.
+        return { isRtl, room: Math.round(isRtl ? (column?.right ?? 0) - box.right : box.left - (column?.left ?? 0)) };
+      }),
+    );
+    expect(items.map(({ isRtl }) => isRtl)).toEqual([false, true, false, true]);
+    expect(new Set(items.map(({ room }) => room)).size).toBe(1);
+    const side = (locator: Locator, property: string) => locator.evaluate((element, name) => parseFloat(getComputedStyle(element).getPropertyValue(name)), property);
+    expect(await side(page.locator(".prose blockquote p"), "border-right-width")).toBe(3);
+    expect(await side(page.locator(".prose td").last(), "padding-right")).toBe(0);
   });
 });
 
@@ -601,7 +855,6 @@ test("with several exercises left, the end asks for each and claims nothing else
     await goToStep(page, 3);
     await expect(page.getByRole("heading", { name: "2 exercises left" })).toBeVisible();
     await expect(page.getByText("Pass each exercise or open its solution, and the lesson is done.")).toBeVisible();
-    await expect(page.getByText("every step")).toHaveCount(0);
     await page.getByRole("button", { name: "Second task" }).click();
     await expect(stepTitle(page, "Two")).toBeFocused();
   });

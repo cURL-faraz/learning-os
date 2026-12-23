@@ -4,13 +4,14 @@ import { useDeferredValue, useEffect, useId, useRef, useState } from "react";
 import type { SceneProps } from "@/content";
 import { Control } from "./control";
 import { loadTokenizer } from "./load";
+import type { SceneEvents } from "../registry";
 import { Result } from "./result";
 import type { Tokenizer } from "./tokenizer";
 
 type Loading = { state: "loading" } | { state: "failed" } | { state: "ready"; tokenizer: Tokenizer };
 
 /** The learner changes a text and sees at once how `o200k_base` cuts it into tokens. */
-export function TokenizerScene({ text: startText }: SceneProps["tokenizer"]) {
+export function TokenizerScene({ text: startText, onReady }: SceneProps["tokenizer"] & SceneEvents) {
   const [text, setText] = useState(startText);
   const [loading, setLoading] = useState<Loading>({ state: "loading" });
   const fieldId = useId();
@@ -36,6 +37,11 @@ export function TokenizerScene({ text: startText }: SceneProps["tokenizer"]) {
       isGone = true;
     };
   }, [loading.state]);
+
+  const isReady = loading.state !== "loading";
+  useEffect(() => {
+    if (isReady) onReady?.();
+  }, [isReady, onReady]);
 
   return (
     <section ref={section} tabIndex={-1} aria-label="Tokenizer" className="space-y-5 outline-none">

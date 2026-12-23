@@ -55,6 +55,19 @@ learnerTest("fail, use a hint, pass", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+learnerTest("opened hints are still open after a reload", async ({ page }) => {
+  await page.goto(url);
+  await page.getByRole("button", { name: "Show a hint" }).click();
+  await expect(page.getByText("Dividing tells you")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("Dividing tells you")).toBeVisible();
+  await expect(page.getByText("Python has //")).toBeHidden();
+  await page.getByRole("button", { name: "Show the next hint" }).click();
+  await page.reload();
+  await expect(page.getByText("Python has //")).toBeVisible();
+  await expect(page.getByRole("button", { name: "No more hints" })).toBeVisible();
+});
+
 learnerTest("Python is not loaded before an exercise opens", async ({ page }) => {
   const loaded: string[] = [];
   page.on("request", (request) => {

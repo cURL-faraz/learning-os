@@ -52,7 +52,7 @@ export function StepContent({ step, heading, showPart, hasMoved }: StepContentPr
   return (
     <div
       className={`grid grid-cols-1 gap-y-6 ${hasMoved ? "animate-step-in" : ""} ${
-        hasVisual ? "gap-x-12 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)] lg:grid-rows-(--rows)" : `mx-auto w-full *:max-w-[42rem] ${hasExercise ? "max-w-5xl" : "max-w-[42rem]"}`
+        hasVisual ? "gap-x-12 lg:grid-cols-[minmax(0,13fr)_minmax(0,7fr)] lg:grid-rows-(--rows)" : `mx-auto w-full *:max-w-[42rem] ${hasExercise ? "" : "max-w-[42rem]"}`
       }`}
       // The last row takes what is left of the visual's height, so the text stays together at the top.
       style={hasVisual ? ({ "--rows": `repeat(${rows}, auto) 1fr` } as CSSProperties) : undefined}

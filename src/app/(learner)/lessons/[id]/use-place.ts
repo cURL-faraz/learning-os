@@ -28,7 +28,8 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
   /** How the last save of a place went. */
   const [lastSave, setLastSave] = useState<{ step: number; isSeen: boolean; isSaved: boolean } | null>(null);
   /** What the learner did in exercises that is not saved yet, oldest first. */
-  const [unsavedWork, setUnsavedWork] = useState<Save[]>([]);
+  const unsavedWork = useRef<readonly Save[]>([]);
+  const [isWorkUnsaved, setWorkUnsaved] = useState(false);
   const [isTrying, setTrying] = useState(false);
   const title = titles[step] ?? "";
   const isLast = step >= titles.length - 1;
@@ -50,15 +51,24 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
   const saving = useRef<Promise<unknown>>(Promise.resolve());
 
   /** Takes over what the server says, and makes leaving wait for it. Gives false when it was not saved. */
-  const send = useCallback((save: Save): Promise<boolean> => {
-    const sent = save().then(
-      (answer) => {
-        if (answer) setStanding(answer);
-        else setChanged(true);
-        return true;
-      },
-      () => false,
-    );
+  const send = useCallback((save: Save, isWork = false): Promise<boolean> => {
+    const sent = save()
+      .then(
+        (answer) => {
+          if (answer) setStanding(answer);
+          else setChanged(true);
+          return true;
+        },
+        () => false,
+      )
+      .then((isSaved) => {
+        if (isWork) {
+          const others = unsavedWork.current.filter((other) => other !== save);
+          unsavedWork.current = isSaved ? others : [...others, save];
+          setWorkUnsaved(unsavedWork.current.length > 0);
+        }
+        return isSaved;
+      });
     saving.current = Promise.all([saving.current, sent]);
     return sent;
   }, []);
@@ -80,30 +90,35 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
   }, [sendPlace]);
 
   // On leaving: the next screen may have been read before the last step was saved, and the copy of this
-  // page that the browser keeps still starts at the step it was opened with.
+  // page that the browser keeps still starts at the step it was opened with. Work that could not be saved
+  // gets one more try, because nothing on the next screen asks for it.
   useEffect(
     () => () => {
-      void saving.current.then(() => { router.refresh(); });
+      void saving.current
+        .then(() => Promise.all(unsavedWork.current.map((save) => send(save, true))))
+        .then(() => { router.refresh(); });
     },
-    [router],
+    [router, send],
   );
 
   /** Saves an attempt or an opened solution. */
-  const saveWork = (save: Save) => {
-    void send(save).then((isSaved) => {
-      if (!isSaved) setUnsavedWork((all) => [...all, save]);
-    });
-  };
+  const saveWork = (save: Save) => { void send(save, true); };
 
-  const isPlaceUnsaved = lastSave?.isSaved === false;
-  const tryAgain = async () => {
-    if (isTrying) return;
+  const isPlaceSaved = lastSave?.isSaved === true && lastSave.step === step && lastSave.isSeen === isSeen;
+  /** Gives true when nothing is left unsaved. */
+  const tryAgain = async (): Promise<boolean> => {
+    if (isTrying) return false;
     setTrying(true);
-    if (isPlaceUnsaved) setLastSave(await sendPlace());
-    for (const save of unsavedWork) {
-      if (await send(save)) setUnsavedWork((all) => all.filter((other) => other !== save));
-    }
+    // What is still on its way may fail, too.
+    await saving.current;
+    const place = isPlaceSaved ? lastSave : await sendPlace();
+    setLastSave(place);
+    for (const save of unsavedWork.current) await send(save, true);
     setTrying(false);
+    return place.isSaved && unsavedWork.current.length === 0;
+  };
+  const openAgain = async () => {
+    if (await tryAgain()) window.location.reload();
   };
 
   return {
@@ -113,12 +128,13 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, standing
     isLast,
     standing,
     /** The server has taken this very place, so `standing` counts it. */
-    isPlaceSaved: lastSave?.isSaved === true && lastSave.step === step && lastSave.isSeen === isSeen,
+    isPlaceSaved,
     hasChanged,
     noteChange: () => { setChanged(true); },
-    unsaved: { place: isPlaceUnsaved, work: unsavedWork.length > 0 },
+    unsaved: { place: lastSave?.isSaved === false, work: isWorkUnsaved },
     isTrying,
     tryAgain,
+    openAgain,
     goTo,
     goOn,
     goBack,
