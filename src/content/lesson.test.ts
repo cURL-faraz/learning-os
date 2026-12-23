@@ -207,6 +207,39 @@ ${fence("widget", "id: x")}`;
   ]);
 });
 
+const tokenizer = (props: string) => fence("scene", `type: tokenizer\nprops:\n${props.replace(/^/gm, "  ")}`);
+
+test("the tokenizer scene takes a goal, a view or guesses beside its text", () => {
+  const scenes = [
+    'text: jam\ngoal: { text: " jam", message: "Well done.", spaceHint: "One space, in front." }',
+    "text: jam\ngoal: { tokens: 1, message: Well done. }",
+    "text: jam\nview: merges",
+    'text: jam\nguesses:\n  - { label: Two spaces, text: "  ", explanation: They are one token. }\n  - { label: A date, text: 2001-02-03 }',
+  ];
+  for (const props of scenes) expect(report(`## Step\n\n${tokenizer(props)}`), props).toEqual([]);
+});
+
+test.each([
+  ["text: jam\ngaol: { tokens: 1 }", '7 Unknown field "gaol".', "correct its name"],
+  ["text: jam\ngoal: { tokens: 1, message: M, hint: H }", '7 Unknown field "hint".', "correct its name"],
+  ["text: jam\ngoal: { tokens: 1 }", '7 "message" is missing.', 'Add "message:"'],
+  ["text: jam\ngoal: { message: M }", "7 The goal has nothing to reach.", 'Add "text:"'],
+  ["text: jam\ngoal: { text: a, tokens: 1, message: M }", "7 The goal has both a text and a token count.", "Keep one"],
+  ["text: jam\ngoal: { text: jam, message: M }", "7 The goal is the same as the text the learner starts with.", "Change one"],
+  ["text: jam\ngoal: { tokens: 0, message: M }", '7 "tokens" is too small.', "minimum is 1"],
+  ["text: jam\nview: tokens", '7 "view" has an unknown value.', "Use one of: merges."],
+  ["text: jam\nguesses: []", '7 "guesses" is too short.', "minimum is 1"],
+  ["text: jam\nguesses:\n  - label: Digits\n    text: 12345", '9 "text" must be text.', 'Put quotes around it: "12345".'],
+  ["text: jam\nguesses:\n  - label: Digits\n    text: ab\n    tokens: 2", '10 Unknown field "tokens".', "correct its name"],
+  ['text: jam\nguesses: [{ label: Nothing, text: "" }]', '7 "text" is too short.', "minimum is 1"],
+  [`text: jam\nguesses: [{ label: Long, text: ${"a".repeat(1001)} }]`, '7 "text" is too long.', "maximum is 1000 characters"],
+  ["text: jam\nview: merges\ngoal: { tokens: 1, message: M }", '5 This scene has more than one of "goal", "view" and "guesses".', "own step"],
+])("a wrong prop of the tokenizer scene names its fix (%#)", (props, message, fix) => {
+  const { problems } = parse(`## Step\n\n${tokenizer(props)}`);
+  expect(problems.map(({ line, message }) => `${line - headerLines} ${message}`)).toEqual([message]);
+  expect(problems[0]?.fix).toContain(fix);
+});
+
 test("broken YAML points at its own line", () => {
   expect(report(`## Step\n\n${fence("board", "id: a\nid: b")}`)).toEqual([
     '5 error The field "id" is there twice.',

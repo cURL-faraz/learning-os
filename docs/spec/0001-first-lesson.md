@@ -124,7 +124,41 @@ nodes: [tokens]         # roadmap nodes this question gives evidence for
 
 Questions inside a lesson are recall practice. The learner answers, then sees the explanation. For `short` they write first, compare with the model answer, and rate themselves (got it, partly, not yet). Answers are saved, but a wrong answer never blocks finishing the lesson.
 
-**Tokenizer scene.** Uses `o200k_base` and names it on screen. The learner can edit the text. Leading, trailing and repeated spaces are kept and drawn as visible marks, because lessons teach with them. Props: `text`. Right-to-left text displays correctly.
+**Tokenizer scene.** Uses `o200k_base` and names it on screen. The learner can edit the text. Leading, trailing and repeated spaces are kept and drawn as visible marks, because lessons teach with them. The text also shows under its field with those marks, and with its number of characters. Right-to-left text displays correctly.
+
+`text` is what the learner starts with. A scene may have one more prop, for what the learner does there:
+
+```yaml
+type: tokenizer
+props:
+  text: "mushrooms"
+  goal:                       # something to find out by changing the text
+    text: " mushrooms"        # reached by exactly this text, or use
+                              # "tokens: 1": any other text with that many tokens
+    message: "The space in front is part of the token."   # shown after "Yes: 1 token"
+    spaceHint: "Use one space, right at the front."       # optional; shown when only the spaces are not right yet
+```
+
+```yaml
+type: tokenizer
+props:
+  text: "shopkeeper"
+  view: merges                # opens on the merges; the tokens are one press away
+```
+
+```yaml
+type: tokenizer
+props:
+  text: "Try a text of your own."   # for after the guesses
+  guesses:                    # the learner guesses how many tokens each text is, then presses Check
+    - label: Six spaces
+      text: "      "
+      explanation: "Spaces in a row share one token."     # optional; shown with the real count
+    - label: A time
+      text: "12:45"
+```
+
+Put quotes around a text that has spaces at its ends or is only digits. The app counts the tokens itself, so a real count is never written in a lesson. With `goal: { text: … }` other texts with the same count do not reach the goal; use it when the message is about one text. Guesses are not graded or saved.
 
 **Roadmap format**
 
