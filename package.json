@@ -50,5 +50,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:update": "npm run db:generate && npm run db:migrate"
+  },
+  "overrides": {
+    "playwright-core": "1.65.2"
   }
 }

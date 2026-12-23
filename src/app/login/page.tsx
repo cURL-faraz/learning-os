@@ -18,7 +18,7 @@ export default async function LoginPage() {
           <PrimaryButton>Log in with GitHub</PrimaryButton>
         </form>
       </div>
-      <PathAhead className="w-full max-w-lg justify-self-center max-md:-order-1 max-md:max-w-72 max-md:justify-self-start" />
+      <PathAhead className="w-full max-w-56 md:max-w-sm md:justify-self-center" />
     </main>
   );
 }

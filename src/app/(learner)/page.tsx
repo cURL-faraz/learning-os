@@ -7,15 +7,15 @@ export const metadata: Metadata = { title: "Today" };
 export default async function TodayPage() {
   await requireLearner();
   return (
-    <div className="grid items-center gap-x-12 gap-y-10 md:grid-cols-[1fr_1.1fr]">
+    <div className="grid gap-x-12 gap-y-10 md:grid-cols-[1fr_1.1fr]">
       <div>
         <h1>Today</h1>
         <p className="text-muted mt-5 mb-8 max-w-[38ch] text-xl leading-normal">
-          There is no lesson to start yet. When there is, it will be here with one button.
+          No lesson is ready yet. Your next one will be here, with one button to start it.
         </p>
         <PrimaryLink href="/roadmap">See the roadmap</PrimaryLink>
       </div>
-      <PathAhead className="w-full max-w-lg justify-self-center max-md:-order-1 max-md:max-w-72 max-md:justify-self-start" />
+      <PathAhead className="w-full max-w-56 md:max-w-sm md:justify-self-center" />
     </div>
   );
 }

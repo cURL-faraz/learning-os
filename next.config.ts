@@ -3,6 +3,9 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // CLAUDE.md is the one file of instructions for agents.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   serverExternalPackages: ["@electric-sql/pglite"],
   // Production uses Postgres, so leave the in-process database out of the deployment.
   outputFileTracingExcludes: { "/*": ["node_modules/@electric-sql/**"] },
