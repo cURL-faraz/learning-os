@@ -86,11 +86,13 @@ export const sceneSchema = z.strictObject({
 });
 export type Scene = z.infer<typeof sceneSchema>;
 
-/** Every scene type an author may use, with the schema of its props. */
 export type SceneTypes = Readonly<Record<string, z.ZodType>>;
-export const knownScenes: SceneTypes = {
+/** Every scene type an author may use, with the schema of its props. `src/scenes` must draw each one, or it does not compile. */
+export const knownScenes = {
   tokenizer: z.strictObject({ text: z.string() }),
-};
+} satisfies SceneTypes;
+/** The props of every known scene, by type. */
+export type SceneProps = { [Type in keyof typeof knownScenes]: z.infer<(typeof knownScenes)[Type]> };
 
 export const sourceSchema = z.strictObject({
   id,

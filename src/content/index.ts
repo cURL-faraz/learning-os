@@ -48,6 +48,7 @@ export {
   type Roadmap,
   type RoadmapNode,
   type Scene,
+  type SceneProps,
   type SceneTypes,
   type Source,
   type Step,
