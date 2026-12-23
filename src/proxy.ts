@@ -14,4 +14,5 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
-export const config = { matcher: "/((?!_next/static|_next/image).*)" };
+// next.config.ts sets the policies of the static files left out here.
+export const config = { matcher: "/((?!_next/static|_next/image|runner/).*)" };

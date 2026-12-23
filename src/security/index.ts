@@ -1,6 +1,6 @@
 /**
- * Page policy. Scripts need the per-request nonce; `wasm-unsafe-eval` and
- * `worker-src` are there for the Python runner (WebAssembly in a worker).
+ * Page policy. Scripts need the per-request nonce. The Python runner does not run under this policy
+ * but under `sandboxPolicy`.
  */
 export function contentSecurityPolicy(options: { nonce: string; isDevelopment: boolean }): string {
   const { nonce, isDevelopment } = options;
@@ -10,11 +10,11 @@ export function contentSecurityPolicy(options: { nonce: string; isDevelopment: b
       "'self'",
       `'nonce-${nonce}'`,
       "'strict-dynamic'",
-      "'wasm-unsafe-eval'",
       // React's development build needs eval.
       ...(isDevelopment ? ["'unsafe-eval'"] : []),
     ],
-    "worker-src": ["'self'"],
+    // Without this line script-src decides, and there 'strict-dynamic' lets our scripts start one.
+    "worker-src": ["'none'"],
     "style-src": ["'self'", isDevelopment ? "'unsafe-inline'" : `'nonce-${nonce}'`],
     // Style attributes place scenes and boards; they cannot run code.
     "style-src-attr": ["'unsafe-inline'"],
@@ -31,17 +31,32 @@ export function contentSecurityPolicy(options: { nonce: string; isDevelopment: b
 }
 
 /**
- * Policy for the build's own files. A worker obeys the policy its script arrives with, not the
- * page's, and these files are served without passing through the proxy.
+ * Policy for the build's own files, which are served without passing through the proxy. A page that
+ * loads them uses its own policy; by themselves they may do nothing.
  */
 export const staticFilePolicy = write({
   "default-src": ["'none'"],
-  "script-src": ["'self'", "'wasm-unsafe-eval'"],
-  "connect-src": ["'self'"],
   "base-uri": ["'none'"],
   "form-action": ["'none'"],
   "frame-ancestors": ["'none'"],
 });
+
+/**
+ * Policy for the frame that runs the learner's Python (ADR 8). `sandbox` gives it an origin of its
+ * own, so it has no login session, no storage and no way into the page. With no `connect-src` or
+ * `'self'` there is no network either. Its worker comes from a blob, which inherits this policy.
+ */
+export function sandboxPolicy(scriptHash: string): string {
+  return write({
+    "default-src": ["'none'"],
+    "script-src": [`'sha256-${scriptHash}'`, "blob:", "'wasm-unsafe-eval'"],
+    "worker-src": ["blob:"],
+    "base-uri": ["'none'"],
+    "form-action": ["'none'"],
+    "frame-ancestors": ["'self'"],
+    sandbox: ["allow-scripts"],
+  });
+}
 
 function write(directives: Record<string, string[]>): string {
   return Object.entries(directives)

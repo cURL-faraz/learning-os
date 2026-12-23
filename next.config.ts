@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
-import { staticFilePolicy } from "./src/security";
+import { runnerFrame } from "./scripts/runner-frame";
+import { sandboxPolicy, staticFilePolicy } from "./src/security";
 
 const config: NextConfig = {
   poweredByHeader: false,
@@ -27,6 +28,18 @@ const config: NextConfig = {
       {
         source: "/_next/static/:path*",
         headers: [{ key: "Content-Security-Policy", value: staticFilePolicy }],
+      },
+      {
+        source: "/runner/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: sandboxPolicy(runnerFrame().scriptHash) },
+          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        ],
+      },
+      {
+        // The version is in the address, so these never change.
+        source: "/runner/:folder(pyodide-.*)/:file",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       },
     ]),
 };
