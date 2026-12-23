@@ -112,5 +112,6 @@ grid: [a b c, d e f, g h i]
 shapes: { ${ids.map((id) => `${id}: { title: ${id} }`).join(", ")} }
 arrows: [${arrows.slice(0, 16).join(", ")}]
 stages: [{ title: t, text: t, show: [${ids.join(", ")}] }]`));
-  expect(performance.now() - start).toBeLessThan(2000);
+  // About 1.3 s on a laptop and 2.4 s on GitHub's machines.
+  expect(performance.now() - start).toBeLessThan(5000);
 });
