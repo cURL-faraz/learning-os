@@ -25,6 +25,19 @@ learnerTest("the theme follows the device until chosen, then is remembered", asy
   expect(await background(page)).toBe(light);
 });
 
+/** Things to press that are under 44px either way, or stick out of a 375px screen. */
+function tooSmallOrOutside(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("a, button, input:not([type=hidden]), select, textarea, summary, [role=button]")].flatMap(
+      (element) => {
+        const { width, height, left, right } = element.getBoundingClientRect();
+        const isFine = width >= 44 && height >= 44 && left >= 0 && right <= 375;
+        return isFine ? [] : [`${element.outerHTML.slice(0, 80)}: ${width}x${height}, ${left} to ${right}`];
+      },
+    ),
+  );
+}
+
 async function expectScreensToFit(page: Page, paths: string[]) {
   await page.setViewportSize({ width: 375, height: 812 });
   for (const path of paths) {
@@ -33,6 +46,7 @@ async function expectScreensToFit(page: Page, paths: string[]) {
       await page.goto(path);
       const width = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(width, `${path} scrolls sideways`).toBeLessThanOrEqual(375);
+      expect(await tooSmallOrOutside(page), path).toEqual([]);
       const { violations } = await new AxeBuilder({ page }).analyze();
       expect(violations, `${path} in ${colorScheme}`).toEqual([]);
     }

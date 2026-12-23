@@ -26,7 +26,7 @@ export function ThemeChoice({ initial }: { initial: Theme }) {
         <label
           key={theme}
           title={labels[theme]}
-          className="text-muted hover:text-ink has-checked:bg-line has-checked:text-ink has-focus-visible:outline-focus relative grid size-10 cursor-pointer place-items-center rounded-full transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2"
+          className="text-muted hover:text-ink has-checked:bg-line has-checked:text-ink has-focus-visible:outline-focus relative grid size-11 cursor-pointer place-items-center rounded-full transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2"
         >
           <input
             type="radio"

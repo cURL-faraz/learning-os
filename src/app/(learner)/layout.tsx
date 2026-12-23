@@ -13,12 +13,12 @@ export default async function LearnerLayout({ children }: { children: ReactNode 
     <>
       <a
         href="#main"
-        className="bg-surface text-ink fixed top-3 left-3 z-10 -translate-y-20 rounded-lg px-4 py-2 focus:translate-y-0"
+        className="bg-surface text-ink fixed top-3 left-3 z-10 -translate-y-20 rounded-lg px-4 py-3 focus:translate-y-0"
       >
         Skip to content
       </a>
       <header className="border-line border-b">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-8 px-5 sm:px-8">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-4 px-5 sm:gap-x-8 sm:px-8">
           <Link href="/" className="py-4 font-semibold tracking-tight">
             Learning OS
           </Link>
@@ -30,7 +30,7 @@ export default async function LearnerLayout({ children }: { children: ReactNode 
             <form action={logOut}>
               <button
                 type="submit"
-                className="text-muted hover:text-ink min-h-10 cursor-pointer rounded px-1 transition-colors"
+                className="text-muted hover:text-ink min-h-11 cursor-pointer rounded px-1 transition-colors"
               >
                 Log out
               </button>
