@@ -59,3 +59,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Pyodide
+
+Pyodide 314.0.8, unmodified, from the npm package `pyodide`. The build copies four of its files to `public/runner`. Mozilla Public License 2.0; source at https://github.com/pyodide/pyodide/tree/314.0.8. It contains Python and its standard library, under the PSF License: https://docs.python.org/3/license.html
