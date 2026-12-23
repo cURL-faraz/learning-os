@@ -37,5 +37,18 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0",
     "vitest": "5.1.2"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "next typegen && tsc",
+    "lint": "eslint --max-warnings 0",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run lint && npm test && npm run build",
+    "e2e": "npm run build && playwright test",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:update": "npm run db:generate && npm run db:migrate"
   }
 }

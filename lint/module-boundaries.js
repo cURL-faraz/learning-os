@@ -47,10 +47,10 @@ export const moduleBoundaries = {
     }
 
     return {
-      ImportDeclaration: (node) => check(node.source),
-      ExportNamedDeclaration: (node) => check(node.source),
-      ExportAllDeclaration: (node) => check(node.source),
-      ImportExpression: (node) => check(node.source),
+      ImportDeclaration: (node) => { check(node.source); },
+      ExportNamedDeclaration: (node) => { check(node.source); },
+      ExportAllDeclaration: (node) => { check(node.source); },
+      ImportExpression: (node) => { check(node.source); },
       "CallExpression[callee.name='require']"(/** @type {import("estree").CallExpression} */ node) {
         check(/** @type {import("estree").Node | undefined} */ (node.arguments[0]));
       },

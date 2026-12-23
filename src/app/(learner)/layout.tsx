@@ -1,0 +1,46 @@
+import { cookies } from "next/headers";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { logOut, requireLearner } from "@/auth";
+import { parseTheme, THEME_COOKIE, ThemeChoice } from "@/ui";
+import { MainNav } from "./main-nav";
+
+// Layouts do not protect the pages inside them: every page calls the guard as well.
+export default async function LearnerLayout({ children }: { children: ReactNode }) {
+  await requireLearner();
+  const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
+  return (
+    <>
+      <a
+        href="#main"
+        className="bg-surface text-ink fixed top-3 left-3 z-10 -translate-y-20 rounded-lg px-4 py-2 focus:translate-y-0"
+      >
+        Skip to content
+      </a>
+      <header className="border-line border-b">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-8 px-5 sm:px-8">
+          <Link href="/" className="py-4 font-semibold tracking-tight">
+            Learning OS
+          </Link>
+          <div className="order-last w-full sm:order-none sm:w-auto">
+            <MainNav />
+          </div>
+          <div className="ml-auto flex items-center gap-3">
+            <ThemeChoice initial={theme} />
+            <form action={logOut}>
+              <button
+                type="submit"
+                className="text-muted hover:text-ink min-h-10 cursor-pointer rounded px-1 transition-colors"
+              >
+                Log out
+              </button>
+            </form>
+          </div>
+        </div>
+      </header>
+      <main id="main" tabIndex={-1} className="mx-auto max-w-5xl px-5 py-10 outline-none sm:px-8 sm:py-16">
+        {children}
+      </main>
+    </>
+  );
+}
