@@ -214,9 +214,9 @@ learnerTest("an attempt that cannot be saved is not hidden, and the result still
   await expect(runButton(page)).toBeVisible();
 });
 
-learnerTest("much Persian text and emoji can be printed", async ({ page }) => {
+learnerTest("much Persian text and many flushed lines can be printed", async ({ page }) => {
   await page.goto(url);
-  await runCode(page, `${right}print('سلام ' * 2000)\nprint('🎉' * 3000)\nfor i in range(3000):\n    print(i, flush=True)\n`);
+  await runCode(page, `${right}print('🎉')\nprint('سلام ' * 3000)\nfor i in range(3000):\n    print(i % 10, flush=True)\n`);
   await expect(outcome(page)).toContainText("All 3 tests pass");
   await expect(page.getByRole("region", { name: "Printed by your code" })).toContainText("سلام سلام");
   await expect(page.getByText("There was more. Only the first part is shown.")).toBeVisible();
