@@ -36,6 +36,7 @@ export default defineConfig({
         GITHUB_CLIENT_ID: "e2e-client",
         GITHUB_CLIENT_SECRET: "e2e-client-secret",
         ALLOWED_GITHUB_ID: "1001",
+        SHOW_EXAMPLES: "yes",
       },
     },
   ],

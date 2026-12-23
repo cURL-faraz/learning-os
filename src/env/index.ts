@@ -39,6 +39,9 @@ export type Env = z.infer<typeof schema>;
 
 export const isDevelopment = process.env.NODE_ENV === "development";
 
+/** Turns on the pages under /examples, which show synthetic content to the browser tests. */
+export const showExamples = () => process.env["SHOW_EXAMPLES"] === "yes";
+
 let env: Env | undefined;
 
 /** For tools that need the database and nothing else, such as migrations. */
