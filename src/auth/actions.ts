@@ -1,7 +1,9 @@
 "use server";
 
+import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { getDb, loginSession } from "@/db";
 import { getAuth } from "./better-auth";
 
 export async function logIn(): Promise<never> {
@@ -15,6 +17,11 @@ export async function logIn(): Promise<never> {
 
 export async function logOut(): Promise<never> {
   const auth = await getAuth();
-  await auth.api.signOut({ headers: await headers() });
+  const request = { headers: await headers() };
+  // Better Auth clears the cookie even when it could not delete the login session, which would then
+  // live on unseen. So delete it first: a failure here throws and leaves the cookie for another try.
+  const login = await auth.api.getSession(request);
+  if (login) await (await getDb()).delete(loginSession).where(eq(loginSession.id, login.session.id));
+  await auth.api.signOut(request);
   redirect("/login");
 }

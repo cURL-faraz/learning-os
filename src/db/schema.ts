@@ -4,7 +4,7 @@ const moment = (name: string) => timestamp(name, { withTimezone: true });
 const createdAt = () => moment("created_at").notNull().defaultNow();
 const updatedAt = () => moment("updated_at").notNull().defaultNow();
 
-// The four login tables. Column keys are the ones Better Auth expects.
+// The three login tables. Column keys are the ones Better Auth expects.
 
 export const learner = pgTable("learner", {
   id: text("id").primaryKey(),
@@ -56,17 +56,4 @@ export const loginAccount = pgTable(
     index("login_account_learner_id_idx").on(table.userId),
     uniqueIndex("login_account_provider_account_idx").on(table.providerId, table.accountId),
   ],
-);
-
-export const loginVerification = pgTable(
-  "login_verification",
-  {
-    id: text("id").primaryKey(),
-    identifier: text("identifier").notNull(),
-    value: text("value").notNull(),
-    expiresAt: moment("expires_at").notNull(),
-    createdAt: createdAt(),
-    updatedAt: updatedAt(),
-  },
-  (table) => [index("login_verification_identifier_idx").on(table.identifier)],
 );

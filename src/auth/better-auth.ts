@@ -4,7 +4,7 @@ import { betterAuth } from "better-auth";
 import { APIError } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { and, eq } from "drizzle-orm";
-import { getDb, learner, loginAccount, loginSession, loginVerification, type Db } from "@/db";
+import { getDb, learner, loginAccount, loginSession, type Db } from "@/db";
 import { getEnv, type Env } from "@/env";
 
 const DAY = 60 * 60 * 24;
@@ -46,14 +46,18 @@ function configure(db: Db, env: Env) {
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
     telemetry: { enabled: false },
-    advanced: { cookiePrefix: "learning-os" },
+    advanced: {
+      cookiePrefix: "learning-os",
+      // The check insists on a verification table, which nothing writes to (see storeStateStrategy).
+      // The login tests cover the tables that are used.
+      database: { validateSchema: false },
+    },
     database: drizzleAdapter(db, {
       provider: "pg",
       schema: {
         user: learner,
         session: loginSession,
         account: loginAccount,
-        verification: loginVerification,
       },
       // A refused account must also undo the learner row written just before it.
       transaction: true,
@@ -67,6 +71,10 @@ function configure(db: Db, env: Env) {
       },
     },
     account: {
+      // Anyone may start a login, so a started login must not cost a database row. The cookie is
+      // encrypted, lives ten minutes and holds the state and the PKCE verifier. The server keeps no
+      // memory of it; what stops a copied cookie from being used again is GitHub's one-time code.
+      storeStateStrategy: "cookie",
       accountLinking: { enabled: false },
       updateAccountOnSignIn: false,
     },

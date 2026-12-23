@@ -37,18 +37,8 @@ CREATE TABLE "login_session" (
 	CONSTRAINT "login_session_token_unique" UNIQUE("token")
 );
 --> statement-breakpoint
-CREATE TABLE "login_verification" (
-	"id" text PRIMARY KEY NOT NULL,
-	"identifier" text NOT NULL,
-	"value" text NOT NULL,
-	"expires_at" timestamp with time zone NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
-);
---> statement-breakpoint
 ALTER TABLE "login_account" ADD CONSTRAINT "login_account_learner_id_learner_id_fk" FOREIGN KEY ("learner_id") REFERENCES "public"."learner"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "login_session" ADD CONSTRAINT "login_session_learner_id_learner_id_fk" FOREIGN KEY ("learner_id") REFERENCES "public"."learner"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "login_account_learner_id_idx" ON "login_account" USING btree ("learner_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "login_account_provider_account_idx" ON "login_account" USING btree ("provider_id","account_id");--> statement-breakpoint
-CREATE INDEX "login_session_learner_id_idx" ON "login_session" USING btree ("learner_id");--> statement-breakpoint
-CREATE INDEX "login_verification_identifier_idx" ON "login_verification" USING btree ("identifier");
+CREATE INDEX "login_session_learner_id_idx" ON "login_session" USING btree ("learner_id");
