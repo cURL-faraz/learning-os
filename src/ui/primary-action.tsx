@@ -5,9 +5,10 @@ import type { ReactNode } from "react";
 const look =
   "bg-focus text-on-focus inline-flex min-h-12 cursor-pointer items-center justify-center gap-3 rounded-lg px-6 font-medium transition-[filter] hover:brightness-110";
 
-export function PrimaryButton({ children }: { children: ReactNode }) {
+/** Submits its form, unless it is given something else to do. */
+export function PrimaryButton({ children, onClick }: { children: ReactNode; onClick?: () => void }) {
   return (
-    <button type="submit" className={look}>
+    <button type={onClick ? "button" : "submit"} onClick={onClick} className={look}>
       {children}
     </button>
   );

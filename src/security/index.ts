@@ -27,6 +27,23 @@ export function contentSecurityPolicy(options: { nonce: string; isDevelopment: b
     "form-action": ["'self'", "https://github.com"],
     "frame-ancestors": ["'none'"],
   };
+  return write(directives);
+}
+
+/**
+ * Policy for the build's own files. A worker obeys the policy its script arrives with, not the
+ * page's, and these files are served without passing through the proxy.
+ */
+export const staticFilePolicy = write({
+  "default-src": ["'none'"],
+  "script-src": ["'self'", "'wasm-unsafe-eval'"],
+  "connect-src": ["'self'"],
+  "base-uri": ["'none'"],
+  "form-action": ["'none'"],
+  "frame-ancestors": ["'none'"],
+});
+
+function write(directives: Record<string, string[]>): string {
   return Object.entries(directives)
     .map(([name, values]) => `${name} ${values.join(" ")}`)
     .join("; ");

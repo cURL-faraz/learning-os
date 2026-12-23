@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { staticFilePolicy } from "./src/security";
 
 const config: NextConfig = {
   poweredByHeader: false,
@@ -22,6 +23,10 @@ const config: NextConfig = {
           { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains" },
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
         ],
+      },
+      {
+        source: "/_next/static/:path*",
+        headers: [{ key: "Content-Security-Policy", value: staticFilePolicy }],
       },
     ]),
 };
