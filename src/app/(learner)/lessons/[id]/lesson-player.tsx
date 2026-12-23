@@ -1,0 +1,238 @@
+"use client";
+
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { BoardViewer, type BoardControls, type BoardMoves } from "@/boards";
+import { ExercisePanel } from "@/runner";
+import { SceneView } from "@/scenes";
+import { PrimaryButton, PrimaryLink } from "@/ui";
+import { count } from "@/words";
+import { saveAttempt, saveSolutionOpened } from "./actions";
+import { LessonEnd } from "./lesson-end";
+import type { LessonView, PartView, Standing } from "./lesson-view";
+import { Prose } from "./prose";
+import { openQuestion, QuestionCard, type QuestionState } from "./question-card";
+import { StepContent } from "./step-content";
+import { StepRail } from "./step-rail";
+import { usePlace } from "./use-place";
+import { useVisual } from "./use-visual";
+
+interface Props {
+  lesson: LessonView;
+  initial: number;
+  sessionEnd: number | null;
+  standing: Standing;
+}
+
+/** These use the arrow keys themselves. A scene's drawing scrolls with them; a board's moves with the lesson. */
+const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls], pre";
+const quiet =
+  "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
+
+/** One step of a lesson at a time. */
+export function LessonPlayer(props: Props) {
+  // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
+  const [{ lesson, initial, sessionEnd, standing: known }] = useState(props);
+  const { steps } = lesson;
+  const titles = steps.map(({ title }) => title);
+  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, standing: known });
+  const { step, isSeen, moves, isLast, standing, goTo, goOn, goBack } = place;
+  const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
+
+  const top = useRef<HTMLDivElement>(null);
+  const start = useRef<HTMLHeadingElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const board = useRef<BoardControls>(null);
+  const [boardMoves, setBoardMoves] = useState<BoardMoves>({ canGoBack: false, canGoOn: true });
+  const visual = useVisual(board);
+  /** Finished since the lesson was opened, saved or not. */
+  const [finishedHere, setFinishedHere] = useState<readonly string[]>([]);
+
+  useEffect(() => {
+    if (!moves) return;
+    top.current?.scrollIntoView({ block: "start" });
+    start.current?.focus({ preventScroll: true });
+  }, [moves]);
+
+  // Runs while Next, which is about to go, still has the focus. That would otherwise be lost.
+  const keepFocus = useCallback(
+    (button: HTMLButtonElement) => () => {
+      if (button === document.activeElement) end.current?.focus({ preventScroll: true });
+    },
+    [],
+  );
+
+  const onNext = () => {
+    if (visual.bringBack()) return;
+    if (board.current) board.current.goOn();
+    else goOn();
+  };
+  const onPrevious = () => {
+    if (!board.current?.canGoBack) goBack();
+    else if (!visual.bringBack()) board.current.goBack();
+  };
+
+  const current = steps[step];
+  const hasBoard = current?.core.some((part) => part.kind === "board" && part.result.ok) ?? false;
+  const hasNext = !isLast || (hasBoard && boardMoves.canGoOn);
+
+  // The one listener for the arrow keys: they do what Previous and Next do.
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (!isSeen || (event.target instanceof Element && event.target.closest(usesArrows))) return;
+    if (event.key === "ArrowRight" && hasNext) onNext();
+    else if (event.key === "ArrowLeft") onPrevious();
+    else return;
+    // Else a focused drawing would scroll as well.
+    event.preventDefault();
+  });
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => { onKeyDown(event); };
+    window.addEventListener("keydown", listen);
+    return () => { window.removeEventListener("keydown", listen); };
+  }, []);
+
+  if (!current) return null;
+  const isFinished = (exerciseId: string) => !standing.exercisesLeft.includes(exerciseId) || finishedHere.includes(exerciseId);
+  const hasExerciseToDo = current.core.some((part) => part.kind === "exercise" && !isFinished(part.exercise.id));
+  // Saved as the end, not done, and nothing of this lesson is left: then the vault has other steps or exercises now.
+  const isEndGone =
+    isLast && isSeen && place.isPlaceSaved && !standing.isDone &&
+    !steps.some(({ core }) => core.some((part) => part.kind === "exercise" && standing.exercisesLeft.includes(part.exercise.id)));
+  const { id: lessonId } = lesson;
+
+  const showPart = (part: PartView) => {
+    switch (part.kind) {
+      case "text":
+        return <Prose html={part.html} />;
+      case "board":
+        return part.result.ok ? (
+          <div ref={visual.watch} className="scroll-mt-4">
+            <BoardViewer board={part.result.board} controls={board} onPassed={isLast ? undefined : goOn} onMoved={setBoardMoves} />
+          </div>
+        ) : (
+          <div className="border-edge rounded-xl border border-dashed p-6">
+            <p className="font-semibold">This board can’t be shown</p>
+            <p className="text-muted mt-1">{part.result.reason} You can go on without it.</p>
+          </div>
+        );
+      case "scene":
+        return (
+          <div ref={visual.watch} data-scene className="scroll-mt-4">
+            <SceneView scene={part.scene} onReady={visual.onReady} />
+          </div>
+        );
+      case "exercise": {
+        const { exercise } = part;
+        return (
+          <ExercisePanel
+            key={exercise.id}
+            exercise={exercise}
+            isFinished={isFinished(exercise.id)}
+            onAttempt={(attempt) => {
+              if (attempt.passed) setFinishedHere((all) => [...all, exercise.id]);
+              place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, ...attempt }));
+            }}
+            onSolutionOpened={() => {
+              setFinishedHere((all) => [...all, exercise.id]);
+              place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id }));
+            }}
+          />
+        );
+      }
+      case "question": {
+        const { question } = part;
+        return (
+          <QuestionCard
+            lessonId={lessonId}
+            question={question}
+            state={questions[question.id] ?? openQuestion(question)}
+            onChange={(state) => { setQuestions((all) => ({ ...all, [question.id]: state })); }}
+            onLessonChanged={place.noteChange}
+          />
+        );
+      }
+    }
+  };
+
+  return (
+    // At least as high as the screen below its scroll margin, and with nothing under the bar: so Next is
+    // always at the bottom of the screen, however short the step.
+    <div ref={top} data-wide className="-mb-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 sm:mb-10">
+        <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{lesson.title}</h1>
+        {isSeen && <StepRail titles={titles} step={step} isDone={standing.isDone} onPick={goTo} />}
+        {!moves && (
+          <p className="text-muted w-full">
+            About {count(lesson.timeBox, "minute")} in all. Your place is saved as you go.
+          </p>
+        )}
+      </div>
+
+      {isSeen ? (
+        <StepContent key={step} step={current} heading={start} showPart={showPart} hasMoved={moves > 0} />
+      ) : (
+        <div className="mx-auto max-w-[42rem]">
+          <h2 ref={start} tabIndex={-1} className="text-3xl font-semibold tracking-tight outline-none">This session ends here.</h2>
+          <p className="text-muted mt-2">
+            Next time you start at step {step + 1} of {titles.length}.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <PrimaryLink href="/">Go to Today</PrimaryLink>
+            <button type="button" onClick={place.keepGoing} className={quiet}>Keep going</button>
+          </div>
+        </div>
+      )}
+
+      {isLast && isSeen && (
+        <div ref={end} tabIndex={-1} aria-live="polite" className="mx-auto mt-12 max-w-[42rem] outline-none">
+          <LessonEnd lesson={lesson} {...standing} onPick={goTo} />
+        </div>
+      )}
+
+      <div className="min-h-10 grow" />
+      <div data-bar className="bg-paper sticky bottom-0">
+        <Messages place={place} isEndGone={isEndGone} />
+        {isSeen && (
+          <div className="border-line flex justify-between gap-3 border-t py-3">
+            <button type="button" aria-disabled={step === 0 && !boardMoves.canGoBack} onClick={onPrevious} className={quiet}>Previous</button>
+            {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>Next</PrimaryButton>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** What went wrong with saving, right above the bar's buttons, and the way to mend it. */
+function Messages({ place, isEndGone }: { place: ReturnType<typeof usePlace>; isEndGone: boolean }) {
+  const { unsaved, isTrying, tryAgain, openAgain } = place;
+  const box = useRef<HTMLDivElement>(null);
+  // Runs while the button that is about to go still has the focus, which would otherwise be lost.
+  const keepFocus = useCallback(
+    (button: HTMLButtonElement) => () => {
+      if (button === document.activeElement) box.current?.focus({ preventScroll: true });
+    },
+    [],
+  );
+  const what = [unsaved.place && "place", unsaved.work && "progress on the exercise"].filter(Boolean).join(" and your ");
+  const hasChanged = place.hasChanged || isEndGone;
+  return (
+    <div ref={box} role="status" tabIndex={-1} className={`grid gap-3 outline-none ${hasChanged || what ? "border-line border-t py-3" : ""}`}>
+      {what !== "" && (
+        <div className="flex items-center gap-4">
+          <span>Your {what} could not be saved.</span>
+          <button ref={keepFocus} type="button" aria-disabled={isTrying} onClick={() => void tryAgain()} className={`${quiet} shrink-0`}>
+            {isTrying ? "Trying again…" : "Try again"}
+          </button>
+        </div>
+      )}
+      {hasChanged && (
+        <div className="flex items-center gap-4">
+          <span>This lesson has changed.</span>
+          {/* Saves first what is not saved yet, and stays here if that fails. */}
+          <PrimaryButton isQuiet={!isEndGone} isOff={isTrying} onClick={() => void openAgain()}>Open it again</PrimaryButton>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -106,7 +106,7 @@ solution: |
 ${fence("question", 'id: q\nkind: single\nprompt: P\noptions: ["  return x", "return x"]\nanswer: "  return x"\nexplanation: E\nnodes: []')}`;
   const [text, scene, exercise, question] = lessonOf(body).steps[0]?.core ?? [];
   expect(text).toMatchObject({
-    html: '<p dir="auto">Compare <code dir="auto"> token</code> and <code dir="auto">a  b</code>.</p>\n',
+    html: '<p dir="auto">Compare <code dir="auto" data-short=""> token</code> and <code dir="auto" data-short="">a  b</code>.</p>\n',
   });
   expect(scene).toMatchObject({ scene: { props: { text: "  a  b " } } });
   expect(exercise).toMatchObject({
@@ -129,7 +129,7 @@ test("Windows line endings and a byte order mark change nothing", () => {
 test("Markdown gives tables, code blocks and a direction for each block", () => {
   expect(html("| a |\n|---|\n| سلام |")).toContain('<td dir="auto">سلام</td>');
   expect(html("```python\nx  < 1\n```")).toBe(
-    '<pre dir="ltr"><code class="language-python">x  &lt; 1\n</code></pre>\n',
+    '<pre dir="ltr" data-scrolls><code class="language-python">x  &lt; 1\n</code></pre>\n',
   );
   expect(html("- سلام\n\n  Second")).toBe(
     '<ul>\n<li dir="auto">\n<p>سلام</p>\n<p dir="auto">Second</p>\n</li>\n</ul>\n',
@@ -234,7 +234,7 @@ test("a source line must name a source from the header", () => {
 test("a source keeps the markup of its detail", () => {
   const step = lessonOf("## Step\n\nText.\n\n### Source\n\n- handbook, README and `a_b` (*new*)\n- handbook").steps[0];
   expect(step?.sources.map(({ detail }) => detail)).toEqual([
-    'README and <code dir="auto">a_b</code> (<em>new</em>)',
+    'README and <code dir="auto" data-short="">a_b</code> (<em>new</em>)',
     "",
   ]);
 });

@@ -1,0 +1,208 @@
+"use client";
+
+import { useId, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
+import { saveAnswer, showModelAnswer } from "./actions";
+import type { Feedback, QuestionView } from "./lesson-view";
+
+/** How far the learner is with one question. The lesson keeps it, so it is still there after moving on. */
+export interface QuestionState {
+  response: string[];
+  /** Set once the model answer is shown, while the learner has not rated themselves. */
+  modelAnswer?: string;
+  feedback?: Feedback;
+}
+
+export const openQuestion = ({ earlier }: QuestionView): QuestionState => earlier ?? { response: [] };
+
+interface Props {
+  lessonId: string;
+  question: QuestionView;
+  state: QuestionState;
+  onChange: (state: QuestionState) => void;
+  /** The lesson was edited, and this question can no longer be answered as it is here. */
+  onLessonChanged: () => void;
+}
+
+const ratings = { "got-it": "Got it", partly: "Partly", "not-yet": "Not yet" } as const;
+const button =
+  "border-edge hover:border-focus aria-disabled:border-line aria-disabled:text-muted min-h-12 cursor-pointer rounded-lg border px-5 font-medium transition-colors aria-disabled:cursor-default";
+
+export function QuestionCard({ lessonId, question, state, onChange, onLessonChanged }: Props) {
+  const { id: questionId, kind, prompt, options } = question;
+  const { response, modelAnswer, feedback } = state;
+  const [isWaiting, setWaiting] = useState(false);
+  const [failure, setFailure] = useState("");
+  const below = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLElement>(null);
+  const promptId = useId();
+  const canAnswer = !isWaiting && response.some((text) => text.trim());
+
+  /** Asks the server, then shows what it gave. The pressed button goes away, so the focus moves on. */
+  async function ask<T>(request: () => Promise<T | null>, next: (answer: T) => QuestionState, ifItFails: string) {
+    if (!canAnswer) return;
+    setWaiting(true);
+    setFailure("");
+    try {
+      const answer = await request();
+      if (answer === null) {
+        onLessonChanged();
+        return;
+      }
+      flushSync(() => { onChange(next(answer)); });
+      below.current?.focus();
+    } catch {
+      setFailure(ifItFails);
+    } finally {
+      setWaiting(false);
+    }
+  }
+  function save(selfRating?: Feedback["result"]) {
+    const answer = { lessonId, questionId, response, ...(selfRating && { selfRating }) };
+    void ask(() => saveAnswer(answer), (given) => ({ response, feedback: given }), "Your answer could not be saved.");
+  }
+  function compare() {
+    void ask(
+      () => showModelAnswer({ lessonId, questionId }),
+      (answer) => ({ response, modelAnswer: answer }),
+      "The model answer could not be loaded.",
+    );
+  }
+  function startAgain() {
+    flushSync(() => { onChange({ response: [] }); });
+    card.current?.querySelector<HTMLElement>("input, textarea")?.focus();
+  }
+
+  return (
+    <section ref={card} aria-labelledby={promptId} className="border-line border-t pt-6">
+      <h3 id={promptId} dir="auto" className="text-lg leading-snug font-semibold whitespace-pre-wrap">{prompt}</h3>
+      {kind === "multiple" && <p className="text-muted mt-1">Pick all that fit.</p>}
+
+      {kind === "short" ? (
+        feedback || modelAnswer !== undefined ? (
+          <Labelled label="Your answer">{response[0]}</Labelled>
+        ) : (
+          <textarea
+            aria-labelledby={promptId}
+            dir="auto"
+            rows={3}
+            maxLength={5000}
+            readOnly={isWaiting}
+            value={response[0] ?? ""}
+            onChange={(event) => { onChange({ response: [event.target.value] }); }}
+            className="bg-surface border-edge mt-4 block w-full rounded-lg border px-4 py-3"
+          />
+        )
+      ) : (
+        <Options
+          {...{ promptId, kind, options, response, feedback }}
+          name={questionId}
+          onPick={(picked) => {
+            if (!isWaiting) onChange({ response: picked });
+          }}
+        />
+      )}
+
+      {!feedback && modelAnswer === undefined && (
+        <button
+          type="button"
+          aria-disabled={!canAnswer}
+          onClick={() => {
+            if (kind === "short") compare();
+            else save();
+          }}
+          className={`${button} mt-4`}
+        >
+          {kind === "short" ? "Compare" : "Check"}
+        </button>
+      )}
+
+      <div ref={below} tabIndex={-1} className="outline-none">
+        {!feedback && modelAnswer !== undefined && (
+          <>
+            <Labelled label="A model answer">{modelAnswer}</Labelled>
+            <p className="mt-5 font-medium">How close was yours?</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(["got-it", "partly", "not-yet"] as const).map((rating) => (
+                <button key={rating} type="button" aria-disabled={isWaiting} onClick={() => { save(rating); }} className={button}>
+                  {ratings[rating]}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {feedback && (
+          <>
+            {kind === "short" && <Labelled label="A model answer">{feedback.answer[0]}</Labelled>}
+            <p className="mt-5 font-semibold">
+              {kind === "short"
+                ? `You said: ${ratings[feedback.result].toLowerCase()}`
+                : feedback.result === "got-it" ? "That’s right" : "Not quite"}
+            </p>
+            <p dir="auto" className="mt-1 whitespace-pre-wrap">{feedback.explanation}</p>
+            <button
+              type="button"
+              onClick={startAgain}
+              className="text-muted hover:text-ink min-h-11 cursor-pointer underline underline-offset-4"
+            >
+              Answer again
+            </button>
+          </>
+        )}
+      </div>
+      <p role="status">{failure && <span className="mt-3 block">{failure} Try once more.</span>}</p>
+    </section>
+  );
+}
+
+function Labelled({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="mt-4">
+      <p className="text-muted">{label}</p>
+      <p dir="auto" className="mt-1 break-words whitespace-pre-wrap">{children}</p>
+    </div>
+  );
+}
+
+interface OptionsProps {
+  promptId: string;
+  name: string;
+  kind: "single" | "multiple";
+  options: string[];
+  response: string[];
+  feedback: Feedback | undefined;
+  onPick: (response: string[]) => void;
+}
+
+function Options({ promptId, name, kind, options, response, feedback, onPick }: OptionsProps) {
+  const pick = (option: string, isPicked: boolean) => {
+    if (kind === "single") onPick([option]);
+    else onPick(isPicked ? [...response, option] : response.filter((other) => other !== option));
+  };
+  return (
+    <div role={kind === "single" ? "radiogroup" : "group"} aria-labelledby={promptId} className="mt-4 grid gap-2">
+      {options.map((option) => {
+        const isPicked = response.includes(option);
+        const isRight = feedback?.answer.includes(option);
+        const note = isRight ? (isPicked ? "Your pick, right" : "Right answer") : isPicked ? "Your pick" : "";
+        return (
+          <label
+            key={option}
+            className={`bg-surface flex min-h-12 items-center gap-3 rounded-lg border px-4 py-2.5 ${isRight ? "border-result" : "border-line"} ${feedback ? "" : "hover:border-focus has-checked:border-focus cursor-pointer"}`}
+          >
+            <input
+              type={kind === "single" ? "radio" : "checkbox"}
+              name={name}
+              checked={isPicked}
+              disabled={feedback !== undefined}
+              onChange={(event) => { pick(option, event.target.checked); }}
+              className="accent-focus size-5 shrink-0"
+            />
+            <span dir="auto" className="min-w-0 flex-1 break-words whitespace-pre-wrap">{option}</span>
+            {feedback && note && <span className={`shrink-0 text-sm ${isRight ? "text-result" : "text-muted"}`}>{note}</span>}
+          </label>
+        );
+      })}
+    </div>
+  );
+}

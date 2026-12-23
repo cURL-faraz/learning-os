@@ -12,6 +12,8 @@ export interface Markdown {
 }
 
 const obsidianLink = /!?\[\[[^[\]\n]+\]\]/g;
+/** Inline code up to this length fits one line on a phone, also in a list. */
+const shortCode = 24;
 const htmlTag = /<(?:\/?[a-z][^<>]*>|!--)/i;
 
 /**
@@ -64,7 +66,10 @@ export function readMarkdown(text: string, problems: FileProblems): Markdown {
         problems.error(lineAt(at), "Images are not supported in lessons.", "Use a los:board or los:scene block.");
       }
       // Leaving code out of the direction of the text around it needs a direction of its own.
-      if (token.type === "code_inline") token.attrSet("dir", "auto");
+      if (token.type === "code_inline") {
+        token.attrSet("dir", "auto");
+        if (token.content.length <= shortCode) token.attrSet("data-short", "");
+      }
       if (token.type === "link_open") {
         const address = String(token.attrGet("href") ?? "");
         if (!/^(https?:\/\/|mailto:)/i.test(address)) {
@@ -117,10 +122,13 @@ export function readMarkdown(text: string, problems: FileProblems): Markdown {
     const token = tokens[index];
     const language = /^[\w+#-]+/.exec(token?.info ?? "")?.[0];
     const attribute = language ? ` class="language-${escapeHtml(language)}"` : "";
-    return `<pre dir="ltr"><code${attribute}>${escapeHtml(token?.content ?? "")}</code></pre>\n`;
+    return `<pre dir="ltr" data-scrolls><code${attribute}>${escapeHtml(token?.content ?? "")}</code></pre>\n`;
   };
   markdown.renderer.rules["fence"] = codeBlock;
   markdown.renderer.rules["code_block"] = codeBlock;
+  // A wide table scrolls inside itself instead of making the page wider.
+  markdown.renderer.rules["table_open"] = () => "<div data-scrolls><table>\n";
+  markdown.renderer.rules["table_close"] = () => "</table></div>\n";
   markdown.renderer.rules["image"] = (tokens, index) => escapeHtml(tokens[index]?.content ?? "");
 
   const tokens = markdown.parse(text, {});

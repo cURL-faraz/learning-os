@@ -33,6 +33,25 @@ export function readDraft(exercise: Exercise): Draft {
   }
 }
 
+const hintsKeyOf = ({ id }: Exercise) => `exercise-hints:${id}`;
+
+/** How many hints the learner has opened. Kept apart from the code, which a reset or a new starter replaces. */
+export function readHints(exercise: Exercise): number {
+  try {
+    return z.int().check(z.gte(0)).safeParse(Number(localStorage.getItem(hintsKeyOf(exercise)))).data ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function saveHints(exercise: Exercise, opened: number) {
+  try {
+    localStorage.setItem(hintsKeyOf(exercise), String(opened));
+  } catch {
+    // Then they are open for as long as the page lives.
+  }
+}
+
 /** Says whether the code will survive a reload. */
 export function saveDraft(exercise: Exercise, code: string): boolean {
   const { starter } = exercise;

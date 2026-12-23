@@ -1,7 +1,8 @@
 "use client";
 
+import { useEffect } from "react";
 import type { Scene, SceneProps } from "@/content";
-import { registry } from "./registry";
+import { registry, type SceneEvents } from "./registry";
 
 type KnownScene = { [Type in keyof SceneProps]: { type: Type; props: SceneProps[Type] } }[keyof SceneProps];
 
@@ -9,8 +10,12 @@ type KnownScene = { [Type in keyof SceneProps]: { type: Type; props: SceneProps[
 const isKnown = (scene: Scene): scene is KnownScene => Object.hasOwn(registry, scene.type);
 
 /** Shows one scene of a lesson. */
-export function SceneView({ scene }: { scene: Scene }) {
+export function SceneView({ scene, onReady }: { scene: Scene } & SceneEvents) {
+  const isUnknown = !isKnown(scene);
+  useEffect(() => {
+    if (isUnknown) onReady?.();
+  }, [isUnknown, onReady]);
   if (!isKnown(scene)) return <p>This scene cannot be shown: the app does not know the type “{scene.type}”.</p>;
   const Component = registry[scene.type];
-  return <Component {...scene.props} />;
+  return <Component {...scene.props} onReady={onReady} />;
 }

@@ -1,14 +1,17 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { flushSync } from "react-dom";
 import type { Exercise } from "@/content";
 import { PrimaryButton } from "@/ui";
 import type { EditorHandle } from "./code-editor";
-import { readDraft, saveDraft } from "./draft";
+import { readDraft, readHints, saveDraft, saveHints } from "./draft";
 import { codeBlock, nextFix, RunDetails, RunSummary } from "./run-results";
 import { createRunner, type Loading, type Run, type Runner } from "./runner";
+
+/** Nothing else changes the opened hints while the panel shows. */
+const neverChanges = () => () => undefined;
 
 const CodeEditor = dynamic(() => import("./code-editor").then((module) => module.CodeEditor), {
   ssr: false,
@@ -26,15 +29,18 @@ interface Props {
   onAttempt?: (attempt: Attempt) => void;
   /** The first time the solution is opened here. */
   onSolutionOpened?: () => void;
+  /** Passed, or its solution was opened: going on is the main thing to do now, and running the tests is not. */
+  isFinished?: boolean;
   timeLimitMs?: number;
 }
 
 /**
  * One exercise: read, write, run the tests, see what to fix. Python (about 6 MB) starts loading when
  * the panel is mounted, so mount it when the learner gets to the exercise. Give it `key={exercise.id}`
- * if one exercise can replace another.
+ * if one exercise can replace another. Side by side, a line of 80 characters fits the editor and the solution,
+ * also where the browser rounds each letter up to a whole pixel, as Chromium on Linux does.
  */
-export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimitMs = 10_000 }: Props) {
+export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinished = false, timeLimitMs = 10_000 }: Props) {
   const { title, prompt, tests, hints, solution } = exercise;
   const names = tests.map(({ name }) => name);
 
@@ -46,7 +52,9 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
   const [hasFailedToLoad, setHasFailedToLoad] = useState(false);
   const [phase, setPhase] = useState<"idle" | "waiting" | "running">("idle");
   const [run, setRun] = useState<Run | null>(null);
-  const [hintsShown, setHintsShown] = useState(0);
+  const hintsBefore = useSyncExternalStore(neverChanges, () => readHints(exercise), () => 0);
+  const [hintsOpened, setHintsOpened] = useState<number | null>(null);
+  const hintsShown = Math.min(hintsOpened ?? hintsBefore, hints.length);
   const [isSolutionOpen, setIsSolutionOpen] = useState(false);
   const wasSolutionOpened = useRef(false);
   /** The learner's code that a reset or a changed starter replaced, until they write again. */
@@ -103,6 +111,8 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
     });
     if (runner.current !== current) return;
     if (losesFocus) status.current?.focus();
+    // On a phone it is below the editor, out of view.
+    status.current?.scrollIntoView({ block: "nearest" });
     if (!isStopped) onAttempt?.({ passed: finished.passed, durationMs: finished.durationMs });
   }
 
@@ -125,8 +135,8 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
 
   return (
     <section aria-label={`Exercise: ${title}`} className="@container">
-      <div className="grid grid-cols-1 gap-x-10 gap-y-6 @3xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] @3xl:grid-rows-[auto_1fr]">
-        <div className="min-w-0">
+      <div className="grid grid-cols-1 gap-x-10 gap-y-6 @6xl:grid-cols-[minmax(0,1fr)_54rem] @6xl:grid-rows-[auto_auto_1fr]">
+        <div className="max-w-[42rem] min-w-0">
           <h2 className="text-2xl font-semibold tracking-tight">{title}</h2>
           <div className="mt-3 grid gap-3">
             {prompt.trim().split(/\n\s*\n/).map((paragraph, index) => (
@@ -137,7 +147,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
           </div>
         </div>
 
-        <div className="grid min-w-0 grid-cols-1 content-start gap-5 @3xl:row-span-2">
+        <div className="grid min-w-0 grid-cols-1 content-start gap-5 @6xl:row-span-2">
           <div>
             <CodeEditor
               handle={editor}
@@ -173,7 +183,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <PrimaryButton onClick={() => void runTests()}>
+            <PrimaryButton isQuiet={isFinished} onClick={() => void runTests()}>
               {phase === "idle" ? "Run tests" : phase === "waiting" ? "Waiting for Python…" : "Running…"}
             </PrimaryButton>
             {phase === "running" && (
@@ -205,39 +215,40 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
           {run && <RunDetails run={run} names={names} />}
         </div>
 
-        <div className="grid min-w-0 grid-cols-1 content-start gap-4">
-          {hints.length > 0 && (
-            <div>
-              <ol aria-live="polite" className="grid gap-3 not-empty:mb-4">
-                {hints.slice(0, hintsShown).map((hint, index) => (
-                  <li key={index} className="border-edge border-l-2 pl-4">
-                    <span className="text-muted block text-sm">
-                      Hint {index + 1} of {hints.length}
-                    </span>
-                    <span className="break-words whitespace-pre-line">{hint}</span>
-                  </li>
-                ))}
-              </ol>
-              <QuietButton
-                isOff={hintsShown === hints.length}
-                onClick={() => {
-                  setHintsShown(Math.min(hintsShown + 1, hints.length));
-                }}
-              >
-                {hintsShown === 0 ? "Show a hint" : hintsShown < hints.length ? "Show the next hint" : "No more hints"}
-              </QuietButton>
-            </div>
-          )}
-          <div>
-            <QuietButton onClick={toggleSolution} expands={{ id: solutionId, isOpen: isSolutionOpen }}>
-              {isSolutionOpen ? "Hide solution" : "Show solution"}
+        {hints.length > 0 && (
+          <div className="max-w-[42rem] min-w-0 @6xl:row-span-2">
+            <ol aria-live="polite" className="grid gap-3 not-empty:mb-4">
+              {hints.slice(0, hintsShown).map((hint, index) => (
+                <li key={index} className="border-edge border-l-2 pl-4">
+                  <span className="text-muted block text-sm">
+                    Hint {index + 1} of {hints.length}
+                  </span>
+                  <span className="break-words whitespace-pre-line">{hint}</span>
+                </li>
+              ))}
+            </ol>
+            <QuietButton
+              isOff={hintsShown === hints.length}
+              onClick={() => {
+                const opened = Math.min(hintsShown + 1, hints.length);
+                setHintsOpened(opened);
+                saveHints(exercise, opened);
+              }}
+            >
+              {hintsShown === 0 ? "Show a hint" : hintsShown < hints.length ? "Show the next hint" : "No more hints"}
             </QuietButton>
-            {isSolutionOpen && (
-              <pre id={solutionId} tabIndex={0} role="region" aria-label="Solution" className={`${codeBlock} mt-3`}>
-                {solution}
-              </pre>
-            )}
           </div>
+        )}
+
+        <div className="min-w-0 @6xl:col-start-2">
+          <QuietButton onClick={toggleSolution} expands={{ id: solutionId, isOpen: isSolutionOpen }}>
+            {isSolutionOpen ? "Hide solution" : "Show solution"}
+          </QuietButton>
+          {isSolutionOpen && (
+            <pre id={solutionId} tabIndex={0} role="region" aria-label="Solution" className={`${codeBlock} mt-3`}>
+              {solution}
+            </pre>
+          )}
         </div>
       </div>
     </section>

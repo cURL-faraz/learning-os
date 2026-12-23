@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Exercise, Lesson, Question } from "@/content";
 import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, type Db } from "@/db";
-import { judge, readResponse, type Answer } from "./answers";
+import { judge, LessonChangedError, readResponse, type Answer } from "./answers";
 import { goTo, hasReachedEnd, placeIn, trailTo, type Place, type ShownStep } from "./place";
 
 export type LessonStatus = "new" | "started" | "done";
@@ -30,9 +30,11 @@ type Tx = Pick<Db, "select" | "selectDistinctOn" | "insert" | "update">;
 type Exercises = ReadonlyMap<string, ExerciseProgress>;
 
 const statusOf = ({ doneAt }: { doneAt: Date | null }) => (doneAt ? "done" : "started");
+/** An exercise no longer holds its lesson back once it passed or its solution was opened. */
+export const isFinished = ({ passed, solutionOpened }: ExerciseProgress) => passed || solutionOpened;
 const isFinishedIn = (exercises: Exercises) => (id: string) => {
   const exercise = exercises.get(id);
-  return exercise !== undefined && (exercise.passed || exercise.solutionOpened);
+  return exercise !== undefined && isFinished(exercise);
 };
 
 /**
@@ -46,11 +48,11 @@ export async function getProgress(
   const db = await getDb();
   const byId = new Map([...lessons].map((lesson) => [lesson.id, lesson]));
   const rows = await db.select().from(lessonProgress).where(eq(lessonProgress.learnerId, learnerId));
-  const isFinished = isFinishedIn(await readExercises(db, learnerId, [...byId.values()]));
+  const isFinishedNow = isFinishedIn(await readExercises(db, learnerId, [...byId.values()]));
   return new Map(
     rows.map((row) => {
       const lesson = byId.get(row.lessonId);
-      const place = lesson ? placeIn(lesson, row, isFinished) : { step: 0, lastStep: 0, exercisesLeft: 0 };
+      const place = lesson ? placeIn(lesson, row, isFinishedNow) : { step: 0, lastStep: 0, exercisesLeft: 0 };
       return [row.lessonId, { ...place, status: statusOf(row), touchedAt: row.touchedAt }];
     }),
   );
@@ -111,9 +113,9 @@ export async function recordAnswer(
 ): Promise<Answer["result"]> {
   const { questionId, selfRating } = answer;
   const question = questionsOf(lesson).find(({ id }) => id === questionId);
-  if (!question) throw new RangeError(`The lesson "${lesson.id}" has no question "${questionId}".`);
+  if (!question) throw new LessonChangedError(`The lesson "${lesson.id}" has no question "${questionId}".`);
   const response = readResponse(question, answer.response);
-  if (!response) throw new RangeError(`This answer does not fit the question "${questionId}".`);
+  if (!response) throw new LessonChangedError(`This answer does not fit the question "${questionId}".`);
   const result = judge(question, response, selfRating);
   await record(learnerId, lesson, async (tx) => {
     await tx.insert(questionAnswer).values({ learnerId, lessonId: lesson.id, questionId, nodeIds: question.nodes, response, result });
@@ -212,7 +214,8 @@ async function readAnswers(tx: Tx, learnerId: string, lesson: Lesson): Promise<M
     rows.flatMap((row) => {
       const question = questions.get(row.questionId);
       const chosen = question && readResponse(question, row.response);
-      return chosen ? [[row.questionId, { response: chosen, result: row.result }]] : [];
+      // The answer in the vault may have been corrected since, so options are compared again.
+      return chosen ? [[row.questionId, { response: chosen, result: judge(question, chosen, row.result) }]] : [];
     }),
   );
 }
@@ -229,5 +232,5 @@ function questionsOf(lesson: Lesson): Question[] {
 
 function requireExercise(lesson: Lesson, id: string): void {
   if (exercisesOf(lesson).some((exercise) => exercise.id === id)) return;
-  throw new RangeError(`The lesson "${lesson.id}" has no exercise "${id}".`);
+  throw new LessonChangedError(`The lesson "${lesson.id}" has no exercise "${id}".`);
 }

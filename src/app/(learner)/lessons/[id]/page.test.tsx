@@ -6,6 +6,7 @@ import { browserCookies } from "../../../../../tests/support/next-headers";
 import { FakeGitHub, writeVault } from "../../../../../tests/support/vault";
 
 vi.mock("next/headers", () => import("../../../../../tests/support/next-headers"));
+vi.mock("next/font/local", () => ({ default: () => ({ className: "hand" }) }));
 
 const secret = "s".repeat(32);
 const lessonId = "how-queues-work";
@@ -64,5 +65,102 @@ test("a place with a text that is far too long is refused", async () => {
   const long = "x".repeat(100_000);
   await expect(savePlace({ lessonId: long, step, isOpening: false })).rejects.toThrow("Too big");
   await expect(savePlace({ lessonId, step: { ...step, title: long }, isOpening: false })).rejects.toThrow("Too big");
-  await expect(savePlace({ lessonId, step, isOpening: false })).resolves.toBeUndefined();
+  await expect(savePlace({ lessonId, step, isOpening: false })).resolves.toEqual({
+    isDone: false,
+    exercisesLeft: ["take-next"],
+  });
+});
+
+test("the page gets no answer before the learner gave one", async () => {
+  await logIn({});
+  const { getLesson } = await import("@/content");
+  const { getLessonProgress } = await import("@/progress");
+  const { viewLesson } = await import("./lesson-view");
+  const { saveAnswer, showModelAnswer } = await import("./actions");
+  const lesson = await getLesson(lessonId);
+  if (!lesson) throw new Error("The fixture lesson is gone.");
+  const view = async () => viewLesson(lesson, (await getLessonProgress("me", lesson)).answers);
+  const explanations = ["first in, first out", "two spaces in front", "joining order decides"];
+
+  const before = JSON.stringify(await view());
+  for (const secret of [...explanations, "Nobody can be overtaken"]) expect(before).not.toContain(secret);
+  expect(await showModelAnswer({ lessonId, questionId: "queue-fair" })).toContain("Nobody can be overtaken");
+  expect(await showModelAnswer({ lessonId, questionId: "queue-order" })).toBeNull();
+
+  const response = ["The one who came last"];
+  const feedback = await saveAnswer({ lessonId, questionId: "queue-order", response });
+  expect(feedback).toEqual({
+    result: "not-yet",
+    answer: ["The one who came first"],
+    explanation: "A queue is first in, first out.",
+  });
+  const questions = (await view()).steps.flatMap(({ core }) => core.flatMap((part) => (part.kind === "question" ? part.question : [])));
+  expect(questions.map(({ earlier }) => earlier)).toEqual([{ response, feedback }, null, null]);
+});
+
+test("an exercise counts once it passed or its solution was opened", async () => {
+  await logIn({});
+  const { saveAttempt, savePlace, saveSolutionOpened } = await import("./actions");
+  const exerciseId = "take-next";
+  const step = { index: 4, title: "Check yourself", isSeen: true };
+  const left = { isDone: false, exercisesLeft: [exerciseId] };
+  expect(await savePlace({ lessonId, step, isOpening: false })).toEqual(left);
+  expect(await saveAttempt({ lessonId, exerciseId, passed: false, durationMs: 12.5 })).toEqual(left);
+  const done = { isDone: true, exercisesLeft: [] };
+  expect(await saveSolutionOpened({ lessonId, exerciseId })).toEqual(done);
+  // The panel reports it again after a reload.
+  expect(await saveSolutionOpened({ lessonId, exerciseId })).toEqual(done);
+});
+
+test("what the lesson no longer has gives null, so the page can say that the lesson changed", async () => {
+  await logIn({});
+  const { saveAnswer, saveAttempt, savePlace, saveSolutionOpened, showModelAnswer } = await import("./actions");
+  const step = { index: 0, title: "a", isSeen: true };
+  expect(await savePlace({ lessonId: "gone", step, isOpening: false })).toBeNull();
+  expect(await saveAnswer({ lessonId, questionId: "gone", response: ["a"] })).toBeNull();
+  expect(await saveAnswer({ lessonId, questionId: "queue-order", response: ["An option that is gone"] })).toBeNull();
+  // It was a question with options when the page was opened.
+  expect(await saveAnswer({ lessonId, questionId: "queue-fair", response: ["a"] })).toBeNull();
+  expect(await showModelAnswer({ lessonId, questionId: "gone" })).toBeNull();
+  expect(await saveAttempt({ lessonId, exerciseId: "gone", passed: true, durationMs: 1 })).toBeNull();
+  expect(await saveSolutionOpened({ lessonId, exerciseId: "gone" })).toBeNull();
+});
+
+test("answers and attempts that make no sense are refused", async () => {
+  await logIn({});
+  const { saveAnswer, saveAttempt } = await import("./actions");
+  const long = "x".repeat(100_000);
+  const questionId = "queue-fair";
+  await expect(saveAnswer({ lessonId, questionId, response: [long], selfRating: "partly" })).rejects.toThrow("Too big");
+  await expect(saveAttempt({ lessonId, exerciseId: "take-next", passed: true, durationMs: -1 })).rejects.toThrow("Too small");
+});
+
+test("nobody else can use the lesson's actions", async () => {
+  await logIn({});
+  browserCookies.clear();
+  const actions = await import("./actions");
+  const [exercise, question] = [{ lessonId, exerciseId: "take-next" }, { lessonId, questionId: "queue-fair" }];
+  const calls = [
+    () => actions.savePlace({ lessonId, step: { index: 0, title: "a", isSeen: true }, isOpening: false }),
+    () => actions.showModelAnswer(question),
+    () => actions.saveAnswer({ ...question, response: ["a"], selfRating: "partly" }),
+    () => actions.saveAttempt({ ...exercise, passed: true, durationMs: 1 }),
+    () => actions.saveSolutionOpened(exercise),
+  ];
+  for (const call of calls) await expect(call()).rejects.toThrow("NEXT_REDIRECT");
+});
+
+test("a board that is missing or broken gives its reason, and the rest of the step stays", async () => {
+  await logIn({ VAULT_FOLDER: await writeVault({ "Boards/broken.light.svg": "<svg>" }) });
+  const { parseLesson } = await import("@/content");
+  const { viewLesson } = await import("./lesson-view");
+  const header = "---\nid: sample\ntitle: T\nsummary: S\ntimeBox: 5\ndifficulty: 1\noutcome: O\nsources: []\n---\n";
+  const step = (id: string) => `\n## ${id}\n\nText stays.\n\n\`\`\`los:board\nid: ${id}\n\`\`\`\n`;
+  const { value } = parseLesson(header + step("not-there") + step("broken"), "Lessons/sample/lesson.md");
+  if (!value) throw new Error("The sample lesson has a mistake.");
+  const { steps } = await viewLesson(value, new Map());
+  expect(steps.map(({ core }) => core)).toEqual([
+    [{ kind: "text", html: expect.stringContaining("Text stays.") as string }, { kind: "board", result: { ok: false, reason: 'The vault has no board "not-there".' } }],
+    [{ kind: "text", html: expect.stringContaining("Text stays.") as string }, { kind: "board", result: { ok: false, reason: expect.any(String) as string } }],
+  ]);
 });
