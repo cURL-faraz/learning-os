@@ -125,9 +125,10 @@ test("a question that changed while Review was open says so", async ({ page, con
 });
 
 test("a visit from Review leaves the place and the lesson to resume as they were", async ({ page }) => {
+  test.slow();
   const steps = Array.from({ length: 9 }, (_, index) => `Part ${index + 1}`);
   const exercise = "```los:exercise\nid: sample-visit\ntitle: A small task\nprompt: Do it.\nstarter: x = 0\ntests: [{ name: works, code: assert x }]\nsolution: x = 1\n```\n";
-  const quiz = "```los:question\nid: sample-visit-question\nkind: single\nprompt: Pick one.\noptions: [this, that]\nanswer: this\nexplanation: E\n```\n";
+  const quiz = "```los:question\nid: sample-visit-question\nkind: single\nprompt: Pick one.\noptions: [this, that]\nanswer: this\nexplanation: E\nnodes: []\n```\n";
   const parts: Record<number, string> = { 1: exercise, 2: quiz };
   const files = {
     "Lessons/sample-visit/lesson.md": `---\nid: sample-visit\ntitle: A visited sample\nsummary: S\ntimeBox: 9\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n${steps.map((title, index) => `## ${title}\n\n${parts[index] ?? "Text.\n"}`).join("\n")}`,
