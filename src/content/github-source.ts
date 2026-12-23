@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ContentSourceError } from "./problems";
-import { decodeFile, finishSnapshot, isContentPath, type ContentSource } from "./snapshot";
+import { SnapshotDraft, type ContentSource } from "./snapshot";
 
 const branchSchema = z.object({
   commit: z.object({ sha: z.string(), commit: z.object({ tree: z.object({ sha: z.string() }) }) }),
 });
 const treeSchema = z.object({
   truncated: z.boolean(),
-  tree: z.array(z.object({ path: z.string(), mode: z.string(), sha: z.string() })),
+  tree: z.array(z.object({ path: z.string(), mode: z.string(), sha: z.string(), size: z.number().optional() })),
 });
 const PARALLEL = 8;
 const TIMEOUT_MS = 20_000;
@@ -57,12 +57,12 @@ export function githubSource(options: { repository: string; branch: string; toke
     return result.data;
   }
 
-  async function download(sha: string, path: string): Promise<string> {
+  async function download(sha: string, path: string): Promise<Uint8Array> {
     const response = await get(path, `git/blobs/${sha}`, "application/vnd.github.raw+json");
     const bytes = await response.arrayBuffer().catch(() => {
       throw new ContentSourceError(`GitHub stopped while sending ${path} of the ${name}.`);
     });
-    return decodeFile(new Uint8Array(bytes), path);
+    return new Uint8Array(bytes);
   }
 
   return {
@@ -73,15 +73,18 @@ export function githubSource(options: { repository: string; branch: string; toke
       if (listing.truncated) throw new ContentSourceError(`The ${name} has too many files to list.`);
 
       const known = new Map([...(previous?.files.values() ?? [])].map((text) => [blobHash(text), text]));
-      // Mode 100… is a regular file; links and submodules are left out.
-      const wanted = listing.tree.filter(({ path, mode }) => mode.startsWith("100") && isContentPath(path));
-      const files = new Map<string, string>();
+      const draft = new SnapshotDraft(name);
+      // Mode 100… is a regular file; links and submodules are left out. The list has each file's
+      // size, so one that is too large is refused before it is downloaded.
+      const wanted = listing.tree.filter(
+        ({ path, mode, size }) => mode.startsWith("100") && draft.wants(path, size ?? 0),
+      );
       const queue = wanted.values();
       const work = async () => {
-        for (const { path, sha } of queue) files.set(path, known.get(sha) ?? (await download(sha, path)));
+        for (const { path, sha } of queue) draft.add(path, known.get(sha) ?? (await download(sha, path)));
       };
       await Promise.all(Array.from({ length: PARALLEL }, work));
-      return finishSnapshot(`The ${name}`, commit.sha, files);
+      return draft.finish(commit.sha);
     },
   };
 }

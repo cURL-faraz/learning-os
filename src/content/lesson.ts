@@ -1,13 +1,15 @@
-import { z } from "zod";
+import type { z } from "zod";
 import { countWords, plainText, readMarkdown, type Token } from "./markdown";
-import { hasErrors, type Problem } from "./problems";
+import { checkFileName, parseFile, type Draft, type ParsedFile } from "./parsed-file";
+import type { FileProblems } from "./problems";
 import {
   boardReferenceSchema,
   exerciseSchema,
   knownScenes,
-  lessonHeaderSchema,
+  lessonFrontmatterSchema,
   questionSchema,
   sceneSchema,
+  sourceSchema,
   type Lesson,
   type Part,
   type SceneTypes,
@@ -18,23 +20,6 @@ import { readYaml, type YamlResult } from "./yaml";
 
 const MAX_CORE_WORDS = 90;
 const WORDS_PER_MINUTE = 200;
-
-export interface Mention {
-  kind: "lesson" | "board" | "node" | "exercise" | "question";
-  id: string;
-  line: number;
-}
-
-export interface ParsedFile<T> {
-  /** Missing when the file has an error. */
-  value: T | undefined;
-  /** Every problem inside this file. */
-  problems: Problem[];
-  /** Ids this file uses from other files. */
-  uses: Mention[];
-  /** Ids this file defines that must be unique in the vault, or that others may use. */
-  defines: Mention[];
-}
 
 type Section = "core" | "underTheHood" | "source";
 
@@ -53,16 +38,13 @@ interface OpenStep {
 
 /** `file` is the path inside the vault: `Lessons/<lesson-id>/lesson.md`. */
 export function parseLesson(text: string, file: string, scenes: SceneTypes = knownScenes): ParsedFile<Lesson> {
-  const problems: Problem[] = [];
-  const uses: Mention[] = [];
-  const defines: Mention[] = [];
-  const add = (severity: Problem["severity"], line: number, message: string, fix: string) => {
-    problems.push({ severity, file, line, message, fix });
-  };
+  return parseFile(file, (draft) => readLesson(text, scenes, draft));
+}
 
-  const { header, sources, body } = readHeader();
-  const markdown = readMarkdown(body, file);
-  problems.push(...markdown.problems);
+function readLesson(text: string, scenes: SceneTypes, { problems, uses, defines }: Draft): Lesson | undefined {
+  const defined = new Set<string>();
+  const { header, sources, body } = readHeader(text, problems);
+  const markdown = readMarkdown(body, problems);
 
   const steps: Step[] = [];
   // The cast stops TypeScript assuming it stays undefined; the functions below change it.
@@ -76,7 +58,12 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
     const token = tokens[index];
     if (!token) continue;
     const line = (token.map?.[0] ?? 0) + 1;
-    if (token.type === "fence") checkFence(token, line);
+    if (token.type === "fence" && !checkFence(token, line)) {
+      // What it swallowed is unknown, so nothing is said about it.
+      if (step) step.hasBlock = true;
+      else textBeforeSteps = true;
+      continue;
+    }
 
     if (token.type === "heading_open" && token.level === 0) {
       const title = plainText(tokens.slice(index + 1, index + 2)).trim();
@@ -86,7 +73,7 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
       }
     }
     if (!step) {
-      if (!textBeforeSteps) add("error", line, "There is text before the first step.", 'Start with a "## Step title" line.');
+      if (!textBeforeSteps) problems.error(line, "There is text before the first step.", 'Start with a "## Step title" line.');
       textBeforeSteps = true;
       continue;
     }
@@ -94,39 +81,9 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
     else buffer.push(token);
   }
   closeStep();
-  if (!steps.length && !textBeforeSteps) add("error", 1, "The lesson has no steps.", 'Add a "## Step title" line.');
+  if (!steps.length && !textBeforeSteps) problems.error(1, "The lesson has no steps.", 'Add a "## Step title" line.');
 
-  problems.sort((a, b) => a.line - b.line);
-  const value = header && !hasErrors(problems) ? { ...header, steps } : undefined;
-  return { value, problems, uses, defines };
-
-  function readHeader() {
-    const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-    const match = /^---\n([\s\S]*?\n)---[ \t]*(?:\n|$)/.exec(source);
-    if (!match) {
-      add("error", 1, "The lesson has no header.", "Start the file with --- , the fields, and --- again.");
-      return { header: undefined, sources: undefined, body: source };
-    }
-    const result = readYaml(match[1] ?? "", lessonHeaderSchema, { file, firstLine: 2, ownerLine: 1 });
-    problems.push(...result.problems);
-    checkFileName(result, file, problems);
-
-    // Steps are still checked when another header field is wrong, so read the sources on their own.
-    const loose = z.object({ sources: z.array(z.looseObject({ id: z.string() })) }).safeParse(result.raw).data;
-    loose?.sources.forEach(({ id }, position) => {
-      if (loose.sources.findIndex((other) => other.id === id) !== position) {
-        const at = result.lineOf(["sources", position, "id"]);
-        add("error", at, `The source id "${id}" is there twice.`, "Give every source its own id.");
-      }
-    });
-    // Blank lines in place of the header keep every line number right.
-    const lineCount = match[0].split("\n").length - 1;
-    return {
-      header: result.value,
-      sources: loose?.sources as Source[] | undefined,
-      body: "\n".repeat(lineCount) + source.slice(match[0].length),
-    };
-  }
+  return header && { ...header, steps };
 
   /** Returns false for a heading that is ordinary text. */
   function openHeading(tag: string, title: string, line: number): boolean {
@@ -136,7 +93,7 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
         ? "Under the hood"
         : undefined;
     if (reserved && (tag !== "h3" || title !== reserved)) {
-      add("error", line, `"${title}" looks like a reserved heading.`, `Write it as "### ${reserved}".`);
+      problems.error(line, `"${title}" looks like a reserved heading.`, `Write it as "### ${reserved}".`);
     }
     if (reserved) {
       const next = reserved === "Source" ? "source" : "underTheHood";
@@ -144,18 +101,18 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
       closeSection();
       section = next;
       if (step.headings.has(next)) {
-        add("error", line, `This step has "${reserved}" twice.`, "Join the two parts.");
+        problems.error(line, `This step has "${reserved}" twice.`, "Join the two parts.");
       }
       step.headings.set(next, line);
       return true;
     }
     if (tag === "h1") {
-      add("error", line, "A # heading has no place in a lesson.", "Use ## to start a step; the title is in the header.");
+      problems.error(line, "A # heading has no place in a lesson.", "Use ## to start a step; the title is in the header.");
       return true;
     }
     if (tag !== "h2") return false;
     closeStep();
-    if (!title) add("error", line, "This step has no title.", "Write a title after ##.");
+    if (!title) problems.error(line, "This step has no title.", "Write a title after ##.");
     step = {
       line,
       title,
@@ -191,15 +148,19 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
     if (!step) return;
     const { line, title, core, words, hasBlock, headings, underTheHood } = step;
     if (!core.length && !hasBlock && !headings.size) {
-      add("error", line, `The step "${title}" is empty.`, "Add its text or a block, or remove the heading.");
+      problems.error(line, `The step "${title}" is empty.`, "Add its text or a block, or remove the heading.");
     }
     const hoodLine = headings.get("underTheHood");
     if (hoodLine && !underTheHood.length) {
-      add("error", hoodLine, `"Under the hood" is empty in "${title}".`, "Add its text or remove the heading.");
+      problems.error(hoodLine, `"Under the hood" is empty in "${title}".`, "Add its text or remove the heading.");
+    }
+    if (!core.length && !hasBlock && headings.size) {
+      const fix = 'Add one short idea above "### Under the hood" and "### Source".';
+      problems.warning(line, `The step "${title}" has no core text.`, fix);
     }
     if (words > MAX_CORE_WORDS) {
       const fix = 'Shorten it, split the step, or move detail to "### Under the hood".';
-      add("warning", line, `The core text of "${title}" has ${words} words; the aim is ${MAX_CORE_WORDS}.`, fix);
+      problems.warning(line, `The core text of "${title}" has ${words} words; the aim is ${MAX_CORE_WORDS}.`, fix);
     }
     steps.push({
       title,
@@ -215,33 +176,50 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
     step = undefined;
   }
 
-  function checkFence(token: Token, line: number) {
-    const last = markdown.lines[(token.map?.[1] ?? 0) - 1] ?? "";
-    const closed = (token.map?.[1] ?? 0) > line && /^[\s>]*(`{3,}|~{3,})\s*$/.test(last);
-    if (!closed) {
-      add("error", line, "This block is never closed.", `Add a line with ${token.markup} after it.`);
+  /** Returns false when it is unclear where the block ends. */
+  function checkFence(token: Token, line: number): boolean {
+    const { content, info, markup } = token;
+    const [start, end] = token.map ?? [0, 0];
+    const lineCount = content.split("\n").length - (content.endsWith("\n") || !content ? 1 : 0);
+    // The parser ends an open block with the file or the list it is in. Only a closed one has a
+    // line for each fence around its content.
+    if (end - start !== lineCount + 2) {
+      problems.error(line, "This block is never closed.", `Add a line with ${markup} after it.`);
+      return false;
+    }
+    const mark = markup.charAt(0);
+    const inner = new RegExp(`^ {0,3}${mark}{${markup.length},}[ \\t]*[^\\s${mark}]${mark === "`" ? "[^`\\n]*$" : ""}`, "m").exec(content);
+    if (inner) {
+      const innerLine = line + content.slice(0, inner.index).split("\n").length;
+      const message = `This block is not closed: line ${innerLine} opens another one inside it.`;
+      problems.error(line, message, `Add a line with ${markup} where it should end, or start it with more than ${markup}.`);
+      return false;
     }
     if (isTyped(token) && token.level > 0) {
-      add("error", line, "A los: block cannot be inside a list or a quote.", "Move it to the start of the line.");
+      problems.error(line, "A los: block cannot be inside a list or a quote.", "Move it to the start of the line.");
     }
+    if (!isTyped(token) && /^los|\blos\b|(board|scene|exercise|question)s?\b/i.test(info)) {
+      const fix = "Use los:board, los:scene, los:exercise or los:question, in small letters.";
+      problems.warning(line, `The block "${info.trim()}" is shown as plain code.`, fix);
+    }
+    return true;
   }
 
   function readBlock(owner: OpenStep, token: Token, line: number) {
     if (section === "core") flushText();
     else {
       const heading = section === "source" ? "Source" : "Under the hood";
-      add("error", line, `A los: block cannot be under "${heading}".`, "Move it above that heading.");
+      problems.error(line, `A los: block cannot be under "${heading}".`, "Move it above that heading.");
     }
     const type = token.info.trim().replace(/^los:/, "").split(/\s/)[0] ?? "";
-    const read = <S extends z.ZodType>(schema: S): YamlResult<z.output<S>> => {
-      const result = readYaml(token.content, schema, { file, firstLine: line + 1, ownerLine: line });
-      problems.push(...result.problems);
-      return result;
-    };
+    const read = <S extends z.ZodType>(schema: S): YamlResult<z.output<S>> =>
+      readYaml(token.content, schema, problems, { firstLine: line + 1, ownerLine: line });
     const define = (kind: "exercise" | "question", id: string, at: number) => {
-      if (defines.some((other) => other.kind === kind && other.id === id)) {
-        add("error", at, `The ${kind} id "${id}" is there twice.`, `Give every ${kind} its own id.`);
-      } else defines.push({ kind, id, line: at });
+      if (defined.has(`${kind} ${id}`)) {
+        problems.error(at, `The ${kind} id "${id}" is there twice.`, `Give every ${kind} its own id.`);
+      }
+      else defines.push({ kind, id, line: at });
+      defined.add(`${kind} ${id}`);
     };
 
     owner.hasBlock = true;
@@ -276,7 +254,7 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
         return;
       }
       default:
-        add("error", line, `Unknown block "los:${type}".`, "Use los:board, los:scene, los:exercise or los:question.");
+        problems.error(line, `Unknown block "${token.info.trim()}".`, "Use los:board, los:scene, los:exercise or los:question.");
     }
   }
 
@@ -299,61 +277,81 @@ export function parseLesson(text: string, file: string, scenes: SceneTypes = kno
   function countVisual(owner: OpenStep, line: number) {
     owner.visuals += 1;
     if (owner.visuals === 2) {
-      add("error", line, `"${owner.title}" has more than one board or scene.`, "Give the second one its own step.");
+      problems.error(line, `"${owner.title}" has more than one board or scene.`, "Give the second one its own step.");
     }
   }
 
   function readSources(owner: OpenStep, content: Token[]) {
     const fix = 'Write one source per line: "- source-id, chapter 2, p. 38".';
-    if (!content.length) add("error", owner.headings.get("source") ?? owner.line, `"Source" is empty in "${owner.title}".`, fix);
+    if (!content.length) problems.error(owner.headings.get("source") ?? owner.line, `"Source" is empty in "${owner.title}".`, fix);
     let itemLine = 0;
     let used = false;
+    let empty = false;
     for (const token of content) {
       const line = (token.map?.[0] ?? 0) + 1;
       if (token.type === "list_item_open" && token.level === 1) {
         itemLine = line;
         used = false;
+        empty = true;
+      } else if (token.type === "list_item_close" && token.level === 1) {
+        if (empty) problems.warning(itemLine, "This source line is empty.", "Remove it, or name a source.");
       } else if (token.type === "inline" && token.level === 3 && itemLine && !used) {
         used = true;
+        empty = false;
         readSource(owner, token, line);
       } else if (token.type === "ordered_list_open" || (token.content && token.type !== "inline") || token.type === "inline") {
-        add("error", line, "This is not a source line.", fix);
+        empty = false;
+        problems.error(line, "This is not a source line.", fix);
       }
     }
   }
 
   function readSource(owner: OpenStep, token: Token, line: number) {
     const [prefix = "", id = ""] = /^([^\s,:]+)(?:\s*[,:])?\s*/.exec(token.content) ?? [];
-    const source = sources?.find((candidate) => candidate.id === id);
-    if (!source) {
-      // Without a readable header there is nothing to compare with.
-      if (!sources) return;
-      const known = sources.map((candidate) => candidate.id).join(", ");
+    // Without a readable header there is nothing to compare with.
+    if (!sources) return;
+    if (!sources.has(id)) {
+      const known = [...sources.keys()].join(", ");
       const fix = `Start the line with an id from the header${known ? `: ${known}` : ", and add the source there"}.`;
-      add("error", line, `Unknown source "${id}".`, fix);
+      problems.error(line, `Unknown source "${id}".`, fix);
       return;
     }
+    const source = sources.get(id);
+    // It is in the header, but with a mistake that is reported there.
+    if (!source) return;
     const [first, ...rest] = token.children ?? [];
     if (first) first.content = first.content.slice(prefix.length);
     owner.sources.push({ source, detail: markdown.renderInline(first ? [first, ...rest] : rest) });
   }
 }
 
-function isTyped(token: Token): boolean {
-  return /^los\b/.test(token.info.trim());
+function readHeader(text: string, problems: FileProblems) {
+  const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  const match = /^---\n([\s\S]*?\n)---[ \t]*(?:\n|$)/.exec(source);
+  if (!match) {
+    problems.error(1, "The lesson has no header.", "Start the file with --- , the fields, and --- again.");
+    return { header: undefined, sources: undefined, body: source };
+  }
+  const result = readYaml(match[1] ?? "", lessonFrontmatterSchema, problems, { firstLine: 2, ownerLine: 1 });
+  checkFileName(result, problems);
+
+  // Steps are still checked when another header field is wrong, so read the sources on their own.
+  const written = result.valueAt(["sources"]);
+  const sources = Array.isArray(written) ? new Map<string, Source | undefined>() : undefined;
+  for (const [position, entry] of (Array.isArray(written) ? written : []).entries()) {
+    const id = result.valueAt(["sources", position, "id"]);
+    if (typeof id !== "string") continue;
+    if (sources?.has(id)) {
+      const line = result.lineOf(["sources", position, "id"]);
+      problems.error(line, `The source id "${id}" is there twice.`, "Give every source its own id.");
+    }
+    sources?.set(id, sourceSchema.safeParse(entry).data);
+  }
+  // Blank lines in place of the header keep every line number right.
+  const lineCount = match[0].split("\n").length - 1;
+  return { header: result.value, sources, body: "\n".repeat(lineCount) + source.slice(match[0].length) };
 }
 
-/** The app finds a file by its name, so the id inside must be the same. */
-export function checkFileName(result: YamlResult<unknown>, file: string, problems: Problem[]): void {
-  const expected = /^(?:Lessons\/([^/]+)\/lesson\.md|Roadmaps\/([^/]+)\.yaml)$/.exec(file);
-  const name = expected?.[1] ?? expected?.[2];
-  const id = z.object({ id: z.string() }).safeParse(result.raw).data?.id;
-  if (name === undefined || id === undefined || id === name) return;
-  problems.push({
-    severity: "error",
-    file,
-    line: result.lineOf(["id"]),
-    message: `The id "${id}" does not match the name "${name}".`,
-    fix: "Make the two the same.",
-  });
+function isTyped(token: Token): boolean {
+  return /^los\b/.test(token.info.trim());
 }

@@ -1,12 +1,14 @@
-import { and, eq, lte } from "drizzle-orm";
+import { and, eq, lte, sql } from "drizzle-orm";
 import { cache } from "react";
+import { z } from "zod";
 import { getDb, vaultSnapshot } from "@/db";
 import { getEnv, type VaultSettings } from "@/env";
 import { folderSource } from "./folder-source";
 import { githubSource } from "./github-source";
 import { ContentSourceError, type Problem } from "./problems";
 import type { Lesson, Roadmap } from "./schemas";
-import type { ContentSource, Snapshot } from "./snapshot";
+import { unreadableReasons, type ContentSource, type Snapshot } from "./snapshot";
+import { parseJson } from "./json";
 import { parseVault, type Board, type Vault } from "./vault";
 
 // ADR 7. The last good snapshot is a row in the database, shared by every server instance. Each
@@ -41,22 +43,25 @@ async function loadCurrent(): Promise<Current | null> {
   let row = await readRow(source.name);
   // A folder can change while the app is off, so it is read again at every start.
   const isStart = settings.kind === "folder" && shared.learningOsVault?.source !== source.name;
-  if (!row || isStart) {
+  if (!row || isStart || !(await isLoaded(source.name, row.version))) {
     await refresh(source);
     row = await readRow(source.name);
+    if (row) await isLoaded(source.name, row.version);
   }
-  if (!row) throw new ContentSourceError(`The ${source.name} has not been read yet.`);
-
-  let memory = shared.learningOsVault;
-  if (memory?.source !== source.name || memory.snapshot.version !== row.version) {
-    const snapshot = await readSnapshot(source.name);
-    if (!snapshot) throw new ContentSourceError(`The ${source.name} has not been read yet.`);
-    memory = { source: source.name, snapshot, vault: parseVault(snapshot) };
-    shared.learningOsVault = memory;
-  }
+  const memory = shared.learningOsVault;
+  if (!row || memory?.source !== source.name) throw new ContentSourceError(`The ${source.name} has not been read yet.`);
   const { vault } = memory;
   const { refreshedAt, failure } = row;
   return { vault, status: { version: vault.version, refreshedAt, failure, problems: vault.problems } };
+}
+
+/** Makes sure this instance has the stored snapshot in memory. False when there is none it can use. */
+async function isLoaded(source: string, version: string): Promise<boolean> {
+  const memory = shared.learningOsVault;
+  if (memory?.source === source && memory.snapshot.version === version) return true;
+  const snapshot = await readSnapshot(source);
+  if (snapshot) shared.learningOsVault = { source, snapshot, vault: parseVault(snapshot) };
+  return Boolean(snapshot);
 }
 
 /** One page works with one version of the vault, even if a refresh lands halfway. */
@@ -67,7 +72,6 @@ async function refresh(source: ContentSource): Promise<void> {
   const attemptedAt = new Date();
   const memory = shared.learningOsVault;
   const previous = memory?.source === source.name ? memory.snapshot : await readSnapshot(source.name);
-  const notNewer = lte(vaultSnapshot.attemptedAt, attemptedAt);
 
   let snapshot: Snapshot;
   try {
@@ -79,20 +83,29 @@ async function refresh(source: ContentSource): Promise<void> {
     await db
       .update(vaultSnapshot)
       .set({ attemptedAt, failure: error.message })
-      .where(and(eq(vaultSnapshot.source, source.name), notNewer));
+      .where(and(eq(vaultSnapshot.source, source.name), lte(vaultSnapshot.attemptedAt, attemptedAt)));
     return;
   }
-  const row = {
-    version: snapshot.version,
-    files: JSON.stringify([...snapshot.files]),
-    refreshedAt: attemptedAt,
-    attemptedAt,
-    failure: null,
-  };
+  // Before it replaces the last good snapshot, so that nothing which cannot be parsed is ever stored.
+  const vault = parseVault(snapshot);
+  const { version } = snapshot;
+  const row = { version, files: writeFiles(snapshot), refreshedAt: attemptedAt };
+  const { attemptedAt: lastAttempt, failure } = vaultSnapshot;
   await db
     .insert(vaultSnapshot)
-    .values({ source: source.name, ...row })
-    .onConflictDoUpdate({ target: vaultSnapshot.source, set: row, setWhere: notNewer });
+    .values({ source: source.name, ...row, attemptedAt, failure: null })
+    .onConflictDoUpdate({
+      target: vaultSnapshot.source,
+      // Refreshes can overlap. Of two good ones the later start wins. One that failed meanwhile does
+      // not undo this one, but its failure stays visible: there may be something newer to read.
+      set: {
+        ...row,
+        attemptedAt: sql`greatest(${lastAttempt}, excluded.attempted_at)`,
+        failure: sql`case when ${lastAttempt} > excluded.attempted_at then ${failure} end`,
+      },
+      setWhere: lte(vaultSnapshot.refreshedAt, attemptedAt),
+    });
+  shared.learningOsVault = { source: source.name, snapshot, vault };
 }
 
 async function readRow(source: string) {
@@ -105,11 +118,36 @@ async function readRow(source: string) {
   return rows[0];
 }
 
+const storedSchema = z.object({
+  files: z.array(z.tuple([z.string(), z.string()])),
+  unreadable: z.array(z.tuple([z.string(), z.enum(unreadableReasons)])),
+  ignored: z.array(z.string()),
+});
+
+function writeFiles({ files, unreadable, ignored }: Snapshot): string {
+  const stored: z.input<typeof storedSchema> = {
+    files: [...files],
+    unreadable: [...unreadable],
+    ignored: [...ignored],
+  };
+  return JSON.stringify(stored);
+}
+
+/** Undefined when there is none, or when an earlier version of the app stored it in another shape. */
 async function readSnapshot(source: string): Promise<Snapshot | undefined> {
   const db = await getDb();
   const { version, files } = vaultSnapshot;
   const [row] = await db.select({ version, files }).from(vaultSnapshot).where(eq(vaultSnapshot.source, source));
-  return row && { version: row.version, files: new Map(JSON.parse(row.files) as [string, string][]) };
+  const stored = storedSchema.safeParse(row && parseJson(row.files)).data;
+  return (
+    row &&
+    stored && {
+      version: row.version,
+      files: new Map(stored.files),
+      unreadable: new Map(stored.unreadable),
+      ignored: stored.ignored,
+    }
+  );
 }
 
 /**

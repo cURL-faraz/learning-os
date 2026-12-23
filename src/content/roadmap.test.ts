@@ -47,3 +47,23 @@ test("each loop of requirements is reported once", () => {
 test("an empty file is an error", () => {
   expect(parseRoadmap("", file)).toMatchObject({ value: undefined, problems: [{ line: 1 }] });
 });
+
+test("a long chain and thousands of loops are read without trouble", () => {
+  const chain = Array.from({ length: 12_000 }, (_, index) => node(`n${index}`, index ? [`n${index - 1}`] : []));
+  expect(report(roadmap(...chain.reverse()))).toEqual([]);
+  const ids = Array.from({ length: 120 }, (_, index) => `n${index}`);
+  expect(report(roadmap(...ids.map((id) => node(id, ids))))).toHaveLength(101);
+});
+
+test("one unreadable node does not make the others unknown", () => {
+  expect(report(roadmap("      - loose text\n", node("a"), node("b", ["a", "hidden"])))).toEqual([
+    "7 Entry 1 of \"nodes\" must be a set of fields.",
+  ]);
+});
+
+test("the same field twice, or values nested without end, is one clear error", () => {
+  expect(report("id: sample\nid: sample\ntitle: T")).toContainEqual('2 The field "id" is there twice.');
+  for (const depth of [60, 20_000]) {
+    expect(report(`id: ${"[".repeat(depth)}${"]".repeat(depth)}`)).toEqual([expect.stringContaining("nested too deeply")]);
+  }
+});

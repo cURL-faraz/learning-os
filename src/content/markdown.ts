@@ -1,70 +1,105 @@
 import MarkdownIt from "markdown-it";
-import type { Problem } from "./problems";
+import { lineReader } from "./lines";
+import type { FileProblems } from "./problems";
 
 export type Token = ReturnType<InstanceType<typeof MarkdownIt>["parse"]>[number];
 
 export interface Markdown {
   tokens: Token[];
-  /** Source lines, counted from 0 as `token.map` does. */
-  lines: string[];
-  problems: Problem[];
   /** HTML that is safe to insert in a page. */
   render: (tokens: Token[]) => string;
   renderInline: (children: Token[]) => string;
 }
 
-/**
- * The parser never lets raw HTML through (`html: false` shows it as text) and links only go to
- * http, https and mail addresses, so the output needs no sanitiser.
- */
-export function readMarkdown(text: string, file: string): Markdown {
-  const problems: Problem[] = [];
-  const lines = text.split("\n");
-  let range: [number, number] = [0, lines.length];
-  const report = (severity: Problem["severity"], needle: string, message: string, fix: string) => {
-    const found = lines.findIndex((line, index) => index >= range[0] && index < range[1] && line.includes(needle));
-    const line = (found < 0 ? range[0] : found) + 1;
-    // The parser may try the same link twice.
-    if (problems.some((other) => other.line === line && other.message === message)) return;
-    problems.push({ severity, file, line, message, fix });
-  };
+const obsidianLink = /!?\[\[[^[\]\n]+\]\]/g;
+const htmlTag = /<(?:\/?[a-z][^<>]*>|!--)/i;
 
+/**
+ * The parser never lets raw HTML through (`html: false` shows it as text), and a link that does not
+ * go to http, https or a mail address is an error, so the output needs no sanitiser.
+ */
+export function readMarkdown(text: string, problems: FileProblems): Markdown {
   const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
   // A line of dashes under text is a divider, not a second way to write a step title.
   markdown.disable("lheading");
-  markdown.validateLink = (url) => {
-    if (/^(https?:\/\/|mailto:)/i.test(url)) return true;
-    const fix = "Use a full https:// address. A picture belongs in a los:board block.";
-    report("error", url, `The link to "${url}" cannot be used here.`, fix);
-    return false;
+  // Every address is let through here and judged in `inspectInline`, where its line is known.
+  markdown.validateLink = () => true;
+
+  // The parser does not say where in a paragraph a link or an image starts.
+  const starts = new WeakMap<Token, number>();
+  const { State } = markdown.inline;
+  markdown.inline.State = class extends State {
+    override push(...parameters: Parameters<InstanceType<typeof State>["push"]>) {
+      const token = super.push(...parameters);
+      starts.set(token, this.pos);
+      return token;
+    }
   };
 
-  // Same work as the built-in rule, but remembers which lines are being read.
+  // Same work as the built-in rule, but remembers which lines are being read. In a table only the
+  // rows know their line, not the cells.
   markdown.core.ruler.at("inline", (state) => {
-    for (const token of state.tokens) {
-      if (token.type !== "inline") continue;
-      range = token.map ?? range;
+    let line = 1;
+    state.tokens.forEach((token, index) => {
+      if (token.map) line = token.map[0] + 1;
+      if (token.type !== "inline") return;
       token.children ??= [];
       state.md.inline.parse(token.content, state.md, state.env, token.children);
-      for (const child of token.children) inspectInline(child);
-    }
+      inspectInline(token.content, token.children, line);
+      if (state.tokens[index - 1]?.type === "paragraph_open") findLostHeadings(token.content, line);
+    });
   });
 
-  function inspectInline(token: Token) {
-    if (token.type === "image") {
-      const url = String(token.attrGet("src") ?? "");
-      report("error", url, "Images are not supported in lessons.", "Use a los:board or los:scene block.");
+  function inspectInline(content: string, children: Token[], firstLine: number) {
+    const lineAt = lineReader(content, firstLine);
+    let at = 0;
+    let commentSeen = false;
+    const findText = (found: string) => {
+      const position = content.indexOf(found, at);
+      return lineAt(position < 0 ? at : position);
+    };
+    for (const token of children) {
+      if (token.type !== "text") at = starts.get(token) ?? at;
+      if (token.type === "image") {
+        problems.error(lineAt(at), "Images are not supported in lessons.", "Use a los:board or los:scene block.");
+      }
+      // Leaving code out of the direction of the text around it needs a direction of its own.
+      if (token.type === "code_inline") token.attrSet("dir", "auto");
+      if (token.type === "link_open") {
+        const address = String(token.attrGet("href") ?? "");
+        if (!/^(https?:\/\/|mailto:)/i.test(address)) {
+          token.attrSet("href", "");
+          const written = markdown.normalizeLinkText(address);
+          const message = written ? `The link to "${written}" cannot be used here.` : "This link has no address.";
+          problems.error(lineAt(at), message, "Use a full https:// address. A picture belongs in a los:board block.");
+        }
+        token.attrSet("target", "_blank");
+        token.attrSet("rel", "noopener noreferrer");
+      }
+      if (token.type !== "text" || !problems.takesWarnings) continue;
+      const tag = htmlTag.exec(token.content)?.[0];
+      if (tag) {
+        const fix = "Write it in Markdown, or put it in backticks if the learner should see it.";
+        problems.warning(findText(tag), `HTML such as "${tag}" is shown as plain text.`, fix);
+      }
+      for (const [link] of token.content.matchAll(obsidianLink)) {
+        const kind = link.startsWith("!") ? "embed" : "link";
+        const fix = kind === "embed" ? "Use a los:board or los:scene block." : "Write the name as plain text, or link to a full https:// address.";
+        problems.warning(findText(link), `The Obsidian ${kind} "${link}" is shown as plain text.`, fix);
+      }
+      if (!commentSeen && token.content.includes("%%")) {
+        commentSeen = true;
+        problems.warning(findText("%%"), "Obsidian comments (%%) are shown to the learner.", "Remove the comment.");
+      }
     }
-    const tag = token.type === "text" ? /<(?:\/?[a-z][^<>]*>|!--)/i.exec(token.content)?.[0] : undefined;
-    if (tag) {
-      const fix = "Write it in Markdown, or put it in backticks if the learner should see it.";
-      report("warning", tag, `HTML such as "${tag}" is shown as plain text.`, fix);
-    }
-    // Leaving code out of the direction of the text around it needs a direction of its own.
-    if (token.type === "code_inline") token.attrSet("dir", "auto");
-    if (token.type === "link_open") {
-      token.attrSet("target", "_blank");
-      token.attrSet("rel", "noopener noreferrer");
+  }
+
+  function findLostHeadings(content: string, firstLine: number) {
+    if (!problems.takesWarnings) return;
+    const lineAt = lineReader(content, firstLine);
+    for (const { 0: found, 1: marks = "", index } of content.matchAll(/^(#{2,6})[^#\s].*/gm)) {
+      const fix = `Put a space after ${marks}, or a backslash before it if it is ordinary text.`;
+      problems.warning(lineAt(index), `"${found}" looks like a heading, but is shown as text.`, fix);
     }
   }
 
@@ -91,8 +126,6 @@ export function readMarkdown(text: string, file: string): Markdown {
   const tokens = markdown.parse(text, {});
   return {
     tokens,
-    lines,
-    problems,
     render: (part) => markdown.renderer.render(part, markdown.options, {}),
     renderInline: (children) => markdown.renderer.renderInline(children, markdown.options, {}),
   };

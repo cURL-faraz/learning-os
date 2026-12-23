@@ -74,7 +74,7 @@ export class FakeGitHub {
     }
     if (kind === "git/trees") {
       const tree = blobs.filter(({ commit }) => rest === `tree-${commit}`);
-      return Response.json({ truncated: false, tree: tree.map(({ path: name, mode, sha }) => ({ path: name, mode, sha })) });
+      return Response.json({ truncated: false, tree: tree.map(({ path: name, mode, sha, bytes }) => ({ path: name, mode, sha, size: bytes.byteLength })) });
     }
     const blob = blobs.find(({ sha }) => kind === "git/blobs" && rest === sha);
     return blob ? new Response(new Uint8Array(blob.bytes)) : new Response("{}", { status: 404 });

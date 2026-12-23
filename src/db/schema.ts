@@ -62,7 +62,7 @@ export const loginAccount = pgTable(
 export const vaultSnapshot = pgTable("vault_snapshot", {
   source: text("source").primaryKey(),
   version: text("version").notNull(),
-  /** JSON object: path to text. */
+  /** JSON with the text of each file and the names of those left out. The content module owns its schema. */
   files: text("files").notNull(),
   refreshedAt: moment("refreshed_at").notNull(),
   /** When the last refresh began, good or failed. A slower, older refresh never overwrites a newer one. */

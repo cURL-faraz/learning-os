@@ -67,9 +67,33 @@ describe.each(Object.entries(kinds))("content source contract: %s", (_, open) =>
     expect(await failureOf(await open({ "README.md": "x" }))).toContain("no roadmaps, lessons or boards");
   });
 
-  test("a file that is not text is an error that names it", async () => {
-    const source = await open({ ...files, "Roadmaps/bad.yaml": new Uint8Array([0xff, 0xfe, 0x00]) });
-    expect(await failureOf(source)).toContain("Roadmaps/bad.yaml is not UTF-8");
+  test("a file that is too large or not text is named, and the others are read", async () => {
+    const source = await open({
+      ...files,
+      "Roadmaps/bad.yaml": new Uint8Array([0xff, 0xfe, 0x00]),
+      "Lessons/big/lesson.md": "x".repeat(256 * 1024 + 1),
+      "Boards/big.light.svg": "x".repeat(1536 * 1024 + 1),
+    });
+    const snapshot = await source.read();
+    expect(Object.fromEntries(snapshot.files)).toEqual(files);
+    expect(Object.fromEntries(snapshot.unreadable)).toEqual({
+      "Roadmaps/bad.yaml": "not text",
+      "Lessons/big/lesson.md": "too large",
+      "Boards/big.light.svg": "too large",
+    });
+    if (github.requests.length) expect(github.requests.filter((path) => path.includes("/blobs/"))).toHaveLength(6);
+  });
+
+  test("files that look like content but have the wrong name are listed", async () => {
+    const source = await open({ ...files, "Roadmaps/a.yml": "x", "lessons2/b.md": "x", "Boards/.x.md": "x", "Boards/c.png": "x" });
+    expect((await source.read()).ignored).toEqual(["Roadmaps/a.yml"]);
+  });
+
+  test("a vault that is too large as a whole is an error", async () => {
+    const board = "x".repeat(1_500_000);
+    const boards = Object.fromEntries(Array.from({ length: 22 }, (_, index) => [`Boards/${index}.light.svg`, board]));
+    expect(await failureOf(await open(boards))).toContain("more than 30 MB");
+    expect(github.requests.filter((path) => path.includes("/blobs/"))).toEqual([]);
   });
 });
 

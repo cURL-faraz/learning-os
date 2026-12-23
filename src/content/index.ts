@@ -16,10 +16,39 @@ export type { Board } from "./vault";
 
 // Checking content, for the check command and tests.
 export { checkVault, type VaultReport } from "./check";
-export { parseLesson, type ParsedFile } from "./lesson";
+export { parseLesson } from "./lesson";
+export type { ParsedFile } from "./parsed-file";
 export { parseRoadmap } from "./roadmap";
 export { folderSource } from "./folder-source";
 export { githubSource } from "./github-source";
 export type { ContentSource, Snapshot } from "./snapshot";
 export { ContentError, ContentSourceError, type Problem } from "./problems";
-export * from "./schemas";
+
+// The shape of content. Quizzes and scenes share these schemas.
+export {
+  boardReferenceSchema,
+  exerciseSchema,
+  knownScenes,
+  layerSchema,
+  lessonHeaderSchema,
+  lessonSchema,
+  nodeSchema,
+  partSchema,
+  questionSchema,
+  roadmapSchema,
+  sceneSchema,
+  sourceSchema,
+  stepSchema,
+  type BoardReference,
+  type Exercise,
+  type Layer,
+  type Lesson,
+  type Part,
+  type Question,
+  type Roadmap,
+  type RoadmapNode,
+  type Scene,
+  type SceneTypes,
+  type Source,
+  type Step,
+} from "./schemas";

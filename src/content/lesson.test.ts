@@ -209,7 +209,7 @@ ${fence("widget", "id: x")}`;
 
 test("broken YAML points at its own line", () => {
   expect(report(`## Step\n\n${fence("board", "id: a\nid: b")}`)).toEqual([
-    "5 error This is not valid YAML: Map keys must be unique.",
+    '5 error The field "id" is there twice.',
   ]);
 });
 
@@ -232,7 +232,7 @@ test("a source line must name a source from the header", () => {
 });
 
 test("a source keeps the markup of its detail", () => {
-  const step = lessonOf("## Step\n\n### Source\n\n- handbook, README and `a_b` (*new*)\n- handbook").steps[0];
+  const step = lessonOf("## Step\n\nText.\n\n### Source\n\n- handbook, README and `a_b` (*new*)\n- handbook").steps[0];
   expect(step?.sources.map(({ detail }) => detail)).toEqual([
     'README and <code dir="auto">a_b</code> (<em>new</em>)',
     "",
@@ -281,4 +281,112 @@ test("exercise and question ids are unique in a lesson", () => {
 
 test("a file without a header still reports its other problems", () => {
   expect(parseLesson("## Step\n\nText.\n\n# Oops", file).problems.map(({ line }) => line)).toEqual([1, 5]);
+});
+
+test("a block that is never closed is named where it starts, whatever it swallows", () => {
+  const scene = fence("scene", "type: tokenizer\nprops: { text: a }");
+  expect(report(`## Step\n\n\`\`\`python\nx = 1\n\n## Lost step\n\n${scene}\nMore.`)).toEqual([
+    "3 error This block is not closed: line 20 opens another one inside it.",
+  ]);
+  expect(report(`## Step\n\n\`\`\`los:board\nid: a\n\n## Lost step\n\n${scene}`)).toHaveLength(1);
+  expect(report("## Step\n\n````python\nx\n```\n")).toEqual(["3 error This block is never closed."]);
+  expect(report("## Step\n\n```python\nx\n    ```")).toEqual(["3 error This block is never closed."]);
+  expect(report("## Step\n\n> ```\n> x\n\nText.")).toEqual(["3 error This block is never closed."]);
+});
+
+test.each([
+  "````markdown\n```python\nx\n```\n````",
+  "~~~\n```python\n~~~",
+  "```python\n## a comment\n```",
+  "```\n```",
+  "```\n\n```",
+  "> ```\n> x\n> ```",
+  "- ```\n  x\n  ```",
+])("a closed block is fine: %j", (markdown) => {
+  expect(report(`## Step\n\nText.\n\n${markdown}`)).toEqual([]);
+});
+
+test.each([
+  ["True", '"True"'],
+  ["1.10", '"1.10"'],
+  ["007", '"007"'],
+  ["0x1F", '"0x1F"'],
+  ["null", '"null"'],
+])("the advice to quote %s keeps the author's text", (written, quoted) => {
+  const yaml = `id: q\nkind: short\nprompt: P\nanswer: ${written}\nexplanation: E\nnodes: []`;
+  expect(parse(`## Step\n\n${fence("question", yaml)}`).problems).toMatchObject([
+    { line: headerLines + 7, fix: `Put quotes around it: ${quoted}.` },
+  ]);
+});
+
+test.each([
+  ["a table row", "First.\n\n| a | b |\n|---|---|\n| x | y |\n| x | [n](../note.md) |", 8],
+  ["a table's first row", "First.\n\n| a | [n](../note.md) |\n|---|---|\n| x | y |", 5],
+  ["a Persian address", "one\ntwo\nsee [n](notes/صف.md)", 5],
+  ["the second of two equal links", "[n](https://example.com/../note.md)\n\n`../note.md`\nsee [n](../note.md)", 6],
+  ["HTML after a code span", "`<b>`\ntwo\n**x** <b>", 5],
+])("a problem in %s has the right line", (_, markdown, line) => {
+  expect(parse(`## Step\n\n${markdown}`).problems.map((problem) => problem.line - headerLines)).toEqual([line]);
+});
+
+test("a refused address is quoted as the author wrote it", () => {
+  expect(parse("## Step\n\n[n](notes/صف.md)").problems[0]?.message).toContain('"notes/صف.md"');
+});
+
+test.each([
+  ["##Second step", "looks like a heading"],
+  ["Text\n###Source", "looks like a heading"],
+  ["```Los:board\nid: a\n```", 'block "Los:board" is shown as plain code'],
+  ["```yaml los:board\nid: a\n```", "is shown as plain code"],
+  ["```los-board\nid: a\n```", 'Unknown block "los-board"'],
+  ["```lso:scene\nid: a\n```", "is shown as plain code"],
+  ["```exercise\nid: a\n```", "is shown as plain code"],
+  ["![[pic.png]]", 'The Obsidian embed "![[pic.png]]"'],
+  ["see [[Other note|x]]", 'The Obsidian link "[[Other note|x]]"'],
+  ["![a](x)", "Images are not supported"],
+  ["a %%secret%% b", "Obsidian comments"],
+])("%j is pointed out", (markdown, message) => {
+  expect(report(`## Step\n\nText.\n\n${markdown}`)).toEqual([expect.stringContaining(message)]);
+});
+
+test("an embed and a link in one line are both pointed out", () => {
+  expect(report("## Step\n\nText.\n\n![[pic.png]] and [[Other]]")).toHaveLength(2);
+});
+
+test("the same characters in code are left alone", () => {
+  expect(report("## Step\n\n`[[x]]` and `%%y%%`\n\n```\n##x\n[[x]] %%y%%\n```\n\n#tag")).toEqual([]);
+});
+
+test("a step without core text and an empty source line are warnings", () => {
+  expect(report("## Step\n\n### Source\n\n- handbook\n-\n- handbook, p. 2")).toEqual([
+    '1 warning The step "Step" has no core text.',
+    "6 warning This source line is empty.",
+  ]);
+});
+
+test("Obsidian's tags and aliases may be in the header, and stay out of the lesson", () => {
+  const text = `${header.replace("id: sample", "id: sample\ntags: [x]\naliases:\n  - y")}## Step\n\nText.`;
+  const { value, problems } = parseLesson(text, file);
+  expect(problems).toEqual([]);
+  expect(lessonSchema.parse(value)).toEqual(value);
+});
+
+test("a file stops after 100 errors and says there are more", () => {
+  const links = (count: number) => Array.from({ length: count }, (_, index) => `[a](javascript:${index})`).join("\n\n");
+  expect(parse(`## Step\n\n${links(100)}`).problems.filter(({ severity }) => severity === "error")).toHaveLength(100);
+  const { value, problems } = parse(`## Step\n\n${links(500)}`);
+  expect(value).toBeUndefined();
+  expect(problems).toHaveLength(101);
+  expect(problems.at(-1)).toMatchObject({ severity: "error", message: "This file has more errors; they are not shown." });
+});
+
+test("any number of warnings leaves the lesson readable", () => {
+  const { value, problems } = parse(`## Step\n\n${"a <b> c\n\n".repeat(500)}`);
+  expect(value).toBeDefined();
+  expect(problems.length).toBeLessThan(110);
+});
+
+test("a problem never quotes a whole file", () => {
+  const { problems } = parse(`## Step\n\n[a](javascript:${"x".repeat(50_000)})`);
+  expect(problems[0]?.message.length).toBeLessThan(400);
 });

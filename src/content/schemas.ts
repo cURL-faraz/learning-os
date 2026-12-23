@@ -9,8 +9,6 @@ const line = z.string().regex(/\S/, "must not be empty");
 const difficulty = z.int().min(1).max(3);
 const minutes = z.int().min(1);
 
-const listed = (options: unknown, answer: unknown) => Array.isArray(options) && options.includes(answer);
-
 function checkAnswer(question: { options: unknown; answer: unknown }, ctx: z.core.$RefinementCtx) {
   const { options, answer } = question;
   // Without a usable list of options, those problems are reported instead.
@@ -18,20 +16,22 @@ function checkAnswer(question: { options: unknown; answer: unknown }, ctx: z.cor
   const report = (path: PropertyKey[], message: string, fix: string) => {
     ctx.addIssue({ code: "custom", path, message, params: { fix } });
   };
+  const known = new Set<unknown>();
   options.forEach((option, index) => {
-    if (options.indexOf(option) !== index) {
-      report(["options", index], `Option "${option}" is there twice.`, "Make every option different.");
-    }
+    if (known.has(option)) report(["options", index], `Option "${option}" is there twice.`, "Make every option different.");
+    known.add(option);
   });
+  const seen = new Set<unknown>();
   const answers: unknown[] = Array.isArray(answer) ? answer : [answer];
   answers.forEach((entry, index) => {
     if (typeof entry !== "string") return;
     const path = Array.isArray(answer) ? ["answer", index] : ["answer"];
-    if (!listed(options, entry)) {
+    if (!known.has(entry)) {
       report(path, `The answer "${entry}" is not one of the options.`, "Copy the option's text exactly.");
-    } else if (answers.indexOf(entry) !== index) {
+    } else if (seen.has(entry)) {
       report(path, `The answer "${entry}" is there twice.`, "Remove one of them.");
     }
+    seen.add(entry);
   });
 }
 // Runs next to the field checks, so one pass reports everything.
@@ -77,6 +77,9 @@ export type Exercise = z.infer<typeof exerciseSchema>;
 export const boardReferenceSchema = z.strictObject({ id });
 export type BoardReference = z.infer<typeof boardReferenceSchema>;
 
+/** The rest of a board description belongs to the board generator. */
+export const boardDescriptionSchema = z.looseObject({ id });
+
 export const sceneSchema = z.strictObject({
   type: line,
   props: z.record(z.string(), z.unknown()).default({}),
@@ -107,6 +110,19 @@ export const lessonHeaderSchema = z.strictObject({
   outcome: line,
   sources: z.array(sourceSchema),
 });
+
+/** What the file's header may hold. Obsidian writes `tags` and `aliases`; the app has no use for them. */
+export const lessonFrontmatterSchema = lessonHeaderSchema
+  .extend({ tags: z.unknown().optional(), aliases: z.unknown().optional() })
+  .transform(({ id, title, summary, timeBox, difficulty, outcome, sources }) => ({
+    id,
+    title,
+    summary,
+    timeBox,
+    difficulty,
+    outcome,
+    sources,
+  }));
 
 /** Safe to insert in a page: made from Markdown on the server, without raw HTML or script links. */
 const html = z.string();

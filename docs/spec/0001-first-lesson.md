@@ -106,6 +106,8 @@ solution: |
 ```
 ~~~
 
+The header may also hold Obsidian's `tags` and `aliases`; the app ignores them.
+
 A `los:question` block shares its schema with quizzes:
 
 ```yaml

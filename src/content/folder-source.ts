@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { ContentSourceError } from "./problems";
-import { decodeFile, finishSnapshot, isContentPath, vaultFolders, type ContentSource } from "./snapshot";
+import { SnapshotDraft, vaultFolders, type ContentSource } from "./snapshot";
+
+/** In any case, so that a folder with a wrong name can be pointed out. */
+const isVaultFolder = (name: string) => vaultFolders.some((folder) => folder.toLowerCase() === name.toLowerCase());
 
 /** Reads the vault from disk. Links are not followed, so a link cannot lead outside the vault. */
 export function folderSource(folder: string): ContentSource {
@@ -11,15 +14,15 @@ export function folderSource(folder: string): ContentSource {
   return {
     name,
     async read() {
-      const files = new Map<string, string>();
+      const draft = new SnapshotDraft(name);
       try {
         const top = await readdir(root, { withFileTypes: true });
-        for (const entry of top.filter((item) => item.isDirectory() && vaultFolders.includes(item.name))) {
+        for (const entry of top.filter((item) => item.isDirectory() && isVaultFolder(item.name))) {
           const inside = await readdir(path.join(root, entry.name), { recursive: true, withFileTypes: true });
           for (const file of inside.filter((item) => item.isFile())) {
             const absolute = path.join(file.parentPath, file.name);
             const relative = path.relative(root, absolute).split(path.sep).join("/");
-            if (isContentPath(relative)) files.set(relative, decodeFile(await readFile(absolute), relative));
+            if (draft.wants(relative, (await stat(absolute)).size)) draft.add(relative, await readFile(absolute));
           }
         }
       } catch (error) {
@@ -29,9 +32,7 @@ export function folderSource(folder: string): ContentSource {
           code === "ENOENT" ? `The ${name} does not exist.` : `The ${name} cannot be read (${code ?? "unknown error"}).`,
         );
       }
-      const snapshot = finishSnapshot(`The ${name}`, "", files);
-      const version = createHash("sha256").update(JSON.stringify([...snapshot.files])).digest("hex");
-      return { ...snapshot, version };
+      return draft.finish((everything) => createHash("sha256").update(everything).digest("hex"));
     },
   };
 }

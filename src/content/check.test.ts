@@ -67,6 +67,95 @@ test("a board needs its description and both SVGs", async () => {
   ]);
 });
 
+test("a board description must be YAML with the board's own id", async () => {
+  expect(await report({ ...board("b"), "Boards/b.board.yaml": "title: T\nid: other\n" })).toEqual([
+    'Boards/b.board.yaml:2 The id "other" does not match the name "b".',
+  ]);
+  expect(await report({ ...board("b"), "Boards/b.board.yaml": "id: [open\n" })).toContainEqual(
+    expect.stringMatching(/^Boards\/b\.board\.yaml:\d This is not valid YAML/),
+  );
+});
+
+test("a roadmap that cannot be read does not make its nodes unknown elsewhere", async () => {
+  const one = lesson("one", question("q", "a"));
+  for (const broken of ["title: a: b", "id: r\ntitle: T\nlayers:\n  - { id: l, title: L, nodes: [loose, { id: a }] }"]) {
+    const problems = await report({ "Roadmaps/r.yaml": broken, "Lessons/one/lesson.md": one });
+    expect(problems.length).toBeGreaterThan(0);
+    expect(problems.filter((text) => !text.startsWith("Roadmaps/r.yaml"))).toEqual([]);
+  }
+});
+
+test("a node shared by two roadmaps has one lesson", async () => {
+  const files = {
+    "Roadmaps/r.yaml": roadmap("r", node("a", "one"), node("b", "one")),
+    "Roadmaps/s.yaml": roadmap("s", node("a", "two"), node("b", "one")),
+    "Lessons/one/lesson.md": lesson("one", ""),
+    "Lessons/two/lesson.md": lesson("two", ""),
+  };
+  expect(await report(files)).toEqual([
+    'Roadmaps/s.yaml:4 The node "a" has the lesson "two" here, but "one" in Roadmaps/r.yaml.',
+  ]);
+});
+
+test("files the app does not read are pointed out", async () => {
+  const good = { "Roadmaps/r.yaml": roadmap("r", node("a")) };
+  const ignored = [
+    "Boards/b.board.yml",
+    "Boards/b.svg",
+    "Lessons/flat.md",
+    "Lessons/one/Lesson.md",
+    "Lessons/one/more/lesson.md",
+    "Roadmaps/s.yml",
+    "boards2/x.md",
+    "Notes/x.md",
+    "Boards/.hidden.md",
+    "Boards/b.excalidraw",
+  ];
+  const { problems, errors } = await checkVault(
+    await writeVault({ ...good, ...Object.fromEntries(ignored.map((file) => [file, "junk"])) }),
+  );
+  expect(errors).toBe(0);
+  expect(problems.map(({ file }) => file)).toEqual(ignored.slice(0, 6));
+  expect(problems[0]).toMatchObject({ severity: "warning", message: "The app does not read this file." });
+});
+
+test("a file that is too large or not text is one problem, and the rest is read", async () => {
+  const files = {
+    "Roadmaps/r.yaml": roadmap("r", node("a", "big"), node("b", "odd")),
+    "Lessons/big/lesson.md": "x".repeat(300_000),
+    "Lessons/odd/lesson.md": new Uint8Array([0xff, 0xfe]),
+    "Lessons/one/lesson.md": lesson("one", ""),
+  };
+  expect(await report(files)).toEqual([
+    "Lessons/big/lesson.md:1 This file is larger than 256 KB.",
+    "Lessons/odd/lesson.md:1 This file is not UTF-8 text.",
+  ]);
+});
+
+const inSvg = (body: string) => `<svg xmlns="http://www.w3.org/2000/svg">${body}</svg>`;
+test.each([
+  ["Boards/b.light.svg", inSvg("&".repeat(200_000))],
+  ["Boards/b.light.svg", inSvg("<b/>\n".repeat(50_000))],
+  ["Roadmaps/x.yaml", Array.from({ length: 25_000 }, (_, index) => `k${index}: 1`).join("\n")],
+  ["Roadmaps/x.yaml", `{${Array.from({ length: 30_000 }, (_, index) => `k${index}`).join(",")}}`],
+  ["Lessons/x/lesson.md", lesson("x", Array.from({ length: 9_000 }, (_, index) => `[a](javascript:${index})`).join("\n"))],
+])("a hostile %s is refused quickly, with a bounded list, and hides nothing else", async (file, text) => {
+  const folder = await writeVault({ ...board("b"), "Lessons/one/lesson.md": lesson("one", "# X"), [file]: text });
+  // Far above what it takes, for a busy machine; comparing everything with everything takes minutes.
+  const start = performance.now();
+  const { problems } = await checkVault(folder);
+  expect(performance.now() - start).toBeLessThan(5_000);
+  const own = problems.filter((problem) => problem.file === file);
+  expect(own.length).toBeGreaterThan(99);
+  expect(own.length).toBeLessThan(110);
+  expect(problems.map((problem) => problem.file)).toContain("Lessons/one/lesson.md");
+});
+
+test("a board of about 1 MB is read", async () => {
+  const path = `<path d="${"M20.13 40.55 C100.12 40.1 100.9 80.2 20.7 80.1 ".repeat(6)}" stroke="#000"/>\n`;
+  expect(await report(board("b", inSvg(path.repeat(3_000))))).toEqual([]);
+});
+
 test.each([
   ["<svg><script>alert(1)</script></svg>", "<script> is not allowed"],
   ["<svg>\n<foreignObject/></svg>", ":2 <foreignObject> is not allowed"],
@@ -82,6 +171,7 @@ test.each([
   ["<svg></svg><svg></svg>", "exactly one <svg>"],
   ["<svg><g></svg>", "closes nothing"],
   ["<svg><g>", "cut off"],
+  ["<svg>\n<text>a\n\n&x;</text></svg>", ":4 \"&x;\" is not a character"],
   ["", "cut off or empty"],
 ])("board SVG %j is refused", async (light, message) => {
   expect(await report(board("b", light))).toContainEqual(expect.stringContaining(message));
