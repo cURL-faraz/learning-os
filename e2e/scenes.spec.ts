@@ -464,6 +464,24 @@ learnerTest("guesses stand beside the real counts after Check, with the keyboard
   await total(page, "3 tokens, 11 characters");
 });
 
+learnerTest("guesses can be made without the tokenizer, and are kept until it comes", async ({ page }) => {
+  const large = largeScripts(page);
+  await page.goto(url());
+  await expect.poll(() => large.length).toBe(1);
+  const data = large[0] ?? "";
+  await page.route(data, (route) => route.abort());
+  await page.goto(urlOf({ text: "", guesses: [{ label: "Two spaces", text: "  " }] }));
+  const guess = page.getByRole("textbox", { name: /^Two spaces/ });
+  await guess.fill("2");
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("The tokenizer did not load.")).toBeVisible();
+  await expect(page.getByText("Real count")).toHaveCount(0);
+  await page.unroute(data);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator("form li")).toContainText("Real count 1 token");
+  await expect(guess).toHaveValue("2");
+});
+
 learnerTest("goal, merges view and guesses pass axe in both themes at 375px, also from right to left", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.emulateMedia({ reducedMotion: "reduce" });
