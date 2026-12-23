@@ -73,12 +73,13 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, timeLimit
 
   async function runTests() {
     const current = runner.current;
-    if (phase !== "idle" || !editor.current || !current) return;
+    if (phase !== "idle" || !current) return;
     setPhase("waiting");
     setRun(null);
     try {
       const finished = await current.run(
-        editor.current.read(),
+        // The editor may still be loading; then the draft is what it will show.
+        editor.current?.read() ?? readDraft(exercise),
         tests.map(({ code }) => code),
         () => {
           setPhase("running");

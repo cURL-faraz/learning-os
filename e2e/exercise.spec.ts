@@ -142,6 +142,23 @@ for (const [name, code, expected] of [
   });
 }
 
+learnerTest("the tests can be run before the editor has loaded", async ({ page }) => {
+  const html = await (await page.request.get(url)).text();
+  const { promise: released, resolve: release } = Promise.withResolvers<undefined>();
+  // Everything the page loads later, such as the editor, waits.
+  await page.route("**/_next/static/**/*.js", async (route) => {
+    if (!html.includes(new URL(route.request().url()).pathname)) await released;
+    await route.continue();
+  });
+  await page.goto(url);
+  await expect(page.getByText(/Getting Python ready|Starting Python/)).toBeHidden({ timeout: 30_000 });
+  await runButton(page).click();
+  await expect(outcome(page)).toContainText("1 of 3 tests pass");
+  await expect(editor(page)).toBeHidden();
+  release(undefined);
+  await expect(editor(page)).toContainText("return boxes");
+});
+
 learnerTest("the draft survives a reload, and a reset can be taken back", async ({ page }) => {
   await page.goto(url);
   await write(page, right);

@@ -217,17 +217,20 @@ const roles = {
 /** Gets Python's files, from the browser's cache after the first time. */
 async function download(onPercent: (percent: number) => void, signal: AbortSignal) {
   const total = pythonFiles.files.reduce((sum, { bytes }) => sum + bytes, 0);
+  // One file that fails ends the others too, so they cannot report progress after the failure.
+  const failure = new AbortController();
+  const either = AbortSignal.any([signal, failure.signal]);
   let received = 0;
   let percent = -1;
   async function get(name: string): Promise<ArrayBuffer> {
-    const response = await fetch(`/runner/pyodide-${pythonFiles.version}/${name}`, { signal, credentials: "omit" });
+    const response = await fetch(`/runner/pyodide-${pythonFiles.version}/${name}`, { signal: either, credentials: "omit" });
     if (!response.ok || !response.body) throw new Error(`${name} could not be loaded (${response.status}).`);
     const counted = response.body.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           received += chunk.byteLength;
           const next = Math.min(100, Math.floor((received / total) * 100));
-          if (next !== percent) onPercent((percent = next));
+          if (next !== percent && !either.aborted) onPercent((percent = next));
           controller.enqueue(chunk);
         },
       }),
@@ -239,6 +242,9 @@ async function download(onPercent: (percent: number) => void, signal: AbortSigna
     get(roles.runtime),
     get(roles.wasm),
     get(roles.library),
-  ]);
+  ]).catch((error: unknown) => {
+    failure.abort();
+    throw error;
+  });
   return { loader, runtime, wasm, library };
 }
