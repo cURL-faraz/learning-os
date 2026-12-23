@@ -468,13 +468,13 @@ describe("any file", () => {
       expect(tree.lines.map(({ text }) => text).join("\n"), input).toBe(input);
       expect(lines, input).toEqual(tree.lines.filter(({ as }) => as === "layer" || as === "node").map(({ line }) => line));
       // What a line says is in the outline, or the report shows that line.
-      const wordsOf = (text: string) => text.match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+      const wordsOf = (text: string) => text.replace(/[\u202B\u2069]/g, "").match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
       const said = new Map<number, string[]>();
       for (const { line, text } of entries) if (line !== null) said.set(line, wordsOf(text));
       const report = describeTree(tree).split("\n");
       for (const { line, text } of tree.lines) {
         const own = wordsOf(text);
-        const isShown = report.some((shown) => shown.startsWith(`    line ${line}`) && shown.endsWith(`: ${text.trim()}`));
+        const isShown = report.some((shown) => /^ {4}line (\d+)[:,]/.exec(shown)?.[1] === String(line) && wordsOf(shown).slice(-own.length).join() === own.join());
         if (own.length && !isShown) expect(said.get(line)?.slice(0, own.length), `line ${line} of ${input}`).toEqual(own);
       }
       const { value, problems } = roadmapOf(tree);

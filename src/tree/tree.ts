@@ -1,8 +1,11 @@
 import { compareCounts, isOnlyCounts, readCounts, withoutCounts, type StatedCount } from "./counts";
 import { assignIds, slugify, type Named } from "./ids";
 import { readLines, TREE_LIMITS, TreeError } from "./input";
-import { readLine, toAsciiDigits, type Entry, type Line } from "./line";
+import { isPlain, isListed, levelsOf, namedLists, namedNumbers } from "./levels";
+import { readLine, withoutInvisible, type Entry, type Row } from "./line";
+import { isIntroduction } from "./names";
 import { nodesOf, type Outline, type OutlineLayer, type OutlineNode } from "./outline";
+import { joinWrapped, type TreeWarning } from "./wrapped";
 
 export type SkipReason =
   | "blank"
@@ -15,6 +18,8 @@ export type SkipReason =
 /** What became of one line. Every line of the file has exactly one of these. */
 export type TreeLine = { line: number; text: string } & (
   | { as: "header" | "layer" | "node" }
+  /** The rest of the title that starts on line `to`. */
+  | { as: "joined"; to: number }
   | { as: "skipped"; reason: SkipReason }
 );
 
@@ -22,21 +27,15 @@ export interface Tree {
   outline: Outline;
   lines: TreeLine[];
   counts: StatedCount[];
+  warnings: TreeWarning[];
 }
 
 interface Draft {
   entry: Entry;
   line: number;
-  /** Nothing but words: no list mark, number, label, checkbox or completion. */
   isPlain: boolean;
   isHeading: boolean;
   children: Draft[];
-}
-
-type EntryLine = Extract<Line, Entry>;
-interface Row {
-  line: number;
-  content: EntryLine;
 }
 
 /**
@@ -44,21 +43,30 @@ interface Row {
  * the file has none. Throws `TreeError` for a file that cannot be read as a whole.
  */
 export function parseTree(input: string | Uint8Array, { name = "Roadmap" }: { name?: string } = {}): Tree {
-  const texts = readLines(input);
+  const written = readLines(input);
+  const texts = written.map(withoutInvisible);
   const skipped = new Map<number, SkipReason>();
   const rows = readRows(texts, skipped);
 
   const isDrawn = rows.some(({ content }) => content.kind === "branch");
+  const { rows: whole, joined, warnings } = isDrawn ? joinWrapped(rows) : { rows, joined: new Map<number, number>(), warnings: [] };
   // Prose between headings and lists explains; without lists, plain lines are the entries.
   const hasProse =
     !isDrawn && rows.some(({ content }) => content.kind === "heading") && rows.some(({ content }) => isListed(content));
-  const isProse = ({ content }: Row) => hasProse && isPlain(content);
-  const prose = rows.filter(isProse);
-  const entries = rows.filter((row) => !isProse(row));
+  const named = isDrawn ? new Set<Row>() : hasProse ? namedLists(rows, texts) : namedNumbers(rows, texts);
+  const isProse = (row: Row) => hasProse && isPlain(row.content) && !named.has(row);
+  const prose = whole.filter(isProse);
+  // "3 Lessons" between the title and the branches holds nothing.
+  const firstBranch = whole.findIndex(({ content }) => content.kind === "branch");
+  const countLines = whole.filter(({ content }, index) => index < firstBranch && isPlain(content) && isOnlyCounts(content.text));
+  const left = new Set([...prose, ...countLines]);
+  const entries = whole.filter((row) => !left.has(row));
 
-  const { header, title, roots } = splitHeader(nest(entries), texts, isDrawn, skipped);
+  const levelOf = levelsOf(entries, named, new Set(warnings.map(({ line }) => line)));
+  const { header, title, roots } = splitHeader(nest(entries, levelOf), texts, isDrawn, skipped);
+  for (const { line } of countLines) header.add(line);
   // Prose counts as header up to the first entry below the title.
-  const first = Math.min(...roots.map(({ line }) => line));
+  const first = roots[0]?.line ?? Infinity;
   const opening = entries[0]?.line ?? Infinity;
   for (const { line } of prose) {
     if (line < (title && header.has(title.line) ? first : opening)) header.add(line);
@@ -69,23 +77,27 @@ export function parseTree(input: string | Uint8Array, { name = "Roadmap" }: { na
   }
 
   const headerLines = [...header].sort((a, b) => a - b);
-  const titleLine = title?.line ?? headerLines[0];
-  const byLine = new Map(rows.map(({ line, content }) => [line, content]));
+  const byLine = new Map(whole.map(({ line, content }) => [line, content]));
+  const titleLine = title?.line ?? headerLines.find((line) => canBeTitle(byLine.get(line)));
   const titleEntry = title?.entry ?? byLine.get(titleLine ?? 0);
-  const written = withoutCounts(titleEntry?.title ?? "");
-  const outlineTitle = /[\p{L}\p{N}]/u.test(written) && !isOnlyCounts(written) ? written : name.trim() || "Roadmap";
+  const fromFile = titleLine !== undefined && canBeTitle(titleEntry) ? titleEntry : undefined;
+  const outlineTitle = fromFile ? withoutCounts(fromFile.title) : name.trim() || "Roadmap";
   const outline: Outline = {
     id: slugify(outlineTitle, "roadmap"),
     title: outlineTitle,
+    line: fromFile ? (titleLine ?? null) : null,
+    text: fromFile?.text ?? outlineTitle,
     completion: titleEntry?.completion ?? null,
     layers: toLayers(roots, outlineTitle),
   };
 
   const layerLines = new Set(outline.layers.map(({ line }) => line));
-  const lines = texts.map((text, index): TreeLine => {
+  const lines = written.map((text, index): TreeLine => {
     const line = index + 1;
     const reason = skipped.get(line);
     if (reason) return { line, text, as: "skipped", reason };
+    const to = joined.get(line);
+    if (to !== undefined) return { line, text, as: "joined", to };
     return { line, text, as: header.has(line) ? "header" : layerLines.has(line) ? "layer" : "node" };
   });
   const counts = compareCounts(
@@ -93,16 +105,14 @@ export function parseTree(input: string | Uint8Array, { name = "Roadmap" }: { na
     outline.layers,
     outline.layers.flatMap((layer) => Array.from(nodesOf(layer), ({ node }) => node)),
   );
-  return { outline, lines, counts };
+  return { outline, lines, counts, warnings };
 }
 
-const isListed = (content: EntryLine) => content.kind === "bullet" || (content.kind === "text" && content.number !== null);
-const isPlain = (content: EntryLine) =>
-  content.kind === "text" &&
-  content.number === null &&
-  content.checked === null &&
-  content.completion === null &&
-  !content.labels.length;
+/** Whether a line has a name in it, and not only counts or "Here is the plan:". */
+function canBeTitle(entry: Entry | undefined): boolean {
+  const title = withoutCounts(entry?.title ?? "");
+  return /[\p{L}\p{N}]/u.test(title) && !isOnlyCounts(title) && !isIntroduction(title);
+}
 
 /** The lines with words on them. The others are put in `skipped`. */
 function readRows(texts: readonly string[], skipped: Map<number, SkipReason>): Row[] {
@@ -133,17 +143,17 @@ function skipFrontMatter(texts: readonly string[], skipped: Map<number, SkipReas
   const end = texts.findIndex((text, index) => index > 0 && /^(?:---|\.\.\.)\s*$/.test(text));
   const fields = texts.slice(1, Math.max(end, 1));
   if (!fields.length || !/^[\w-]+:/.test(fields[0] ?? "")) return 0;
-  if (!fields.every((text) => /^(?:[\w-]+:|\s|- |#|$)/.test(text))) return 0;
+  if (!fields.every((text) => text.trim() && /^(?:[\w-]+:|\s|- |#)/.test(text))) return 0;
   for (let line = 1; line <= end + 1; line += 1) skipped.set(line, "front matter");
   return end + 1;
 }
 
 /** Puts every entry under the closest one before it that stands further out. */
-function nest(rows: readonly Row[]): Draft[] {
-  const rankOf = rankByNumber(rows) ?? rankByPlace;
+function nest(rows: readonly Row[], levelOf: (row: Row) => number): Draft[] {
   const roots: Draft[] = [];
-  const open: { rank: number; draft: Draft }[] = [];
-  for (const { line, content } of rows) {
+  const open: { level: number; draft: Draft }[] = [];
+  for (const row of rows) {
+    const { line, content } = row;
     const { text, title, number, labels, completion, checked } = content;
     const draft: Draft = {
       entry: { text, title, number, labels, completion, checked },
@@ -152,37 +162,15 @@ function nest(rows: readonly Row[]): Draft[] {
       isHeading: content.kind === "heading",
       children: [],
     };
-    const rank = rankOf(content);
-    while ((open.at(-1)?.rank ?? -Infinity) >= rank) open.pop();
+    const level = levelOf(row);
+    while ((open.at(-1)?.level ?? -Infinity) >= level) open.pop();
     (open.at(-1)?.draft.children ?? roots).push(draft);
-    open.push({ rank, draft });
+    open.push({ level, draft });
     if (open.length > TREE_LIMITS.levels) {
       throw new TreeError("too-deep", `Line ${line} is more than ${TREE_LIMITS.levels} levels deep. Check the indentation there.`);
     }
   }
   return roots;
-}
-
-/** Headings stand above everything else, and "Basics" above "- Queues" right below it. */
-function rankByPlace(content: EntryLine): number {
-  if (content.kind === "heading") return content.level - 10;
-  return content.column * 2 + (content.kind === "text" ? 0 : 1);
-}
-
-/** When all lines start at the same place, numbers such as 1.2 are the only sign of levels. */
-function rankByNumber(rows: readonly Row[]): ((content: EntryLine) => number) | undefined {
-  const levelOf = ({ number }: Entry) =>
-    number === null ? 0 : toAsciiDigits(number).replace(/(?:\.0+)+$/, "").split(".").length;
-  const places = new Set(rows.map(({ content }) => rankByPlace(content)));
-  const levels = new Set(rows.flatMap(({ content }) => levelOf(content) || []));
-  if (places.size > 1 || levels.size < 2) return undefined;
-  // An entry without a number belongs to the numbered one before it.
-  let hasNumber = false;
-  return (content) => {
-    const level = levelOf(content);
-    hasNumber ||= level > 0;
-    return level || (hasNumber ? Infinity : 0);
-  };
 }
 
 /** Finds the lines that name or describe the whole file, and the title if one entry holds all others. */
@@ -195,10 +183,14 @@ function splitHeader(
   const header = new Set<number>();
   const isLoose = (draft: Draft) => draft.isPlain && !draft.isHeading && !draft.children.length;
   let roots = all;
+  let hasName = false;
 
   if (isDrawn) {
     // Loose lines around the drawing: a title above it, or "3 directories" below it.
     const start = roots.findIndex((draft) => !isLoose(draft));
+    // What stands outside the code fence is the text around the tree.
+    const fence = texts.slice(0, roots[start]?.line ?? 0).findLastIndex((text) => readLine(text).kind === "fence") + 1;
+    hasName = roots.slice(0, Math.max(start, 0)).some(({ line, entry }) => line > fence && canBeTitle(entry));
     roots = roots.filter((draft, index) => {
       if (!isLoose(draft)) return true;
       if (index < start) header.add(draft.line);
@@ -214,7 +206,8 @@ function splitHeader(
   const [only] = roots;
   const holdsAll = roots.length === 1 && only?.children.length && only.entry.number === null && !only.entry.labels.length;
   // Below a title that was found already, "Basics" with its nodes is a layer.
-  if (!holdsAll || (header.size > 0 && !only.children.some(({ children }) => children.length))) {
+  if (!isDrawn) hasName = header.size > 0 && !only?.children.some(({ children }) => children.length);
+  if (!holdsAll || hasName) {
     return { header, title: undefined, roots };
   }
   header.add(only.line);

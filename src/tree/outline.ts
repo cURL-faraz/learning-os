@@ -17,6 +17,9 @@ export interface OutlineLayer extends Omit<OutlineNode, "line"> {
 export interface Outline {
   id: string;
   title: string;
+  /** The line the title comes from, and all its words. Missing when the title is the file's name. */
+  line: number | null;
+  text: string;
   /** Percent, when it stands next to the title. */
   completion: number | null;
   layers: OutlineLayer[];
