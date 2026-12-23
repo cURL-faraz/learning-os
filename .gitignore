@@ -15,4 +15,5 @@ next-env.d.ts
 # private material must never land in this public repo
 /content/
 /private/
+/Roadmaps/
 *.pdf
