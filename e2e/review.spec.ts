@@ -36,7 +36,7 @@ test("fail, skip, answer wrong, done with a summary, review, answer right, nothi
   await expect(page.getByRole("heading", { name: "1 exercise left" })).toBeVisible();
   await page.getByRole("button", { name: "Take the next item Exercise, step 4" }).click();
   await page.getByRole("button", { name: "Skip for now" }).click();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Next step", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
   await expect(page.locator("dl dd")).toHaveText(["1 skipped", "1 Got it, 2 Not yet", "1 exercise and 2 questions"]);
 
@@ -76,7 +76,7 @@ test("fail, skip, answer wrong, done with a summary, review, answer right, nothi
   await page.getByRole("button", { name: "Run tests" }).click();
   await expect(panel(page)).toContainText("All 2 tests pass", { timeout: 30_000 });
   await expect(page.getByRole("button", { name: "Skipped for now" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("button", { name: "Next step", exact: true }).click();
   await expect(page.locator("dl dd")).toHaveText(["1 passed", "3 Got it", "Nothing"]);
   await expect(page).toHaveURL(lesson);
 
@@ -146,7 +146,7 @@ test("a visit from Review leaves the place and the lesson to resume as they were
   await databaseQuery(
     `insert into question_answer (learner_id, lesson_id, question_id, node_ids, response, result) select id, 'sample-visit', 'sample-visit-question', '{}', '["that"]', 'not-yet' from learner`,
   );
-  const next = page.getByRole("button", { name: "Next", exact: true });
+  const next = page.getByRole("button", { name: "Next step", exact: true });
   const visit = async () => {
     await page.goto("/review");
     await page.getByRole("link", { name: "Open step 2: A small task" }).click();

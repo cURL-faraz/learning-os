@@ -186,7 +186,7 @@ test("a skip that cannot be saved stays known until Try again saves it", async (
   await failSaves(page);
   await page.getByRole("button", { name: "Skip for now" }).click();
   await expect(page.getByText("Your progress on the exercise could not be saved.")).toBeVisible();
-  await expect(mainButtons(page)).toHaveText(["Next"]);
+  await expect(mainButtons(page)).toHaveText(["Next step"]);
   await letSavesPass(page);
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("could not be saved")).toHaveCount(0);
