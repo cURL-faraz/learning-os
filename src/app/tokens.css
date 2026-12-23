@@ -1,0 +1,25 @@
+/*
+ * The only place with raw colours. Each token is light-dark(light, dark); tests/contrast.test.ts
+ * checks the pairs. Tailwind's own palette is off, so classes can only name these.
+ */
+@theme {
+  --color-*: initial;
+
+  --color-paper: light-dark(#f3f6fb, #0b1220);
+  --color-surface: light-dark(#ffffff, #111a2b);
+  --color-line: light-dark(#d3dbe8, #22304a);
+  /* Borders of things you can press or pick. */
+  --color-edge: light-dark(#74839b, #66748e);
+  --color-ink: light-dark(#0e1a30, #e6ecf5);
+  --color-muted: light-dark(#4c5b74, #8b98ae);
+  /* Focus and the primary action. */
+  --color-focus: light-dark(#046a87, #3cc6e8);
+  --color-on-focus: light-dark(#ffffff, #04121a);
+
+  /* Colour with meaning, shared by boards, scenes and status. */
+  --color-result: light-dark(#0b7043, #3dd68c);
+  --color-agent: light-dark(#a82a72, #f28ac4);
+  --color-boundary: light-dark(#b3303a, #f07a7a);
+  --color-loop: light-dark(#8f5300, #f2b441);
+  --color-monitor: light-dark(#2459c4, #6ea3fa);
+}
