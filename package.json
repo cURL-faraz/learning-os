@@ -19,6 +19,7 @@
     "pg": "8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "roughjs": "4.6.6",
     "server-only": "0.0.1",
     "yaml": "2.9.1",
     "zod": "4.6.7"
@@ -28,6 +29,7 @@
     "@electric-sql/pglite-socket": "0.3.3",
     "@playwright/test": "1.65.2",
     "@tailwindcss/postcss": "4.3.5",
+    "@types/fontkit": "2.0.9",
     "@types/node": "24.19.4",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.3",
@@ -35,6 +37,7 @@
     "drizzle-kit": "0.31.11",
     "eslint": "10.16.0",
     "eslint-config-next": "16.5.1",
+    "fontkit": "2.0.4",
     "tailwindcss": "4.3.5",
     "tsx": "4.23.15",
     "typescript": "6.0.3",
@@ -51,9 +54,11 @@
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "e2e": "npm run build && playwright test",
     "content:check": "tsx --conditions=react-server scripts/content-check.ts",
+    "tree": "tsx --conditions=react-server scripts/tree.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:update": "npm run db:generate && npm run db:migrate"
+    "db:update": "npm run db:generate && npm run db:migrate",
+    "boards": "tsx src/boards/command.ts"
   },
   "overrides": {
     "playwright-core": "1.65.2"

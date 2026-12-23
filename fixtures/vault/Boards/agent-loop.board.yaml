@@ -1,0 +1,62 @@
+id: agent-loop
+title: How an agent loop ends
+goal: An agent repeats until a check says it is done.
+source: made up for the tests
+
+grid:
+  - question  agent   tools  check
+  - .         memory  note   reply
+
+shapes:
+  question:
+    kind: input
+    title: Question
+    bullets: [What is the weather in Oslo?]
+  agent:
+    kind: agent
+    title: Agent
+    bullets: [picks the next step]
+  tools:
+    title: Tools
+    tiles: [search, weather]
+    follow: 2
+  check:
+    kind: decision
+    title: Done?
+  memory:
+    kind: store
+    title: Memory
+    bullets: [What was tried, What came back]
+  note:
+    kind: note
+    text: Without the check, the loop never ends!
+  reply:
+    kind: result
+    title: Reply
+    bullets: [Two degrees and snow]
+
+frames:
+  - { id: loop, kind: loop, title: Loop, around: [agent, tools, check] }
+
+arrows:
+  - { from: question, to: agent, label: starts }
+  - { from: agent, to: tools, label: call }
+  - { from: agent, to: memory, label: save }
+  - { from: memory, to: agent, label: recall }
+  - { from: tools, to: check, label: answer }
+  - { from: check, to: agent, label: "no, try again" }
+  - { from: check, to: reply, label: "yes" }
+
+stages:
+  - title: A question arrives
+    text: The agent reads it and decides what to do first.
+    show: [question, agent]
+  - title: The agent uses a tool
+    text: It calls the weather tool, and saves what it tried in its memory.
+    show: [tools, memory]
+  - title: A check asks "done?"
+    text: A "no" sends the work back to the agent. This return path is the loop.
+    show: [check, loop]
+  - title: Done means reply
+    text: Only a "yes" leaves the loop.
+    show: [reply, note]

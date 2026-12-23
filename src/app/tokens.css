@@ -20,6 +20,13 @@
   --color-result: light-dark(#0b7043, #3dd68c);
   --color-agent: light-dark(#a82a72, #f28ac4);
   --color-boundary: light-dark(#b3303a, #f07a7a);
-  --color-loop: light-dark(#8f5300, #f2b441);
+  --color-loop: light-dark(#b45309, #f2b441);
   --color-monitor: light-dark(#2459c4, #6ea3fa);
+
+  /* Boards: ink on the surface colour, and soft fills under ink. src/boards/palette.ts holds the
+     same values for board files; its test compares them. */
+  --color-board-ink: light-dark(#1e1e1e, #e6ecf5);
+  --color-result-soft: light-dark(#b2f2bb, #14532f);
+  --color-agent-soft: light-dark(#fcc2d7, #6b2149);
+  --color-store-soft: light-dark(#e9ecef, #2c3a54);
 }

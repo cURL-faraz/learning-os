@@ -1,0 +1,64 @@
+id: two-searches
+title: Two ways to search
+goal: Search by words finds spelling. Search by meaning finds ideas.
+source: made up for the tests
+
+grid:
+  - query  words    index    found
+  - query  .        .        note
+  - query  meaning  vectors  related
+
+shapes:
+  query:
+    kind: input
+    title: Query
+    bullets: [cheap flights]
+  words:
+    title: Match words
+    bullets: [Splits the query, Looks for the same letters]
+  index:
+    kind: store
+    title: Word index
+    bullets: ["word: pages with it"]
+  found:
+    kind: result
+    title: Found
+    bullets: [cheap flights to Rome]
+  meaning:
+    kind: model
+    title: Match meaning
+    bullets: [Turns the query into numbers, Close numbers mean close ideas]
+  vectors:
+    kind: store
+    title: Vector store
+    dots: 4
+  related:
+    kind: result
+    title: Found
+    bullets: [low-cost airlines]
+  note:
+    kind: note
+    size: 20
+    text: Same query, different pages!
+
+frames:
+  - { id: trace, kind: monitoring, title: Compare, around: [found, note, related] }
+
+arrows:
+  - { from: query, to: words, label: as text }
+  - { from: words, to: index, label: look up }
+  - { from: index, to: found, label: same words }
+  - { from: query, to: meaning, label: as text }
+  - { from: meaning, to: vectors, label: nearest }
+  - { from: vectors, to: related, label: same idea }
+
+stages:
+  - title: Search by words
+    text: The search looks for pages that hold the same words as the query.
+    show: [query, words, index, found]
+  - title: Search by meaning
+    text: A model turns the query into numbers and finds pages with numbers close by.
+    show: [meaning, vectors, related]
+  - title: Compare
+    text: The second search finds a page that shares no word with the query.
+    show: [note, trace]
