@@ -64,10 +64,10 @@ function ShownRoadmap({ state, show }: { state: LearningState; show: string | st
 function Progress({ done, total }: { done: number; total: number }) {
   return (
     <div className="flex grow items-center gap-4 sm:grow-0">
-      <p className="text-xl">
+      <p className="shrink-0 text-xl">
         <span className="font-semibold">{done}</span> of {total} lessons done
       </p>
-      <svg viewBox="0 0 100 4" preserveAspectRatio="none" className="h-1.5 w-40 grow rounded-full sm:grow-0" aria-hidden="true">
+      <svg viewBox="0 0 100 4" preserveAspectRatio="none" className="h-1.5 w-40 min-w-0 grow rounded-full sm:grow-0" aria-hidden="true">
         <rect width="100" height="4" className="fill-line" />
         <rect width={total ? (100 * done) / total : 0} height="4" className="fill-result" />
       </svg>
