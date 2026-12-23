@@ -1,0 +1,61 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { getEnv } from "@/env";
+import { ContentSourceError } from "./problems";
+import { refreshContent } from "./store";
+
+const MAX_BODY_BYTES = 1_000_000;
+const pushSchema = z.object({ ref: z.string() });
+
+/** Answers GitHub's push webhook. Public, so nothing happens before the signature is checked. */
+export async function receivePush(request: Request): Promise<Response> {
+  const { vault } = getEnv();
+  if (vault.kind !== "github") return Response.json({ error: "Not found." }, { status: 404 });
+
+  const body = await readBody(request);
+  if (!body) return Response.json({ error: "The body is too large." }, { status: 413 });
+  if (!isSigned(body, request.headers.get("x-hub-signature-256"), vault.webhookSecret)) {
+    return Response.json({ error: "The signature is missing or wrong." }, { status: 401 });
+  }
+
+  if (request.headers.get("x-github-event") !== "push") return Response.json({ refreshed: false });
+  const push = pushSchema.safeParse(parseJson(body)).data;
+  if (!push) return Response.json({ error: "This is not a push in JSON." }, { status: 400 });
+  if (push.ref !== `refs/heads/${vault.branch}`) return Response.json({ refreshed: false });
+
+  // GitHub lists this answer next to the delivery, so it says what happened, without lesson content.
+  try {
+    const { version, failure, problems } = await refreshContent();
+    if (failure) return Response.json({ error: failure }, { status: 502 });
+    return Response.json({ refreshed: true, version, problems: problems.length });
+  } catch (error) {
+    if (!(error instanceof ContentSourceError)) throw error;
+    return Response.json({ error: error.message }, { status: 502 });
+  }
+}
+
+/** The raw bytes, or undefined once there are too many, whatever Content-Length claims. */
+async function readBody(request: Request): Promise<Buffer | undefined> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_BODY_BYTES) return undefined;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+function isSigned(body: Buffer, header: string | null, secret: string): boolean {
+  const expected = Buffer.from(`sha256=${createHmac("sha256", secret).update(body).digest("hex")}`);
+  const given = Buffer.from(header ?? "");
+  return given.byteLength === expected.byteLength && timingSafeEqual(given, expected);
+}
+
+function parseJson(body: Buffer): unknown {
+  try {
+    return JSON.parse(body.toString("utf8"));
+  } catch {
+    return undefined;
+  }
+}

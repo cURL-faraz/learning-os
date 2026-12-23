@@ -1,5 +1,5 @@
 import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument, type Node } from "yaml";
-import { z } from "zod";
+import type { z } from "zod";
 import type { Problem } from "./problems";
 
 type Path = readonly PropertyKey[];
@@ -124,8 +124,8 @@ function explain(issue: z.core.$ZodIssue, raw: unknown): [message: string, fix: 
     case "invalid_type": {
       const wanted = kinds[issue.expected] ?? issue.expected;
       if (value === undefined) return [`${name} is missing.`, `Add "${field}:" with ${wanted}.`];
-      if (issue.expected === "string" && typeof value !== "object") {
-        return [`${name} must be text.`, `Put quotes around it: "${String(value)}".`];
+      if (issue.expected === "string" && (typeof value === "number" || typeof value === "boolean")) {
+        return [`${name} must be text.`, `Put quotes around it: "${value}".`];
       }
       return [`${name} must be ${wanted}.`, `Write ${wanted} here.`];
     }
@@ -146,7 +146,11 @@ function explain(issue: z.core.$ZodIssue, raw: unknown): [message: string, fix: 
       ];
     case "too_big":
       return [`${name} is too big.`, `The maximum is ${issue.maximum}.`];
-    default:
+    case "invalid_format":
+    case "invalid_key":
+    case "invalid_element":
+    case "not_multiple_of":
+    case "unrecognized_keys":
       return [`${name} ${issue.message}.`, "Correct the value."];
   }
 }

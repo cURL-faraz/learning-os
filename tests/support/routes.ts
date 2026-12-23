@@ -52,5 +52,7 @@ export const publicExports: Record<string, string[]> = {
   "src/app/login/page.tsx": ["default"],
   "src/app/login/refused/page.tsx": ["default"],
   "src/app/api/auth/callback/github/route.ts": ["GET"],
+  // GitHub calls this one; it checks the webhook signature instead of a login.
+  "src/app/api/content/webhook/route.ts": ["POST"],
   "src/auth/actions.ts": ["logIn", "logOut"],
 };

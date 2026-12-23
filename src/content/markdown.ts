@@ -1,7 +1,7 @@
 import MarkdownIt from "markdown-it";
 import type { Problem } from "./problems";
 
-export type Token = ReturnType<MarkdownIt["parse"]>[number];
+export type Token = ReturnType<InstanceType<typeof MarkdownIt>["parse"]>[number];
 
 export interface Markdown {
   tokens: Token[];
@@ -52,7 +52,7 @@ export function readMarkdown(text: string, file: string): Markdown {
 
   function inspectInline(token: Token) {
     if (token.type === "image") {
-      const url = token.attrGet("src") ?? "";
+      const url = String(token.attrGet("src") ?? "");
       report("error", url, "Images are not supported in lessons.", "Use a los:board or los:scene block.");
     }
     const tag = token.type === "text" ? /<(?:\/?[a-z][^<>]*>|!--)/i.exec(token.content)?.[0] : undefined;
@@ -84,9 +84,9 @@ export function readMarkdown(text: string, file: string): Markdown {
     const attribute = language ? ` class="language-${escapeHtml(language)}"` : "";
     return `<pre dir="ltr"><code${attribute}>${escapeHtml(token?.content ?? "")}</code></pre>\n`;
   };
-  markdown.renderer.rules.fence = codeBlock;
-  markdown.renderer.rules.code_block = codeBlock;
-  markdown.renderer.rules.image = (tokens, index) => escapeHtml(tokens[index]?.content ?? "");
+  markdown.renderer.rules["fence"] = codeBlock;
+  markdown.renderer.rules["code_block"] = codeBlock;
+  markdown.renderer.rules["image"] = (tokens, index) => escapeHtml(tokens[index]?.content ?? "");
 
   const tokens = markdown.parse(text, {});
   return {
