@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import type { Exercise, Lesson, Question } from "@/content";
-import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, type Db } from "@/db";
+import type { Exercise, Lesson, Part, Question } from "@/content";
+import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, skippedExercise, type Db } from "@/db";
 import { judge, LessonChangedError, readResponse, type Answer } from "./answers";
 import { goTo, hasReachedEnd, placeIn, trailTo, type Place, type ShownStep } from "./place";
 
@@ -8,7 +8,9 @@ export type LessonStatus = "new" | "started" | "done";
 
 export interface ExerciseProgress {
   passed: boolean;
-  /** Opened before passing. These come back in review later. */
+  /** Skipped for now, and not passed since. */
+  skipped: boolean;
+  /** Opened before passing. */
   solutionOpened: boolean;
 }
 
@@ -27,18 +29,24 @@ export interface LessonRecord extends Place {
 }
 
 type Tx = Pick<Db, "select" | "selectDistinctOn" | "insert" | "update">;
-type Exercises = ReadonlyMap<string, ExerciseProgress>;
 
 const statusOf = ({ doneAt }: { doneAt: Date | null }) => (doneAt ? "done" : "started");
-/** An exercise no longer holds its lesson back once it passed or its solution was opened. */
-export const isFinished = ({ passed, solutionOpened }: ExerciseProgress) => passed || solutionOpened;
-const isFinishedIn = (exercises: Exercises) => (id: string) => {
-  const exercise = exercises.get(id);
-  return exercise !== undefined && isFinished(exercise);
+/** What the learner did with the exercises and questions of some lessons. Ids are used once in the vault. */
+interface Work {
+  exercises: ReadonlyMap<string, ExerciseProgress>;
+  answers: ReadonlyMap<string, Answer>;
+}
+
+/** An exercise holds its lesson back until it passed or was skipped, and a question until it was answered (ADR 9). */
+const isLeftIn = ({ exercises, answers }: Work) => (part: Part): boolean => {
+  if (part.kind === "question") return !answers.has(part.question.id);
+  if (part.kind !== "exercise") return false;
+  const exercise = exercises.get(part.exercise.id);
+  return !exercise?.passed && !exercise?.skipped;
 };
 
 /**
- * Every lesson the learner started or finished, by id, with the place in the lesson as it is now.
+ * Every lesson the learner started or finished, by id and in the order they were started, with the place in the lesson as it is now.
  * Lessons that are not here are new. One that was not passed in keeps its status, at step 0.
  */
 export async function getProgress(
@@ -47,12 +55,12 @@ export async function getProgress(
 ): Promise<ReadonlyMap<string, LessonRecord>> {
   const db = await getDb();
   const byId = new Map([...lessons].map((lesson) => [lesson.id, lesson]));
-  const rows = await db.select().from(lessonProgress).where(eq(lessonProgress.learnerId, learnerId));
-  const isFinishedNow = isFinishedIn(await readExercises(db, learnerId, [...byId.values()]));
+  const rows = await db.select().from(lessonProgress).where(eq(lessonProgress.learnerId, learnerId)).orderBy(lessonProgress.startedAt);
+  const isLeft = isLeftIn(await readWork(db, learnerId, [...byId.values()]));
   return new Map(
     rows.map((row) => {
       const lesson = byId.get(row.lessonId);
-      const place = lesson ? placeIn(lesson, row, isFinishedNow) : { step: 0, lastStep: 0, exercisesLeft: 0 };
+      const place = lesson ? placeIn(lesson, row, isLeft) : { step: 0, lastStep: 0, exercisesLeft: 0, questionsLeft: 0 };
       return [row.lessonId, { ...place, status: statusOf(row), touchedAt: row.touchedAt }];
     }),
   );
@@ -101,8 +109,18 @@ export async function recordSolutionOpened(
   });
 }
 
+/** "Skip for now". An exercise that has passed is not skipped by it. */
+export async function recordSkip(learnerId: string, lesson: Lesson, exerciseId: string): Promise<LessonProgress> {
+  requireExercise(lesson, exerciseId);
+  return record(learnerId, lesson, async (tx) => {
+    const passed = await passedAmong(tx, learnerId, [exerciseId]);
+    if (passed.has(exerciseId)) return;
+    await tx.insert(skippedExercise).values({ learnerId, exerciseId, lessonId: lesson.id }).onConflictDoNothing();
+  });
+}
+
 /**
- * Saves an answer and says how it went. Chosen options are compared with the answer; for a short
+ * Saves an answer; the lesson's progress then has how it went. Chosen options are compared with the answer; for a short
  * question the learner compares it themselves and passes a `selfRating`. The question's nodes are saved
  * with it, as the evidence it was at that moment.
  */
@@ -110,17 +128,20 @@ export async function recordAnswer(
   learnerId: string,
   lesson: Lesson,
   answer: { questionId: string; response: string[]; selfRating?: Answer["result"] },
-): Promise<Answer["result"]> {
+): Promise<LessonProgress> {
   const { questionId, selfRating } = answer;
   const question = questionsOf(lesson).find(({ id }) => id === questionId);
   if (!question) throw new LessonChangedError(`The lesson "${lesson.id}" has no question "${questionId}".`);
   const response = readResponse(question, answer.response);
   if (!response) throw new LessonChangedError(`This answer does not fit the question "${questionId}".`);
   const result = judge(question, response, selfRating);
-  await record(learnerId, lesson, async (tx) => {
-    await tx.insert(questionAnswer).values({ learnerId, lessonId: lesson.id, questionId, nodeIds: question.nodes, response, result });
+  return record(learnerId, lesson, async (tx) => {
+    // The clock, not the start of the transaction, which may have waited for a later one: the latest answer counts.
+    const answeredAt = sql`clock_timestamp()`;
+    await tx
+      .insert(questionAnswer)
+      .values({ learnerId, lessonId: lesson.id, questionId, nodeIds: question.nodes, response, result, answeredAt });
   });
-  return result;
 }
 
 const rowOf = (learnerId: string, { id }: Lesson) =>
@@ -147,9 +168,8 @@ async function record(
       .returning({ trail: lessonProgress.trail });
     await save(tx, saved?.trail ?? []);
     const [row] = await tx.select().from(lessonProgress).where(rowOf(learnerId, lesson));
-    const exercises = await readExercises(tx, learnerId, [lesson]);
-    const isDone = [...exercises.keys()].every(isFinishedIn(exercises));
-    if (row && !row.doneAt && isDone && hasReachedEnd(lesson, row)) {
+    const isLeft = isLeftIn(await readWork(tx, learnerId, [lesson]));
+    if (row && !row.doneAt && hasReachedEnd(lesson, row) && !partsOf(lesson).some(isLeft)) {
       await tx.update(lessonProgress).set({ doneAt: sql`now()` }).where(rowOf(learnerId, lesson));
     }
     return read(tx, learnerId, lesson);
@@ -158,15 +178,21 @@ async function record(
 
 async function read(tx: Tx, learnerId: string, lesson: Lesson): Promise<LessonProgress> {
   const [row] = await tx.select().from(lessonProgress).where(rowOf(learnerId, lesson));
-  const exercises = await readExercises(tx, learnerId, [lesson]);
-  const answers = await readAnswers(tx, learnerId, lesson);
+  const work = await readWork(tx, learnerId, [lesson]);
   const place = row
-    ? placeIn(lesson, row, isFinishedIn(exercises))
-    : { step: 0, lastStep: lesson.steps.length - 1, exercisesLeft: 0 };
-  return { ...place, status: row ? statusOf(row) : "new", exercises, answers };
+    ? placeIn(lesson, row, isLeftIn(work))
+    : { step: 0, lastStep: lesson.steps.length - 1, exercisesLeft: 0, questionsLeft: 0 };
+  return { ...place, status: row ? statusOf(row) : "new", ...work };
 }
 
-async function readExercises(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Exercises> {
+export async function readWork(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work> {
+  return {
+    exercises: await readExercises(tx, learnerId, lessons),
+    answers: await readAnswers(tx, learnerId, lessons),
+  };
+}
+
+async function readExercises(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work["exercises"]> {
   const ids = lessons.flatMap(exercisesOf).map(({ id }) => id);
   if (!ids.length) return new Map<string, ExerciseProgress>();
   const passed = await passedAmong(tx, learnerId, ids);
@@ -181,8 +207,16 @@ async function readExercises(tx: Tx, learnerId: string, lessons: Lesson[]): Prom
       ),
     );
   const opened = new Set(rows.map(({ exerciseId }) => exerciseId));
+  const skips = await tx
+    .select({ exerciseId: skippedExercise.exerciseId })
+    .from(skippedExercise)
+    .where(and(eq(skippedExercise.learnerId, learnerId), inArray(skippedExercise.exerciseId, ids)));
+  const skipped = new Set(skips.map(({ exerciseId }) => exerciseId));
   return new Map<string, ExerciseProgress>(
-    ids.map((id) => [id, { passed: passed.has(id), solutionOpened: opened.has(id) }]),
+    ids.map((id) => [
+      id,
+      { passed: passed.has(id), skipped: skipped.has(id) && !passed.has(id), solutionOpened: opened.has(id) },
+    ]),
   );
 }
 
@@ -200,8 +234,8 @@ async function passedAmong(tx: Tx, learnerId: string, ids: string[]): Promise<Se
   return new Set(rows.map(({ exerciseId }) => exerciseId));
 }
 
-async function readAnswers(tx: Tx, learnerId: string, lesson: Lesson): Promise<Map<string, Answer>> {
-  const questions = new Map(questionsOf(lesson).map((question) => [question.id, question]));
+async function readAnswers(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Map<string, Answer>> {
+  const questions = new Map(lessons.flatMap(questionsOf).map((question) => [question.id, question]));
   const ids = [...questions.keys()];
   if (!ids.length) return new Map();
   const { questionId, response, result, answeredAt } = questionAnswer;
