@@ -59,4 +59,10 @@ export default defineConfig(
     files: ["src/**/*.test.{ts,tsx}"],
     rules: { "los/no-raw-colour": "off" },
   },
+  {
+    // Board files stand on their own, outside the app's stylesheet. A test keeps this palette
+    // equal to the tokens.
+    files: ["src/boards/palette.ts"],
+    rules: { "los/no-raw-colour": "off" },
+  },
 );
