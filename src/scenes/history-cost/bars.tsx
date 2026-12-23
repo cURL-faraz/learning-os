@@ -27,7 +27,7 @@ export function Bars({ sent, full, canBeShort, top }: Props) {
     <div>
       <div role="img" aria-label={label}>
         <p className="text-muted border-line border-b border-dashed text-xs tabular-nums">{tokens(top)}</p>
-        <div className={`border-edge h-40 border-b sm:h-52 ${columns}`}>
+        <div className={`border-edge h-40 border-b sm:h-44 ${columns}`}>
           {sent.map((amount, i) => (
             <div key={i} className="relative">
               {full && <div className={`absolute inset-x-0 bottom-0 rounded-t-sm ${without}`} style={{ height: height(full[i] ?? 0) }} />}
