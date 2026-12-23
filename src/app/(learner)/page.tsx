@@ -2,19 +2,29 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { requireLearner } from "@/auth";
+import type { Lesson } from "@/content";
 import { planSession, type LessonSession, type NoSession } from "@/planner";
-import { timeChoices, type TimeChoice } from "@/progress";
+import { timeChoices, type ReviewItem, type TimeChoice } from "@/progress";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
-import { count } from "@/words";
+import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
-import { getLearningState, type NoRoadmap } from "./learning-state";
+import { getLearningState, getToReview, type LearningState, type NoRoadmap } from "./learning-state";
 import { ChangeTime, TimeQuestion } from "./time-choice";
 
 export const metadata: Metadata = { title: "Today" };
 
 export default async function TodayPage() {
   const { id } = await requireLearner();
-  const state = await getLearningState(id);
+  const [state, toReview] = [await getLearningState(id), await getToReview(id)];
+  return (
+    <>
+      <ToDoNow state={state} />
+      <Again toReview={toReview ?? []} done={state.kind === "ready" ? doneLessons(state) : []} />
+    </>
+  );
+}
+
+function ToDoNow({ state }: { state: LearningState | NoRoadmap }) {
   if (state.kind !== "ready") return <Notice {...withoutRoadmap[state.kind]} action={vaultLink} />;
 
   const { minutes } = state.choices;
@@ -35,7 +45,7 @@ export default async function TodayPage() {
 }
 
 function SessionCard({ session, minutes }: { session: LessonSession; minutes: TimeChoice }) {
-  const { lessonId, title, isResume, isPart, steps, reason } = session;
+  const { lessonId, title, isResume, isPart, steps, reason, timing } = session;
   const slabs = Array.from({ length: steps.total }, (_, index): SlabLook => {
     if (index + 1 < steps.from) return "past";
     return index + 1 <= steps.to ? "now" : "ahead";
@@ -56,7 +66,7 @@ function SessionCard({ session, minutes }: { session: LessonSession; minutes: Ti
               </span>
             )}
           </p>
-          <p className="text-muted mt-2 mb-8 max-w-[44ch]">{reason}</p>
+          <p className="text-muted mt-2 mb-8 max-w-[44ch]">{timing ? `${reason} ${timing}` : reason}</p>
           <PrimaryLink href={`/lessons/${lessonId}${isPart ? `?until=${steps.to}` : ""}`} size="large">
             {isResume ? "Resume" : "Start"}
           </PrimaryLink>
@@ -67,6 +77,55 @@ function SessionCard({ session, minutes }: { session: LessonSession; minutes: Ti
     </>
   );
 }
+
+/** The last done lessons that can be opened, the latest first. */
+function doneLessons({ lessons, progress }: LearningState): Lesson[] {
+  return [...progress]
+    .flatMap(([id, { doneAt }]) => (doneAt ? { id, doneAt } : []))
+    .sort((a, b) => b.doneAt.getTime() - a.doneAt.getTime())
+    .flatMap(({ id }) => lessons.get(id) ?? []);
+}
+
+const DONE_SHOWN = 3;
+
+/** What to come back to. It stays quiet: the next lesson is the main thing on Today. */
+function Again({ toReview, done }: { toReview: ReviewItem[]; done: Lesson[] }) {
+  if (!toReview.length && !done.length) return null;
+  const amountOf = (kind: ReviewItem["kind"]) => toReview.filter((item) => item.kind === kind).length;
+  return (
+    <div className="border-line mt-12 grid gap-x-12 gap-y-8 border-t pt-8 md:grid-cols-2">
+      {toReview.length > 0 && (
+        <section aria-labelledby="to-review">
+          <h2 id="to-review" className="text-lg font-semibold">To review</h2>
+          <div className="mt-1 flex min-h-11 flex-wrap items-center justify-between gap-x-6">
+            <span>{listOf(amounts(amountOf("exercise"), amountOf("question")))}</span>
+            <Link href="/review" className={quietLink}>Go to Review</Link>
+          </div>
+        </section>
+      )}
+      {done.length > 0 && (
+        <section aria-labelledby="done">
+          <h2 id="done" className="text-lg font-semibold">Done lessons</h2>
+          <ul role="list" className="mt-1">
+            {done.slice(0, DONE_SHOWN).map(({ id, title }) => (
+              <li key={id} className="flex min-h-11 flex-wrap items-center justify-between gap-x-6">
+                <span id={`done-${id}`} dir="auto">{title}</span>
+                <Link id={`open-${id}`} href={`/lessons/${id}`} aria-labelledby={`open-${id} done-${id}`} className={quietLink}>
+                  Review lesson
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {done.length > DONE_SHOWN && (
+            <Link href="/roadmap" className={quietLink}>See all on the roadmap</Link>
+          )}
+        </section>
+      )}
+    </div>
+  );
+}
+
+const quietLink = "inline-flex min-h-11 items-center underline underline-offset-4";
 
 function Notice({ title, text, action }: { title: string; text: string; action: ReactNode }) {
   return (

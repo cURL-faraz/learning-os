@@ -29,8 +29,10 @@ interface Props {
   onAttempt?: (attempt: Attempt) => void;
   /** The first time the solution is opened here. */
   onSolutionOpened?: () => void;
-  /** Passed, or its solution was opened: going on is the main thing to do now, and running the tests is not. */
-  isFinished?: boolean;
+  /** "Skip for now". Without it, the exercise cannot be skipped. */
+  onSkip?: () => void;
+  /** Once it passed or was skipped, going on is the main thing to do, and running the tests is not. */
+  state?: "passed" | "skipped" | "left";
   timeLimitMs?: number;
 }
 
@@ -40,7 +42,7 @@ interface Props {
  * if one exercise can replace another. Side by side, a line of 80 characters fits the editor and the solution,
  * also where the browser rounds each letter up to a whole pixel, as Chromium on Linux does.
  */
-export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinished = false, timeLimitMs = 10_000 }: Props) {
+export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, state = "left", timeLimitMs = 10_000 }: Props) {
   const { title, prompt, tests, hints, solution } = exercise;
   const names = tests.map(({ name }) => name);
 
@@ -183,7 +185,7 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinishe
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <PrimaryButton isQuiet={isFinished} onClick={() => void runTests()}>
+            <PrimaryButton isQuiet={state !== "left"} onClick={() => void runTests()}>
               {phase === "idle" ? "Run tests" : phase === "waiting" ? "Waiting for Python…" : "Running…"}
             </PrimaryButton>
             {phase === "running" && (
@@ -194,7 +196,16 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, isFinishe
             <QuietButton onClick={resetOrBringBack} isPlain>
               {replaced === null ? "Reset to starter" : "Bring my code back"}
             </QuietButton>
+            {onSkip && state !== "passed" && (
+              // It stays when it was pressed, so that the focus does.
+              <QuietButton onClick={() => { if (state === "left") onSkip(); }} isOff={state === "skipped"} isPlain>
+                {state === "skipped" ? "Skipped for now" : "Skip for now"}
+              </QuietButton>
+            )}
           </div>
+          <p aria-live="polite" className="text-muted empty:sr-only">
+            {state === "skipped" && "You can go on. This exercise waits in Review until it passes."}
+          </p>
 
           {loading && <LoadingPython loading={loading} isWaiting={phase === "waiting"} />}
 

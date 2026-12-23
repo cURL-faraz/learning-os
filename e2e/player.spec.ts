@@ -2,7 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
-import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
+import { answerFixtureQuestions, databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
 
 const lesson = "/lessons/how-queues-work";
 /** The bar's button, which says what it does. A board has its own two. */
@@ -84,8 +84,7 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
 
   await expect(stepTitle(page, "Check yourself")).toBeFocused();
   await expect(next(page)).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
-  await expect(page.getByText("You can say why a queue is fair")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "3 questions left" })).toBeVisible();
 
   const single = page.getByRole("region", { name: "Three people join a queue." });
   await single.getByLabel("The one who came last").check();
@@ -99,9 +98,23 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
   await expect(short.getByText("Nobody can be overtaken")).toBeVisible();
   await short.getByRole("button", { name: "Partly" }).click();
   await expect(short.getByText("You said: partly")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 question left" })).toBeVisible();
+  const multiple = page.getByRole("region", { name: "Which of these" });
+  await page.getByRole("button", { name: /^Which of these.*on this step$/ }).press("Enter");
+  await expect(multiple).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(multiple.getByLabel("wait")).toBeFocused();
+  await multiple.getByLabel("wait").check();
+  await multiple.getByLabel("go").check();
+  await multiple.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
+  await expect(page.getByText("You can say why a queue is fair")).toBeVisible();
+  await expect(page.locator("dl dd")).toHaveText(["1 passed", "1 Got it, 1 Partly, 1 Not yet", "2 questions"]);
+  await expect(mainButtons(page)).toHaveText(["Go to Today"]);
   expect(await databaseQuery("select question_id, result, node_ids from question_answer order by answered_at")).toEqual([
     { question_id: "queue-order", result: "not-yet", node_ids: ["queues"] },
     { question_id: "queue-fair", result: "partly", node_ids: ["queues", "stacks"] },
+    { question_id: "queue-examples", result: "got-it", node_ids: ["queues"] },
   ]);
 
   await page.getByRole("link", { name: "Go to Today" }).click();
@@ -131,29 +144,53 @@ test("several options are right only together, with their spaces", async ({ page
   await expect(multiple.getByText("That’s right")).toBeVisible();
 });
 
-test("with an exercise left, the end says so and leads to it", async ({ page }) => {
+test("the end lists what is left and leads to it, and only a skip or a pass finishes an exercise", async ({ page }) => {
+  await answerFixtureQuestions();
   await page.goto(lesson);
   await goToStep(page, 5);
   await expect(page.getByRole("heading", { name: "1 exercise left" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Lesson done" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Go to “Take the next item”" }).click();
+  await page.getByRole("button", { name: "Take the next item Exercise, step 4" }).click();
   await expect(stepTitle(page, "Write it yourself")).toBeFocused();
   await expect(panel(page)).toContainText('take_next(["a", "b"])');
 
-  // The solution counts too, and the lesson is done without a reload.
-  await expect(mainButtons(page)).toHaveText(["Run tests"]);
+  // An opened solution leaves the exercise to do.
   await page.getByRole("button", { name: "Show solution" }).click();
+  await expect(mainButtons(page)).toHaveText(["Run tests"]);
+  await next(page).click();
+  await expect(page.getByRole("heading", { name: "1 exercise left" })).toBeVisible();
+
+  await previous(page).click();
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await expect(page.getByRole("button", { name: "Skipped for now" })).toBeFocused();
+  await expect(page.getByText("This exercise waits in Review until it passes.")).toBeVisible();
   await expect(mainButtons(page)).toHaveText(["Next step"]);
   await next(page).click();
   await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
+  await expect(page.locator("dl dd")).toHaveText(["1 skipped", "1 Got it, 1 Partly, 1 Not yet", "1 exercise and 2 questions"]);
 
   // After a reload the panel reports the solution once more, which changes nothing.
   await page.reload();
   await goToStep(page, 4);
+  await expect(page.getByRole("button", { name: "Skipped for now" })).toBeVisible();
   await page.getByRole("button", { name: "Show solution" }).click();
   await goToStep(page, 5);
   await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
   await expect(page.getByText("could not be saved")).toHaveCount(0);
+});
+
+test("a skip that cannot be saved stays known until Try again saves it", async ({ page }) => {
+  await page.goto(lesson);
+  await goToStep(page, 4);
+  await page.waitForLoadState("networkidle");
+  await failSaves(page);
+  await page.getByRole("button", { name: "Skip for now" }).click();
+  await expect(page.getByText("Your progress on the exercise could not be saved.")).toBeVisible();
+  await expect(mainButtons(page)).toHaveText(["Next"]);
+  await letSavesPass(page);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("could not be saved")).toHaveCount(0);
+  expect(await databaseQuery("select exercise_id from skipped_exercise")).toEqual([{ exercise_id: "take-next" }]);
 });
 
 test("the learner may go on from an exercise without doing it", async ({ page }) => {
@@ -466,11 +503,11 @@ test("an exercise result that cannot be saved stays known until Try again saves 
   // It passed all the same, so going on is the next thing to do. Saving the place does not hide the message.
   await expect(mainButtons(page)).toHaveText(["Next step"]);
   await next(page).click();
-  await expect(page.getByRole("heading", { name: "1 exercise left" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "1 exercise and 3 questions left" })).toBeVisible();
   await expect(message).toBeVisible();
   await letSavesPass(page);
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "3 questions left" })).toBeVisible();
   await expect(message).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -501,6 +538,8 @@ test("a lesson that got another step while it was open does not end in nothing",
     await withVaultFiles(other, sample("sample-longer", `${oldSteps}\n## Added\n\nMore.\n`), async () => {
       await next(page).click();
       await expect(page.getByText("This lesson has changed.")).toBeVisible();
+      // Its question is not all that is left.
+      await expect(page.getByRole("heading", { name: "1 question left" })).toHaveCount(0);
       await expect(mainButtons(page)).toHaveText(["Open it again"]);
       await page.getByRole("button", { name: "Open it again" }).click();
       await expect(page.getByText("Step 2 of 3")).toBeVisible();
@@ -853,8 +892,8 @@ test("with several exercises left, the end asks for each and claims nothing else
     await page.goto("/lessons/sample-several");
     await goToStep(page, 3);
     await expect(page.getByRole("heading", { name: "2 exercises left" })).toBeVisible();
-    await expect(page.getByText("Pass each exercise or open its solution, and the lesson is done.")).toBeVisible();
-    await page.getByRole("button", { name: "Second task" }).click();
+    await expect(page.getByText("Pass each exercise or skip it for now. Then the lesson is done.")).toBeVisible();
+    await page.getByRole("button", { name: "Second task Exercise, step 2" }).click();
     await expect(stepTitle(page, "Two")).toBeFocused();
   });
 });
@@ -865,7 +904,7 @@ test("an exercise on the last step makes the lesson done right there", async ({ 
     await goToStep(page, 2);
     await expect(page.getByRole("heading", { name: "1 exercise left" })).toBeVisible();
     await expect(mainButtons(page)).toHaveText(["Run tests"]);
-    await page.getByRole("button", { name: "Show solution" }).click();
+    await page.getByRole("button", { name: "Skip for now" }).click();
     await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
     await expect(mainButtons(page)).toHaveText(["Go to Today"]);
   });
@@ -895,13 +934,20 @@ for (const width of [375, 1280]) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
+      for (const table of ["lesson_progress", "skipped_exercise", "question_answer"]) await databaseQuery(`delete from ${table}`);
       await page.goto(lesson);
-      for (let step = 1; step <= 5; step++) {
+      for (const step of [1, 2, 3, 5, 4, 5]) {
         await goToStep(page, step);
-        if (step === 5) await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
+        const isSkipped = (await databaseQuery("select from skipped_exercise")).length > 0;
+        if (step === 5) await expect(page.getByRole("heading", { name: isSkipped ? "Lesson done" : "left" })).toBeVisible();
         for (const fold of await page.locator("main summary").all()) await fold.click();
         // Makes the lesson done, so that its last step shows that.
-        if (step === 4) await page.getByRole("button", { name: "Show solution" }).click();
+        if (step === 4) {
+          await answerFixtureQuestions();
+          await page.getByRole("button", { name: "Show solution" }).click();
+          await page.getByRole("button", { name: "Skip for now" }).click();
+          await expect.poll(() => databaseQuery("select exercise_id from skipped_exercise")).toHaveLength(1);
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         expect((await new AxeBuilder({ page }).analyze()).violations, `step ${step} in ${colorScheme}`).toEqual([]);
       }

@@ -6,11 +6,12 @@ import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
 import { count } from "@/words";
-import { saveAttempt, saveSolutionOpened } from "./actions";
+import { saveAttempt, saveSkip, saveSolutionOpened } from "./actions";
 import { LessonEnd } from "./lesson-end";
-import type { LessonView, PartView, Standing } from "./lesson-view";
+import type { LessonView, PartView } from "./lesson-view";
 import { Prose } from "./prose";
 import { openQuestion, QuestionCard, type QuestionState } from "./question-card";
+import { isPageOutdated, type Standing } from "./standing";
 import { StepContent } from "./step-content";
 import { StepRail } from "./step-rail";
 import { usePlace } from "./use-place";
@@ -20,6 +21,7 @@ interface Props {
   lesson: LessonView;
   initial: number;
   sessionEnd: number | null;
+  visitUntil: number | null;
   standing: Standing;
 }
 
@@ -31,10 +33,10 @@ const quiet =
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, sessionEnd, standing: known }] = useState(props);
+  const [{ lesson, initial, sessionEnd, visitUntil, standing: known }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
-  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, standing: known });
+  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, visitUntil, standing: known });
   const { step, isSeen, moves, isLast, standing, goTo, goOn, goBack } = place;
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
 
@@ -44,8 +46,8 @@ export function LessonPlayer(props: Props) {
   const board = useRef<BoardControls>(null);
   const [boardMoves, setBoardMoves] = useState<BoardMoves>(unknownMoves);
   const visual = useVisual(board);
-  /** Finished since the lesson was opened, saved or not. */
-  const [finishedHere, setFinishedHere] = useState<readonly string[]>([]);
+  /** Exercises passed or skipped since the lesson was opened, saved or not. */
+  const [doneHere, setDoneHere] = useState<Readonly<Record<string, "passed" | "skipped">>>({});
 
   useEffect(() => {
     if (!moves) return;
@@ -93,13 +95,14 @@ export function LessonPlayer(props: Props) {
   }, []);
 
   if (!current) return null;
-  const isFinished = (exerciseId: string) => !standing.exercisesLeft.includes(exerciseId) || finishedHere.includes(exerciseId);
-  const hasExerciseToDo = current.core.some((part) => part.kind === "exercise" && !isFinished(part.exercise.id));
-  // Saved as the end, not done, and nothing of this lesson is left: then the vault has other steps or exercises now.
-  const isEndGone =
-    isLast && isSeen && place.isPlaceSaved && !standing.isDone &&
-    !steps.some(({ core }) => core.some((part) => part.kind === "exercise" && standing.exercisesLeft.includes(part.exercise.id)));
+  const stateOf = (exerciseId: string) => {
+    const [here, saved] = [doneHere[exerciseId], standing.exercises[exerciseId]?.state];
+    return here === "passed" || saved === "passed" ? "passed" : (here ?? saved ?? "left");
+  };
+  const hasExerciseToDo = current.core.some((part) => part.kind === "exercise" && stateOf(part.exercise.id) === "left");
+  const isEndGone = isLast && isSeen && place.isPlaceSaved && isPageOutdated(steps, standing);
   const { id: lessonId } = lesson;
+  const { isVisit } = place;
 
   const showPart = (part: PartView) => {
     switch (part.kind) {
@@ -135,14 +138,15 @@ export function LessonPlayer(props: Props) {
           <ExercisePanel
             key={exercise.id}
             exercise={exercise}
-            isFinished={isFinished(exercise.id)}
+            state={stateOf(exercise.id)}
             onAttempt={(attempt) => {
-              if (attempt.passed) setFinishedHere((all) => [...all, exercise.id]);
-              place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, ...attempt }));
+              if (attempt.passed) setDoneHere((all) => ({ ...all, [exercise.id]: "passed" }));
+              place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, isVisit, ...attempt }));
             }}
-            onSolutionOpened={() => {
-              setFinishedHere((all) => [...all, exercise.id]);
-              place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id }));
+            onSolutionOpened={() => { place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id, isVisit })); }}
+            onSkip={() => {
+              setDoneHere((all) => ({ ...all, [exercise.id]: "skipped" }));
+              place.saveWork(() => saveSkip({ lessonId, exerciseId: exercise.id, isVisit }));
             }}
           />
         );
@@ -155,6 +159,7 @@ export function LessonPlayer(props: Props) {
             question={question}
             state={questions[question.id] ?? openQuestion(question)}
             onChange={(state) => { setQuestions((all) => ({ ...all, [question.id]: state })); }}
+            onSave={place.answerQuestion}
             onLessonChanged={place.noteChange}
           />
         );
@@ -194,7 +199,7 @@ export function LessonPlayer(props: Props) {
 
       {isLast && isSeen && (
         <div ref={end} tabIndex={-1} aria-live="polite" className="mx-auto mt-12 max-w-[42rem] outline-none">
-          <LessonEnd lesson={lesson} {...standing} onPick={goTo} />
+          {!isEndGone && <LessonEnd lesson={lesson} standing={standing} onPick={goTo} />}
         </div>
       )}
 

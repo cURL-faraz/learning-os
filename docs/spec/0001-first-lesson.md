@@ -145,7 +145,7 @@ layers:
         requires: []              # node ids
 ```
 
-**Progress rules.** A lesson is `new`, `started` or `done`. It is done when the learner has reached the last step and every exercise has a passing attempt or an opened solution; the difference is recorded, because opened solutions come back in review later. Progress belongs to lesson ids, so a shared node counts in every roadmap.
+**Progress rules.** A lesson is `new`, `started` or `done`. It is done when the learner has seen the last step, every exercise has a passing attempt or was skipped, and every question was answered once (ADR 9, which replaced the first rule). Skipped exercises, solutions opened before passing and answers that are not "Got it" come back in review. Progress belongs to lesson ids, so a shared node counts in every roadmap.
 
 **Planner rules.** Resume a started lesson first if its remaining time fits; otherwise the first unlocked node whose time box fits; otherwise offer the smallest useful part of the next lesson, by steps. Pure function with the reason as output.
 

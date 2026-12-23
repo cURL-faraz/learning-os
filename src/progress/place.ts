@@ -1,4 +1,4 @@
-import type { Lesson } from "@/content";
+import type { Lesson, Part } from "@/content";
 
 /** A step as a page showed it. The lesson may have been edited since. */
 export interface ShownStep {
@@ -15,8 +15,9 @@ export interface Place {
   step: number;
   /** The last step with something left to do. */
   lastStep: number;
-  /** How many exercises are left once every step was reached. 0 while there are steps to see. */
+  /** How many exercises and questions are left once every step was reached. 0 while there are steps to see. */
   exercisesLeft: number;
+  questionsLeft: number;
 }
 
 export interface SavedPlace {
@@ -32,17 +33,20 @@ export function trailTo(lesson: Lesson, step: number): string[] {
 
 /**
  * The one rule for where to go on: the step that was left, or, when every step was reached and only
- * exercises are left, the step of the first unfinished one.
+ * exercises or questions are left, the step of the first one.
  */
-export function placeIn(lesson: Lesson, saved: SavedPlace, isFinished: (exerciseId: string) => boolean): Place {
+export function placeIn(lesson: Lesson, saved: SavedPlace, isLeft: (part: Part) => boolean): Place {
   const lastStep = lesson.steps.length - 1;
-  if (saved.doneAt) return { step: 0, lastStep, exercisesLeft: 0 };
+  if (saved.doneAt) return { step: 0, lastStep, exercisesLeft: 0, questionsLeft: 0 };
   const left = hasReachedEnd(lesson, saved)
-    ? lesson.steps.flatMap(({ core }, index) =>
-        core.flatMap((part) => (part.kind === "exercise" && !isFinished(part.exercise.id) ? index : [])),
-      )
+    ? lesson.steps.flatMap(({ core }, step) => core.filter(isLeft).map(({ kind }) => ({ kind, step })))
     : [];
-  return { step: left[0] ?? stepOf(lesson, saved.trail), lastStep: left.at(-1) ?? lastStep, exercisesLeft: left.length };
+  return {
+    step: left[0]?.step ?? stepOf(lesson, saved.trail),
+    lastStep: left.at(-1)?.step ?? lastStep,
+    exercisesLeft: left.filter(({ kind }) => kind === "exercise").length,
+    questionsLeft: left.filter(({ kind }) => kind === "question").length,
+  };
 }
 
 /** False again when steps were added after the one that was the last. */
@@ -74,7 +78,7 @@ export function goTo(
  * the step itself is gone or renamed, the place is right after the nearest earlier step that is still
  * there. When none is, the same number of steps in.
  */
-function stepOf(lesson: Lesson, trail: readonly string[]): number {
+export function stepOf(lesson: Lesson, trail: readonly string[]): number {
   const last = lesson.steps.length - 1;
   for (let index = trail.length - 1; index >= 0; index--) {
     const found = findStep(lesson, trail[index] ?? "");
