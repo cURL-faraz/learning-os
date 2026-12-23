@@ -21,6 +21,7 @@ export default defineConfig(
     "coverage/",
     "next-env.d.ts",
     "playwright-report/",
+    "public/runner/",
     "test-results/",
   ]),
   next,

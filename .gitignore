@@ -9,6 +9,8 @@ test-results/
 .data/
 .worktrees/
 .vercel/
+# written by scripts/prepare-runner.ts
+/public/runner/
 *.tsbuildinfo
 next-env.d.ts
 .DS_Store
