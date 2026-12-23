@@ -15,6 +15,13 @@
       "when": 1798014437739,
       "tag": "0001_vault_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798016942977,
+      "tag": "0002_progress",
+      "breakpoints": true
     }
   ]
 }
