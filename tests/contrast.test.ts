@@ -1,5 +1,6 @@
 import { globSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { rawColour } from "../lint/raw-colour.js";
 
 const tokensFile = "src/app/tokens.css";
 const tokens = new Map(
@@ -41,6 +42,6 @@ test.each(pairs)("%s on %s has contrast of at least %d in both themes", (front, 
 test("no other stylesheet has a raw colour", () => {
   const offenders = globSync("src/**/*.css")
     .filter((file) => file !== tokensFile)
-    .filter((file) => /#[0-9a-f]{3,8}\b|\b(rgb|hsl|okl)\w*\(/i.test(readFileSync(file, "utf8")));
+    .filter((file) => rawColour.test(readFileSync(file, "utf8")));
   expect(offenders).toEqual([]);
 });

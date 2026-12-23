@@ -2,9 +2,7 @@ import next from "eslint-config-next/core-web-vitals";
 import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 import { moduleBoundaries } from "./lint/module-boundaries.js";
-
-const rawColour = String.raw`/#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i`;
-const colourMessage = "Use a semantic colour token (src/app/tokens.css), not a raw colour.";
+import { noRawColour } from "./lint/raw-colour.js";
 
 const inlineServerAction = {
   selector: ":function > BlockStatement > ExpressionStatement[directive='use server']",
@@ -34,7 +32,7 @@ export default defineConfig(
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
     settings: { react: { version: "19.3" } },
-    plugins: { los: { rules: { "module-boundaries": moduleBoundaries } } },
+    plugins: { los: { rules: { "module-boundaries": moduleBoundaries, "no-raw-colour": noRawColour } } },
     rules: {
       "los/module-boundaries": "error",
       eqeqeq: "error",
@@ -46,22 +44,19 @@ export default defineConfig(
   },
   {
     files: ["src/**/*.{ts,tsx}"],
-    rules: { "no-restricted-syntax": ["error", inlineServerAction, processEnv] },
-  },
-  {
-    files: ["src/**/*.tsx"],
     rules: {
-      "no-restricted-syntax": [
-        "error",
-        inlineServerAction,
-        processEnv,
-        { selector: `Literal[value=${rawColour}]`, message: colourMessage },
-        { selector: `TemplateElement[value.raw=${rawColour}]`, message: colourMessage },
-      ],
+      "no-restricted-syntax": ["error", inlineServerAction, processEnv],
+      "los/no-raw-colour": "error",
     },
   },
   {
-    files: ["src/env/**", "src/**/*.test.ts", "src/**/*.test.tsx"],
+    files: ["src/env/**", "src/**/*.test.{ts,tsx}"],
     rules: { "no-restricted-syntax": "off" },
+  },
+  {
+    // Files that may name raw colours. Code that must write them into its output, such as a
+    // generator of standalone SVG, gets its own narrow entry here, with the reason.
+    files: ["src/**/*.test.{ts,tsx}"],
+    rules: { "los/no-raw-colour": "off" },
   },
 );
