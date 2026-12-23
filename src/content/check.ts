@@ -1,3 +1,4 @@
+import { count } from "@/words";
 import { folderSource } from "./folder-source";
 import type { Problem } from "./problems";
 import { knownScenes, type SceneTypes } from "./schemas";
@@ -16,7 +17,6 @@ export async function checkVault(folder: string, scenes: SceneTypes = knownScene
   const { problems, fileCount } = parseVault(await folderSource(folder).read(), scenes);
   const errors = problems.filter(({ severity }) => severity === "error").length;
   const warnings = problems.length - errors;
-  const count = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? "" : "s"}`;
   const details = problems.map(
     ({ file, line, severity, message, fix }) => `${file}:${line}  ${severity}\n  ${message}\n  Fix: ${fix}\n`,
   );
