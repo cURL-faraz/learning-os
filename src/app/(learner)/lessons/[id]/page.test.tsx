@@ -69,6 +69,7 @@ test("a place with a text that is far too long is refused", async () => {
   await expect(savePlace({ lessonId, step: { ...step, title: long }, isOpening: false })).rejects.toThrow("Too big");
   await expect(savePlace({ lessonId, step, isOpening: false })).resolves.toEqual({
     isDone: false,
+    isEndSeen: false,
     exercises: { "take-next": { state: "left", isToReview: false } },
     questions: { "queue-order": nothing, "queue-examples": nothing, "queue-fair": nothing },
   });
@@ -122,6 +123,7 @@ test("the last answer makes the lesson done, once the exercise passed or was ski
   const last = await saveAnswer({ lessonId, questionId: "queue-fair", response: ["mine"], selfRating: "partly" });
   const done = {
     isDone: true,
+    isEndSeen: true,
     exercises: { [exerciseId]: { state: "skipped", isToReview: true } },
     questions: {
       "queue-order": { result: "got-it", isToReview: false },

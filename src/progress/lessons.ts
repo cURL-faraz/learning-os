@@ -16,6 +16,8 @@ export interface ExerciseProgress {
 
 export interface LessonProgress extends Place {
   status: LessonStatus;
+  /** The last step the lesson has now was seen. */
+  isEndSeen: boolean;
   /** Every exercise of the lesson. */
   exercises: ReadonlyMap<string, ExerciseProgress>;
   /** The latest answer to each question, when it still fits the question. */
@@ -182,7 +184,7 @@ async function read(tx: Tx, learnerId: string, lesson: Lesson): Promise<LessonPr
   const place = row
     ? placeIn(lesson, row, isLeftIn(work))
     : { step: 0, lastStep: lesson.steps.length - 1, exercisesLeft: 0, questionsLeft: 0 };
-  return { ...place, status: row ? statusOf(row) : "new", ...work };
+  return { ...place, status: row ? statusOf(row) : "new", isEndSeen: row !== undefined && hasReachedEnd(lesson, row), ...work };
 }
 
 export async function readWork(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work> {

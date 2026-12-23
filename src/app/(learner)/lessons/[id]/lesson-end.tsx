@@ -3,7 +3,7 @@ import { PathAhead, PrimaryLink } from "@/ui";
 import { amounts, listOf } from "@/words";
 import type { LessonView, PartView } from "./lesson-view";
 import { ratings } from "./question-card";
-import { isLeft, type Standing } from "./standing";
+import { elementIdOf, isLeft, type Standing } from "./standing";
 
 interface Props {
   lesson: LessonView;
@@ -28,12 +28,12 @@ export function LessonEnd({ lesson, standing, onPick }: Props) {
       <h2 className="text-2xl font-semibold tracking-tight">{listOf(amounts(exercises, questions))} left</h2>
       <p className="text-muted mt-2">{how.join(" ")} Then the lesson is done.</p>
       <ul role="list" className="divide-line border-line mt-5 divide-y border-y">
-        {left.map(({ kind, id, title, step }) => (
-          <li key={`${kind} ${id}`}>
+        {left.map(({ kind, elementId, title, step }) => (
+          <li key={elementId}>
             <button
               type="button"
               onClick={() => {
-                if (step === last) showPart(kind, id);
+                if (step === last) goToElement(elementId);
                 else onPick(step);
               }}
               className="group flex min-h-14 w-full cursor-pointer flex-wrap items-baseline justify-between gap-x-6 py-3 text-left"
@@ -52,29 +52,28 @@ export function LessonEnd({ lesson, standing, onPick }: Props) {
 
 interface Left {
   kind: "exercise" | "question";
-  id: string;
+  elementId: string;
   title: string;
   step: number;
 }
 
 function describe(part: PartView, step: number): Left[] {
-  if (part.kind === "exercise") return [{ kind: part.kind, id: part.exercise.id, title: part.exercise.title, step }];
-  return part.kind === "question" ? [{ kind: part.kind, id: part.question.id, title: part.question.prompt, step }] : [];
+  const elementId = elementIdOf(part) ?? "";
+  if (part.kind === "exercise") return [{ kind: part.kind, elementId, title: part.exercise.title, step }];
+  return part.kind === "question" ? [{ kind: part.kind, elementId, title: part.question.prompt, step }] : [];
 }
 
-/** Where the player puts an exercise or a question, to go to it on the step that shows. */
-export const partId = (kind: Left["kind"], id: string) => `${kind}-${id}`;
-
-function showPart(kind: Left["kind"], id: string) {
-  const part = document.getElementById(partId(kind, id));
-  part?.scrollIntoView({ block: "start" });
-  part?.focus({ preventScroll: true });
+function goToElement(id: string) {
+  const element = document.getElementById(id);
+  element?.scrollIntoView({ block: "start" });
+  element?.focus({ preventScroll: true });
 }
 
 function Done({ lesson, standing }: Pick<Props, "lesson" | "standing">) {
   const [exercises, questions] = [Object.values(standing.exercises), Object.values(standing.questions)];
+  // A line may break between two amounts, not inside one.
   const tally = (parts: [amount: number, words: string][]) =>
-    parts.filter(([amount]) => amount > 0).map(([amount, words]) => `${amount} ${words}`).join(", ");
+    parts.filter(([amount]) => amount > 0).map(([amount, words]) => `${amount} ${words}`.replaceAll(" ", "\u00a0")).join(", ");
   const inState = (state: string) => exercises.filter((exercise) => exercise.state === state).length;
   const withResult = (result: string | null) => questions.filter((question) => question.result === result).length;
   const isToReview = (part: { isToReview: boolean }) => part.isToReview;

@@ -44,8 +44,8 @@ export interface LessonView extends Pick<Lesson, "id" | "title" | "timeBox" | "o
   steps: StepView[];
 }
 
-export function standingOf(lesson: Lesson, { status, exercises, answers }: LessonProgress): Standing {
-  const standing: Standing = { isDone: status === "done", exercises: {}, questions: {} };
+export function standingOf(lesson: Lesson, { status, isEndSeen, exercises, answers }: LessonProgress): Standing {
+  const standing: Standing = { isDone: status === "done", isEndSeen, exercises: {}, questions: {} };
   for (const [id, exercise] of exercises) {
     const state = exercise.passed ? "passed" : exercise.skipped ? "skipped" : "left";
     standing.exercises[id] = { state, isToReview: isExerciseToReview(exercise) };

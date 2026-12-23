@@ -32,7 +32,8 @@ function tooSmallOrOutside(page: Page): Promise<string[]> {
       (element) => {
         // In a closed sheet, a folded layer, or a part for wide screens only.
         if (!element.checkVisibility()) return [];
-        const { width, height, left, right } = element.getBoundingClientRect();
+        // A press on its label counts as well.
+        const { width, height, left, right } = (element.closest("label") ?? element).getBoundingClientRect();
         const isFine = width >= 44 && height >= 44 && left >= 0 && right <= 375;
         return isFine ? [] : [`${element.outerHTML.slice(0, 80)}: ${width}x${height}, ${left} to ${right}`];
       },

@@ -540,6 +540,8 @@ test("a lesson that got another step while it was open does not end in nothing",
     await withVaultFiles(other, sample("sample-longer", `${oldSteps}\n## Added\n\nMore.\n`), async () => {
       await next(page).click();
       await expect(page.getByText("This lesson has changed.")).toBeVisible();
+      // Its question is not all that is left.
+      await expect(page.getByRole("heading", { name: "1 question left" })).toHaveCount(0);
       await expect(mainButtons(page)).toHaveText(["Open it again"]);
       await page.getByRole("button", { name: "Open it again" }).click();
       await expect(page.getByText("Step 2 of 3")).toBeVisible();
