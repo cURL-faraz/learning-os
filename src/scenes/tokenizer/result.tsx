@@ -1,42 +1,24 @@
-import { memo, useEffect, useId, useMemo, useState } from "react";
+import { memo, useId } from "react";
 import { count } from "@/words";
 import { pieceColours } from "../kit";
-import { Control } from "./control";
+import type { Cut } from "./cut";
 import { Cutting, pieceToShow } from "./cutting";
-import { countCharacters, startOf } from "./limit";
-import { explain, isRightToLeft, lookOf } from "./look";
+import { explain, isRightToLeft } from "./look";
+import { Spoken } from "./spoken";
 import { TokenBlock } from "./token-block";
 import type { Tokenizer } from "./tokenizer";
 
 /** With more tokens than this, the keyboard gets a way past them. */
 const fewTokens = 12;
 
-/** The tokens of a text, and on request what is in one and how its piece was cut. */
-export const Result = memo(function Result({ text, tokenizer }: { text: string; tokenizer: Tokenizer }) {
-  const [picked, setPicked] = useState<{ text: string; index: number }>();
-  const [isOpen, setIsOpen] = useState(false);
-  const afterId = useId();
-  const { shown, tokens, pieces } = useMemo(() => {
-    const shown = startOf(text);
-    const pieces = tokenizer.cut(shown);
-    const parts = pieces.flatMap((piece, pieceIndex) => piece.tokens.map((token) => ({ ...token, pieceIndex })));
-    const looks = lookOf(parts.map(({ bytes }) => bytes));
-    return { shown, pieces, tokens: parts.map((part, i) => ({ ...part, looks: looks[i] ?? [] })) };
-  }, [text, tokenizer]);
-
-  // A token that was picked in another text means nothing in this one.
-  const selected = picked?.text === text ? picked.index : undefined;
-  const token = selected === undefined ? undefined : tokens[selected];
-  const pieceIndex = token?.pieceIndex ?? pieceToShow(pieces);
-  const piece = pieces[pieceIndex];
-  const characters = countCharacters(shown);
+/** How many tokens a text is. */
+export function Total({ cut: { text, shown, characters, tokens } }: { cut: Cut }) {
   const total = `${count(tokens.length, "token")}, ${count(characters, "character")}`;
-
   return (
     <>
       <div>
         <p className="text-2xl font-semibold tracking-tight">{total}</p>
-        <SpokenTotal total={total} />
+        <Spoken text={total} />
         <p className="text-muted text-sm">
           Cut by <span className="font-mono">o200k_base</span>, the tokenizer of GPT-4o.
         </p>
@@ -44,6 +26,22 @@ export const Result = memo(function Result({ text, tokenizer }: { text: string; 
       {shown.length < text.length && (
         <p>This text is long, so only its first {characters} characters are cut here. The rest stays in the field.</p>
       )}
+    </>
+  );
+}
+
+interface TokensProps {
+  cut: Cut;
+  selected: number | undefined;
+  onSelect: (index: number) => void;
+}
+
+/** The tokens of a text, and on request what is in one. */
+export const Tokens = memo(function Tokens({ cut: { shown, tokens }, selected, onSelect }: TokensProps) {
+  const afterId = useId();
+  const token = selected === undefined ? undefined : tokens[selected];
+  return (
+    <>
       {tokens.length > fewTokens && (
         <a href={`#${afterId}`} className="sr-only focus:not-sr-only">
           Skip the tokens
@@ -64,7 +62,7 @@ export const Result = memo(function Result({ text, tokenizer }: { text: string; 
                 colour={pieceColours[i % pieceColours.length] ?? pieceColours[0]}
                 isSelected={i === selected}
                 onSelect={() => {
-                  setPicked({ text, index: i });
+                  onSelect(i);
                 }}
               />
             </li>
@@ -78,45 +76,32 @@ export const Result = memo(function Result({ text, tokenizer }: { text: string; 
             ? "The model gets only the ids, the numbers under the blocks. Tap a token to read more."
             : "Type something to see its tokens."}
       </p>
-      {piece && (
-        <div className="space-y-4">
-          <Control
-            isExpanded={isOpen}
-            onPress={() => {
-              setIsOpen(!isOpen);
-            }}
-          >
-            See how it was cut
-          </Control>
-          {isOpen && (
-            <Cutting
-              key={`${pieceIndex} ${piece.text}`}
-              piece={piece.text}
-              isOnlyPiece={pieces.length === 1}
-              before={tokens.findIndex((token) => token.pieceIndex === pieceIndex)}
-              tokenizer={tokenizer}
-            />
-          )}
-        </div>
-      )}
     </>
   );
 });
 
-/** Tells screen readers the count once typing has stopped, not at every key. */
-function SpokenTotal({ total }: { total: string }) {
-  const [spoken, setSpoken] = useState("");
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSpoken(total);
-    }, 700);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [total]);
-  return (
-    <p role="status" className="sr-only">
-      {spoken}
-    </p>
-  );
+interface MergesProps {
+  cut: Cut;
+  selected: number | undefined;
+  tokenizer: Tokenizer;
+  isMain: boolean;
 }
+
+/** How one piece of a text was cut: the piece of the selected token, or else a good one to follow. */
+export const Merges = memo(function Merges({ cut: { pieces, tokens }, selected, tokenizer, isMain }: MergesProps) {
+  const pieceIndex = (selected === undefined ? undefined : tokens[selected]?.pieceIndex) ?? pieceToShow(pieces);
+  const piece = pieces[pieceIndex];
+  if (!piece) return null;
+  return (
+    <div className="space-y-4">
+      <Cutting
+        key={`${pieceIndex} ${piece.text}`}
+        piece={piece.text}
+        isOnlyPiece={pieces.length === 1}
+        before={tokens.findIndex((token) => token.pieceIndex === pieceIndex)}
+        tokenizer={tokenizer}
+        isMain={isMain}
+      />
+    </div>
+  );
+});

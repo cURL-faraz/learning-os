@@ -8,14 +8,20 @@ export const markPaths: Record<Mark, string> = {
 };
 const mostMarks = 12;
 
-/** Draws a token's text with its spaces, tabs and line breaks as marks. Hidden from screen readers; see `nameOf`. */
-export function TokenLook({ looks }: { looks: readonly Look[] }) {
+interface Props {
+  looks: readonly Look[];
+  /** A whole text instead of one token: its words keep the order and the line breaks they have in a text field. */
+  isRunning?: boolean;
+}
+
+/** Draws text with its spaces, tabs and line breaks as marks. Hidden from screen readers; see `nameOf`. */
+export function TokenLook({ looks, isRunning = false }: Props) {
   return (
-    <span aria-hidden="true" className="break-all whitespace-pre-wrap">
+    <span aria-hidden="true" className={`whitespace-pre-wrap ${isRunning ? "wrap-anywhere" : "break-all"}`}>
       {looks.map((look, i) => {
         switch (look.kind) {
           case "text":
-            return <bdi key={i}>{look.text}</bdi>;
+            return isRunning ? <span key={i}>{look.text}</span> : <bdi key={i}>{look.text}</bdi>;
           case "mark":
             return <Marks key={i} mark={look.mark} count={look.count} />;
           case "code":
@@ -41,11 +47,17 @@ function Marks({ mark, count }: { mark: Mark; count: number }) {
   return (
     <>
       {Array.from({ length: drawn }, (_, i) => (
-        <svg key={i} viewBox="0 0 12 12" className="mx-px inline-block size-[0.7em] fill-none stroke-current align-[-0.12em]" strokeWidth="1.75">
-          <path d={markPaths[mark]} />
-        </svg>
+        <MarkIcon key={i} mark={mark} />
       ))}
-      {count > drawn && <span className="font-mono text-[0.8em]"> ×{count}</span>}
+      {count > drawn && <span dir="ltr" className="font-mono text-[0.8em]"> ×{count}</span>}
     </>
+  );
+}
+
+export function MarkIcon({ mark }: { mark: Mark }) {
+  return (
+    <svg viewBox="0 0 12 12" aria-hidden="true" className="mx-px inline-block size-[0.7em] fill-none stroke-current align-[-0.12em]" strokeWidth="1.75">
+      <path d={markPaths[mark]} />
+    </svg>
   );
 }

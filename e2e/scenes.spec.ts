@@ -1,8 +1,10 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { expect, learnerTest } from "./support/test";
+import { expect, goToStep, learnerTest } from "./support/test";
 
 const url = (text = "unbelievable") => `/examples/scenes?${new URLSearchParams({ text }).toString()}`;
+const urlOf = (props: object) => `/examples/scenes?${new URLSearchParams({ props: JSON.stringify(props) }).toString()}`;
+const spaces = "/lessons/playing-with-spaces";
 const field = (page: Page) => page.getByRole("textbox", { name: "Change this text" });
 const tokens = (page: Page) => page.getByRole("list", { name: "Tokens" }).getByRole("button");
 /** The count that is there to see, not its copy for screen readers. */
@@ -326,4 +328,165 @@ learnerTest("the tokenizer's data comes only with the scene, and can be asked fo
   await expect(page.getByRole("region", { name: "Tokenizer" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(field(page)).toBeFocused();
+});
+
+learnerTest("ten spaces are ten marks and 10 characters, and what is copied stays the real text", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(url(""));
+  await expect(page.getByText("0 characters", { exact: true })).toBeVisible();
+  await field(page).pressSequentially(" ".repeat(10));
+  const count = page.getByText("10 characters", { exact: true });
+  await expect(count).toBeVisible();
+  await expect(page.locator("span[dir=auto]").first().locator("svg")).toHaveCount(10);
+  await expect(field(page)).toHaveValue(" ".repeat(10));
+  await field(page).press("ControlOrMeta+a");
+  await field(page).press("ControlOrMeta+c");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(" ".repeat(10));
+  await field(page).press("End");
+  await field(page).press("ControlOrMeta+v");
+  await expect(page.getByText("20 characters", { exact: true })).toBeVisible();
+  await field(page).fill("a\tb\nc");
+  await expect(page.locator("span[dir=auto]").first().locator("svg")).toHaveCount(2);
+  // The marks themselves stay out of a selection of the page.
+  await page.locator("span[dir=auto]").first().selectText().catch(() => undefined);
+  expect(await page.evaluate(() => getSelection()?.toString())).toBe("");
+});
+
+learnerTest("the marks run in the order and the direction of the field", async ({ page }) => {
+  const xOf = (word: string) =>
+    page.locator("span[dir=auto]").first().getByText(word, { exact: true }).evaluate((element) => element.getBoundingClientRect().x);
+  await page.goto(url("سلام hello world"));
+  await expect(tokens(page).first()).toBeVisible();
+  // English words inside a Persian line still run from left to right.
+  expect(await xOf("hello")).toBeLessThan(await xOf("world"));
+  expect(await xOf("سلام")).toBeGreaterThan(await xOf("world"));
+});
+
+learnerTest("a goal says when it is reached, and gives a hint when only the spaces are wrong", async ({ page }) => {
+  await page.goto(spaces);
+  await total(page, "3 tokens, 9 characters");
+  const reached = page.getByText("Yes: 1 token", { exact: true });
+  const hint = page.getByText("Close. Use one space, right at the front.").and(page.locator(":not([role=status])"));
+  const spoken = page.locator("section [role=status]");
+  await expect(reached).toHaveCount(0);
+  await expect(hint).toHaveCount(0);
+
+  await field(page).fill("mush rooms");
+  await expect(hint).toBeVisible();
+  await expect(spoken.filter({ hasText: "Close." })).toHaveText("Close. Use one space, right at the front.");
+  await field(page).fill("  mushrooms");
+  await expect(hint).toBeVisible();
+  await field(page).fill("something else");
+  await expect(hint).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Back to the start text" }).click();
+  await field(page).press("Home");
+  await field(page).press("Space");
+  await expect(reached).toBeVisible();
+  await expect(hint).toHaveCount(0);
+  await expect(spoken.filter({ hasText: "Yes:" })).toHaveText("Yes: 1 token. The space in front is part of the token.");
+});
+
+learnerTest("a goal with a token count takes any other text with that count", async ({ page }) => {
+  await page.goto(spaces);
+  await goToStep(page, 2);
+  await field(page).fill("two words");
+  await expect(page.getByText("Yes: 2 tokens", { exact: true })).toBeVisible();
+  await field(page).fill("now three words");
+  await expect(page.getByText("Yes: 2 tokens", { exact: true })).toHaveCount(0);
+});
+
+for (const [width, height] of [[1280, 800], [375, 812]] as const) {
+  learnerTest(`the merges view opens with Next merge on the screen at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(spaces);
+    await goToStep(page, 3);
+    const next = page.getByRole("button", { name: "Next merge" });
+    await expect(next).toBeVisible();
+    const barTop = (await page.locator("[data-bar]").boundingBox())?.y ?? 0;
+    for (const part of [page.getByText(/^Press Next merge/), next, page.getByRole("group", { name: "Drawing" })]) {
+      const box = await part.boundingBox();
+      expect(box?.y).toBeGreaterThanOrEqual(0);
+      expect((box?.y ?? Infinity) + (box?.height ?? 0)).toBeLessThanOrEqual(barTop);
+    }
+    await expect(page.getByRole("list", { name: "Tokens" })).toHaveCount(0);
+    await next.click();
+    await expect(page.getByText(/^1 of \d+ merges$/)).toBeVisible();
+
+    await page.getByRole("button", { name: "See all tokens" }).click();
+    await expect(tokens(page).first()).toBeVisible();
+    await field(page).fill("mushrooms");
+    await expect(page.getByText("Piece: “mushrooms”")).toBeAttached();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+learnerTest("guesses stand beside the real counts after Check, with the keyboard only", async ({ page }) => {
+  await page.goto(spaces);
+  await goToStep(page, 4);
+  const guess = (name: RegExp) => page.getByRole("textbox", { name });
+  const [first, second, third] = [guess(/^Six spaces, 6 spaces\. Your guess$/), guess(/^A time/), guess(/^Three words/)];
+  await expect(page.locator("form svg").first()).toBeVisible();
+  await expect(page.locator("form li").first().locator("svg")).toHaveCount(6);
+  await expect(page.getByText("Real count")).toHaveCount(0);
+  await expect(field(page)).toHaveCount(0);
+
+  await first.focus();
+  await page.keyboard.type("6");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("۳");
+  await expect(second).toHaveValue("3");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/^Write a number beside every text first/)).toBeVisible();
+  await expect(third).toBeFocused();
+  await page.keyboard.type("4");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Check" })).toBeFocused();
+  await page.keyboard.press("Enter");
+
+  const rows = page.locator("form li");
+  await expect(rows.nth(0)).toContainText("Real count1 token");
+  await expect(rows.nth(0)).toContainText("Spaces in a row share one token.");
+  await expect(rows.nth(0)).not.toContainText("Same");
+  await expect(rows.nth(1)).toContainText("3 tokens Same");
+  await expect(rows.nth(2)).toContainText("3 tokens");
+  await expect(first).toHaveValue("6");
+  await expect(first).toHaveAccessibleDescription("Real count 1 token");
+  await expect(page.getByRole("button", { name: "Check" })).toBeFocused();
+  await expect(page.locator("form [role=status]").last()).toHaveText(
+    "Six spaces: you guessed 6, it is 1 token. A time: you guessed 3, it is 3 tokens. Three words: you guessed 4, it is 3 tokens.",
+  );
+
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(field(page)).toHaveValue("My own text");
+  await total(page, "3 tokens, 11 characters");
+});
+
+learnerTest("goal, merges view and guesses pass axe in both themes at 375px, also from right to left", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const fits = async () => {
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  };
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.goto(urlOf({ text: "سلام", goal: { text: " سلام", message: "آفرین", spaceHint: "یک فاصله" } }));
+    await field(page).fill("  سلام");
+    await expect(page.getByText("یک فاصله").first()).toBeVisible();
+    await fits();
+    await field(page).fill(" سلام");
+    await expect(page.getByText(/^Yes: /).first()).toBeVisible();
+    await fits();
+    await page.goto(urlOf({ text: "کتابخانه", view: "merges" }));
+    await page.getByRole("button", { name: "Next merge" }).click();
+    await fits();
+    await page.goto(urlOf({ text: "", guesses: [{ label: "سلام", text: "سلام  دنیا", explanation: "دو فاصله" }, { label: "Long", text: "-=".repeat(60) }] }));
+    for (const guess of await page.getByRole("textbox").all()) await guess.fill("3");
+    await fits();
+    await page.getByRole("button", { name: "Check" }).click();
+    await expect(page.getByText("دو فاصله")).toBeVisible();
+    await fits();
+  }
 });

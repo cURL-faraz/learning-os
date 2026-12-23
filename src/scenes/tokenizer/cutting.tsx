@@ -22,10 +22,12 @@ interface Props {
   /** Tokens before this piece, so that blocks keep the colours they have in the whole text. */
   before: number;
   tokenizer: Tokenizer;
+  /** This is what the scene is for, so what to press comes first and is on the screen at once. */
+  isMain: boolean;
 }
 
 /** Shows how the tokenizer cuts one piece, merge by merge. */
-export function Cutting({ piece, isOnlyPiece, before, tokenizer }: Props & { isOnlyPiece: boolean }) {
+export function Cutting({ piece, isOnlyPiece, before, tokenizer, isMain }: Props & { isOnlyPiece: boolean }) {
   const bytes = new TextEncoder().encode(piece);
   const byteCount = bytes.length;
   const looks = lookOf([bytes])[0] ?? [];
@@ -40,13 +42,13 @@ export function Cutting({ piece, isOnlyPiece, before, tokenizer }: Props & { isO
       ) : byteCount === 1 ? (
         <p>This piece is a single byte, so there is nothing to join.</p>
       ) : (
-        <Steps piece={piece} byteCount={byteCount} before={before} tokenizer={tokenizer} />
+        <Steps piece={piece} byteCount={byteCount} before={before} tokenizer={tokenizer} isMain={isMain} />
       )}
     </>
   );
 }
 
-function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: number }) {
+function Steps({ piece, byteCount, before, tokenizer, isMain }: Props & { byteCount: number }) {
   const [at, setAt] = useState(0);
   const [isBack, setIsBack] = useState(false);
   const steps = useMemo(() => tokenizer.steps(piece), [tokenizer, piece]);
@@ -59,38 +61,48 @@ function Steps({ piece, byteCount, before, tokenizer }: Props & { byteCount: num
   const name = (index: number) => nameOf(parts[index]?.looks ?? []);
   const next = steps[at + 1]?.joined;
 
+  const stage = (
+    <Stage
+      parts={parts}
+      byteCount={byteCount}
+      isRightToLeft={isRightToLeft(piece)}
+      joined={step.joined}
+      next={next}
+      isBack={isBack}
+      label={`${count(parts.length, "block")}: ${parts.map((_, i) => name(i)).join("; ")}`}
+    />
+  );
+  const controls = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Control
+        isOff={at === 0}
+        onPress={() => {
+          setAt(at - 1);
+          setIsBack(true);
+        }}
+      >
+        Previous merge
+      </Control>
+      <Control
+        isOff={at === last}
+        onPress={() => {
+          setAt(at + 1);
+          setIsBack(false);
+        }}
+      >
+        Next merge
+      </Control>
+    </div>
+  );
+
   return (
     <>
-      <p className="text-muted max-w-[60ch]">Neighbours join, two at a time. Of all pairs that are tokens, the one with the lowest id goes first.</p>
-      <Stage
-        parts={parts}
-        byteCount={byteCount}
-        isRightToLeft={isRightToLeft(piece)}
-        joined={step.joined}
-        next={next}
-        isBack={isBack}
-        label={`${count(parts.length, "block")}: ${parts.map((_, i) => name(i)).join("; ")}`}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <Control
-          isOff={at === 0}
-          onPress={() => {
-            setAt(at - 1);
-            setIsBack(true);
-          }}
-        >
-          Previous merge
-        </Control>
-        <Control
-          isOff={at === last}
-          onPress={() => {
-            setAt(at + 1);
-            setIsBack(false);
-          }}
-        >
-          Next merge
-        </Control>
-      </div>
+      <p className="text-muted max-w-[60ch]">
+        {isMain ? "Press Next merge to join two neighbours" : "Neighbours join, two at a time"}. Of all pairs that are tokens, the one with the lowest id goes first.
+      </p>
+      {isMain && controls}
+      {stage}
+      {!isMain && controls}
       <div aria-live="polite" className="min-h-[4.7em] max-w-[60ch]">
         <p className="text-muted text-sm">
           {at} of {count(last, "merge")}
