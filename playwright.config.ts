@@ -26,6 +26,7 @@ const appServer = (name: string, port: number, vault: string) => ({
     VAULT_REPOSITORY: "",
     VAULT_READ_TOKEN: "",
     VAULT_WEBHOOK_SECRET: "",
+    SHOW_EXAMPLES: "yes",
   },
 });
 
