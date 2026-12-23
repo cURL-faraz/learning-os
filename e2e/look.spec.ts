@@ -1,0 +1,105 @@
+import { AxeBuilder } from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
+import { expect, learnerTest, test } from "./support/test";
+
+const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+
+learnerTest("the theme follows the device until chosen, then is remembered", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  const dark = await background(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  const light = await background(page);
+  expect(light).not.toBe(dark);
+
+  await page.getByRole("radio", { name: "Dark theme" }).check();
+  expect(await background(page)).toBe(dark);
+
+  // The server already sends the choice, so the first paint is right.
+  const response = await page.reload();
+  expect(await response?.text()).toMatch(/<html[^>]*data-theme="dark"/);
+  expect(await background(page)).toBe(dark);
+  await expect(page.getByRole("radio", { name: "Dark theme" })).toBeChecked();
+
+  await page.getByRole("radio", { name: "Same as device" }).check();
+  expect(await background(page)).toBe(light);
+});
+
+/** Things to press that are under 44px either way, or stick out of a 375px screen. */
+function tooSmallOrOutside(page: Page): Promise<string[]> {
+  return page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>("a, button, input:not([type=hidden]), select, textarea, summary, [role=button]")].flatMap(
+      (element) => {
+        const { width, height, left, right } = element.getBoundingClientRect();
+        const isFine = width >= 44 && height >= 44 && left >= 0 && right <= 375;
+        return isFine ? [] : [`${element.outerHTML.slice(0, 80)}: ${width}x${height}, ${left} to ${right}`];
+      },
+    ),
+  );
+}
+
+async function expectScreensToFit(page: Page, paths: string[]) {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of paths) {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.goto(path);
+      const width = await page.evaluate(() => document.documentElement.scrollWidth);
+      expect(width, `${path} scrolls sideways`).toBeLessThanOrEqual(375);
+      expect(await tooSmallOrOutside(page), path).toEqual([]);
+      const { violations } = await new AxeBuilder({ page }).analyze();
+      expect(violations, `${path} in ${colorScheme}`).toEqual([]);
+    }
+  }
+}
+
+learnerTest("the learner's screens fit 375px and pass axe in both themes", async ({ page }) => {
+  await expectScreensToFit(page, ["/", "/roadmap"]);
+});
+
+test("public screens fit 375px and pass axe in both themes", async ({ page }) => {
+  await expectScreensToFit(page, ["/login", "/login/refused?error=not_the_learner", "/nowhere"]);
+});
+
+learnerTest("everything is reachable by keyboard, with a visible focus ring", async ({ page }) => {
+  await page.goto("/");
+  const stops: string[] = [];
+  for (let i = 0; i < 7; i++) {
+    await page.keyboard.press("Tab");
+    const stop = await page.evaluate(() => {
+      const element = document.activeElement as HTMLElement;
+      const ring = [element, element.parentElement].some(
+        (candidate) => candidate && getComputedStyle(candidate).outlineStyle === "solid",
+      );
+      const label = element instanceof HTMLInputElement ? element.labels?.[0] : element;
+      return `${label?.textContent ?? ""}${ring ? "" : " (no ring)"}`;
+    });
+    stops.push(stop);
+  }
+  expect(stops).toEqual([
+    "Skip to content",
+    "Learning OS",
+    "Today",
+    "Roadmap",
+    "Same as device",
+    "Log out",
+    "See the roadmap",
+  ]);
+
+  await page.reload();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "See the roadmap" })).toBeFocused();
+});
+
+learnerTest("reduced motion switches transitions off", async ({ page }) => {
+  const duration = () =>
+    page
+      .getByRole("link", { name: "Roadmap", exact: true })
+      .evaluate((element) => parseFloat(getComputedStyle(element).transitionDuration));
+  await page.goto("/");
+  expect(await duration()).toBeGreaterThan(0.05);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await duration()).toBeLessThan(0.001);
+});
