@@ -23,8 +23,9 @@ npm run dev
 | `npm run check` | Types, lint, unit tests, build |
 | `npm run e2e` | Build, then browser tests (first time: `npx playwright install chromium --only-shell`) |
 | `npm run boards -- <vault path>` | Draw every `Boards/<id>.board.yaml` of a vault as `.excalidraw`, `.light.svg` and `.dark.svg` |
+| `npm run content:check -- <vault path>` | Check every lesson, board and roadmap in a vault; lists what to fix |
 | `npm run db:update` | Generate a migration from `src/db/schema.ts` and apply it |
-| `npm run db:migrate` | Apply the committed migrations; use this for production |
+| `npm run db:migrate` | Apply the committed migrations. Production does this itself on each deployment |
 
 The app applies migrations to a local PGlite folder by itself when it starts. Stop it before running a database command on that folder.
 
@@ -39,6 +40,12 @@ A board is described in YAML, never drawn by hand. [fixtures/vault/Boards](fixtu
 - **`stages`** name what appears. List the most important shape first: a phone looks at that one. Shapes above each other fit a phone better than shapes side by side.
 
 The command refuses a board that would be hard to read and says what to change.
+
+After editing a local vault, press **Refresh vault** on the Roadmap screen. In production a push to the vault does this by itself.
+
+## Put it online
+
+Follow [docs/deploy.md](docs/deploy.md).
 
 ## Logins
 

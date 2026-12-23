@@ -1,5 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { measure } from "../src/boards/measure";
 import { expect, learnerTest } from "./support/test";
 
 const url = "/examples/boards/agent-loop";
@@ -87,15 +88,30 @@ learnerTest("at 375px each stage is in view with text of at least 12px, and the 
 learnerTest("the browser draws board text in the hand-drawn font, as wide as it was measured", async ({ page }) => {
   await page.goto(url);
   await page.evaluate(() => document.fonts.ready);
-  const text = page.locator("svg text", { hasText: "An agent repeats until a check says it is done." });
-  const { family, width } = await text.evaluate((element) => ({
-    family: getComputedStyle(element).fontFamily,
-    width: (element as SVGTextElement).getComputedTextLength(),
-  }));
+  const { family, texts } = await page.locator("section svg").evaluate((svg) => {
+    const scale = (svg as SVGSVGElement).getScreenCTM()?.a ?? 0;
+    return {
+      family: getComputedStyle(svg).fontFamily,
+      texts: [...svg.querySelectorAll("text")].map((element) => {
+        const { textContent: text } = element;
+        const width = element.getComputedTextLength();
+        const advances = [...text].map((_, i) => (element.getSubStringLength(i, 1) * scale).toFixed(2)).join(" ");
+        element.style.textRendering = "geometricPrecision";
+        const precise = element.getComputedTextLength();
+        element.style.textRendering = "";
+        return { text, size: Number(element.getAttribute("font-size")), width, advances, precise };
+      }),
+    };
+  });
   expect(family).toMatch(/handDrawn/i);
   expect(await page.evaluate(() => [...document.fonts].filter((font) => /handDrawn/i.test(font.family)).map((font) => font.status))).toContain("loaded");
-  // The generator's own number for this line.
-  expect(Math.abs(width - 640)).toBeLessThan(3);
+  expect(texts.length).toBeGreaterThan(15);
+  const different = texts.flatMap(({ text, size, width, advances, precise }) => {
+    const measured = measure(text, size);
+    if (Math.abs(width - measured) < 1) return [];
+    return `"${text}": measured ${measured.toFixed(2)}, drawn ${width.toFixed(2)}, geometricPrecision ${precise.toFixed(2)}, letters in screen pixels ${advances}`;
+  });
+  expect(different).toEqual([]);
 });
 
 learnerTest("a board passes axe in both themes, and reduced motion stops the fading", async ({ page }) => {

@@ -8,6 +8,13 @@
       "when": 1798014140543,
       "tag": "0000_login",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798014437739,
+      "tag": "0001_vault_snapshot",
+      "breakpoints": true
     }
   ]
 }

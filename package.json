@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": "24.x"
   },
   "dependencies": {
     "@better-auth/drizzle-adapter": "1.7.30",
@@ -14,6 +14,7 @@
     "@vercel/functions": "3.12.2",
     "better-auth": "1.7.30",
     "drizzle-orm": "0.45.4",
+    "markdown-it": "15.0.3",
     "next": "16.5.1",
     "pg": "8.23.1",
     "react": "19.3.1",
@@ -52,6 +53,7 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run lint && npm test && npm run build",
     "e2e": "npm run build && playwright test",
+    "content:check": "tsx --conditions=react-server scripts/content-check.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:update": "npm run db:generate && npm run db:migrate",
