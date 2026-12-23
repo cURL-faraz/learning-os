@@ -50,8 +50,13 @@ const load = async (file: string) => (await import(pathToFileURL(path.resolve(fi
 /** Calls everything in the file that is not public, as an anonymous visitor; returns what let them in. */
 async function leaks({ file, kind }: Entry, isPublic = publicExports): Promise<string[]> {
   const exported = await load(file);
+  // Next calls generateMetadata, generateViewport and the like on each request.
+  // generateStaticParams runs during the build and sees no visitor.
+  const generators = Object.keys(exported).filter(
+    (name) => name.startsWith("generate") && name !== "generateStaticParams",
+  );
   const names = {
-    screen: ["default", ...("generateMetadata" in exported ? ["generateMetadata"] : [])],
+    screen: ["default", ...generators],
     api: methods.filter((method) => method in exported),
     actions: Object.keys(exported),
   }[kind].filter((name) => !isPublic[file]?.includes(name));
@@ -108,12 +113,19 @@ test("the check itself catches every kind of forgotten guard", async () => {
   const found = (await Promise.all(discoverEntries(root).map((entry) => leaks(entry)))).flat();
   expect(found.map((leak) => leak.slice(root.length + 1)).sort()).toEqual([
     "(group)/titled/[id]/page.tsx generateMetadata",
+    "(group)/titled/[id]/page.tsx generateViewport",
+    ".well-known/open/route.ts GET",
     "actions.ts open",
     "api/half/route.ts POST",
     "api/open/route.ts GET",
     "api/tsx/route.tsx GET",
     "client/page.tsx default",
+    "global-not-found.tsx default",
+    "open/forbidden.tsx default",
     "open/layout.tsx default",
+    "open/loading.tsx default",
+    "open/not-found.tsx default",
     "open/page.tsx default",
+    "open/unauthorized.tsx default",
   ]);
 });
