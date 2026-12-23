@@ -9,8 +9,9 @@ export interface Named {
 }
 
 /**
- * An id for each title, in the same order: made from its words, so it survives moving or adding other
- * entries. A title that is there more than once gets its parent's title in front, everywhere.
+ * An id for each title, in the same order: made from its words, so moving entries does not change it.
+ * A title that is there more than once gets its parent's title in front, everywhere. So adding a
+ * second equal title can change the id of the first one.
  */
 export function assignIds(entries: readonly Named[], fallback: string): string[] {
   const slugs = new Map<string, string>();
@@ -65,12 +66,10 @@ export function assignIds(entries: readonly Named[], fallback: string): string[]
   return entries.map((entry) => ids.get(entry) ?? fallback);
 }
 
-// Readable enough to recognise the title. Short vowels are not written in Persian, Arabic or Hebrew.
+// Readable enough to recognise the title. Short vowels are not written in Persian or Arabic.
+// A title in any other script gets a hash.
 const LATIN: Readonly<Record<string, string>> = {
   ...pairs("ابپتثجچحخدذرزژسشصضطظعغفقکكگلمنوهیيىةءـٱە", "a b p t s j ch h kh d z r z zh s sh s z t z a gh f q k k g l m n v h y y a h - - a h"),
-  ...pairs("абвгдежзиклмнопрстуфхцчшщъыьэюяіѓєґ", "a b v g d e zh z i k l m n o p r s t u f kh ts ch sh shch - y - e yu ya i g ye g"),
-  ...pairs("αβγδεζηθικλμνξοπρσςτυφχψω", "a v g d e z i th i k l m n x o p r s s t y f ch ps o"),
-  ...pairs("אבגדהוזחטיכךלמםנןסעפףצץקרשת", "a b g d h v z ch t y k k l m m n n s a p p ts ts k r sh t"),
   ...pairs("ßøłæœđðþı", "ss o l ae oe d d th i"),
 };
 
