@@ -1,8 +1,12 @@
 import { textSizes, type Problem } from "./description";
-import { bottom, centre, contains, grow, overlaps, right, segments, span, type Box } from "./geometry";
-import { frameColour, type Layout, type PlacedShape, type TextBlock } from "./arrange";
+import { bottom, centre, contains, grow, overlaps, right, segments, span, union, type Box, type Point } from "./geometry";
+import { frameColour, type Layout, type PlacedArrow, type PlacedShape, type TextBlock } from "./arrange";
 import { crossesEdge } from "./arrows";
+import { phone } from "./phone";
+import { newIn } from "./svg";
 
+/** In board units: about what a laptop shows with readable text. */
+const widest = 1500;
 const rearrange = "Move one of them in the grid, or leave an empty cell (a dot) for the arrow to pass.";
 
 /** Looks at the finished drawing for anything that would make it hard to read. */
@@ -75,9 +79,70 @@ export function checkLayout(layout: Layout): Problem[] {
   if (layout.width < layout.height) {
     report("board", `is taller than wide (${layout.width} by ${layout.height}).`, "Use more columns and fewer rows: a board is one landscape picture.");
   }
-  if (layout.width > 1500) report("board", `is ${layout.width} wide, too wide to read.`, "Use fewer columns, or make two boards.");
+  if (layout.width > widest) report("board", ...tooWide(layout));
   if (allTexts(layout).some(({ text }) => !contains(page, text))) report("board", "has text outside the page.", "Shorten the text.");
   return problems;
+}
+
+/** Says what makes a board too wide. A second row only helps when the shapes themselves are not wide. */
+function tooWide({ width, shapes, arrows }: Layout): [message: string, fix: string] {
+  const wide = (text: string) => `is ${width} wide; the limit is ${widest}. ${text}`;
+  // A shape or label wider than this is wider than wrapped text ever gets.
+  const usual = 400;
+  const shape = shapes.reduce((most, next) => (next.box.w > most.box.w ? next : most));
+  const label = arrows.reduce<PlacedArrow | undefined>((most, next) => (most && most.label.w >= next.label.w ? most : next), undefined);
+  if (label && label.label.w > Math.max(usual, shape.box.w)) {
+    return [wide(`The label of arrow "${label.name}" takes ${Math.round(label.label.w)}.`), "Shorten the label, or break up its longest word."];
+  }
+  if (shape.box.w > usual && width - shape.box.w + usual <= widest) {
+    const fix = shape.tiles.length ? "Use fewer or shorter tiles in it." : "Shorten its text, or break up its longest word.";
+    return [wide(`Its widest shape is "${shape.id}" with ${shape.box.w}.`), fix];
+  }
+  const rows = shapes.map(({ box }) => shapes.filter((other) => other.box.y < centre(box).y && bottom(other.box) > centre(box).y));
+  const extent = (row: PlacedShape[]) => union(row.map(({ box }) => box)).w;
+  const row = rows.reduce((most, next) => (extent(next) > extent(most) ? next : most));
+  const names = [...row].sort((a, b) => a.box.x - b.box.x).map(({ id }) => `"${id}"`);
+  return [
+    wide(`Its widest row has ${names.length} shapes: ${names.join(", ")}.`),
+    names.length > 3 ? "Continue on a second row, or make two boards." : "Shorten the texts in that row, or make two boards.",
+  ];
+}
+
+/** What makes a finished board harder to follow, without making it wrong. */
+export function warnAbout(layout: Layout): Problem[] {
+  const [mostWide, mostHigh] = [phone.w, phone.h].map((pixels) => pixels / phone.least - 2 * phone.margin) as [number, number];
+  const stages = layout.stages.flatMap((stage, i) => {
+    const { parts } = newIn(layout, i + 1);
+    const { w, h } = union(parts);
+    if (w <= mostWide && h <= mostHigh) return [];
+    const names = stage.show.filter((id) => layout.shapes.some((shape) => shape.id === id));
+    const message = `does not fit a phone: ${(names.length ? names : stage.show).map((name) => `"${name}"`).join(", ")}.`;
+    // With about 60 units between two shapes.
+    const fitsAsColumn = parts.reduce((sum, part) => sum + part.h + 60, -60) <= mostHigh && parts.every((part) => part.w <= mostWide);
+    const fix =
+      parts.length < 2
+        ? "Make it smaller: shorten its text or use fewer tiles."
+        : `Show these in two stages${fitsAsColumn ? " or place them below each other" : ""}.`;
+    return { element: `Stage ${i + 1}`, message, fix };
+  });
+  const paths = layout.arrows.map(({ name, points }) => ({ name, lines: segments(corners(points)).map(([a, b]) => span(a, b)) }));
+  const crossings = paths.flatMap(({ name, lines }, i) =>
+    paths.slice(i + 1).flatMap((other) =>
+      // A line has no width, so only two that truly cross overlap; those that meet at an end do not.
+      lines.some((line) => other.lines.some((theirs) => overlaps(line, theirs)))
+        ? { element: `arrow "${name}"`, message: `crosses arrow "${other.name}".`, fix: "Move a shape in the grid, if another place keeps them apart." }
+        : [],
+    ),
+  );
+  return [...stages, ...crossings];
+}
+
+/** A path without the points that lie on a straight line, which the label needs. */
+function corners(points: Point[]): Point[] {
+  return points.filter((point, i) => {
+    const [before, after] = [points[i - 1], points[i + 1]];
+    return !before || !after || !((before.x === point.x && point.x === after.x) || (before.y === point.y && point.y === after.y));
+  });
 }
 
 const textsOf = (shape: PlacedShape): TextBlock[] => [shape.title, ...(shape.bullets ? [shape.bullets] : [])];

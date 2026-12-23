@@ -11,7 +11,12 @@ export interface Stage {
   text: string;
   /** What the stage adds to the drawing, in words. */
   detail: string;
+  /** Where a small screen looks first, when not everything new fits. */
   focus: Box;
+  /** The box around everything new. */
+  whole: Box;
+  /** Each new thing a learner has to be able to see, in the order it is named. */
+  parts: Box[];
   pieces: Piece[];
 }
 
@@ -34,6 +39,8 @@ class Unreadable extends Error {}
 const colours = new Map<string, Colour>(
   (Object.keys(palette) as Colour[]).flatMap((name) => [[palette[name].light, name] as const, [palette[name].dark, name] as const]),
 );
+/** In bytes. A full board is about 100 KB. */
+const largestFile = 500_000;
 const token = /<(\/?)([a-z]+)((?:\s[\w:-]+="[^"<]*")*)\s*(\/?)>|([^<]+)/gy;
 const entities: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"' };
 
@@ -45,10 +52,12 @@ const entities: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">
  */
 export function readBoard(svg: string): BoardResult {
   try {
+    if (svg.length > largestFile || new TextEncoder().encode(svg).length > largestFile) {
+      throw new Unreadable("The file is larger than 500 KB.");
+    }
     return { ok: true, board: parse(svg) };
   } catch (error) {
-    if (error instanceof Unreadable) return { ok: false, reason: error.message };
-    throw error;
+    return { ok: false, reason: error instanceof Unreadable ? error.message : "The file cannot be read as a board." };
   }
 }
 
@@ -106,11 +115,24 @@ function parse(svg: string): Board {
     height,
     always: always.pieces,
     stages: stages.map(({ attributes, pieces }) => {
-      const [x = 0, y = 0, w = 0, h = 0] = numbers(need(attributes, "data-focus"), 4);
       const [name, text, detail] = ["data-title", "data-text", "data-detail"].map((key) => need(attributes, key));
-      return { title: name ?? "", text: text ?? "", detail: detail ?? "", focus: { x, y, w, h }, pieces };
+      return {
+        title: name ?? "",
+        text: text ?? "",
+        detail: detail ?? "",
+        focus: box(need(attributes, "data-focus")),
+        whole: box(need(attributes, "data-whole")),
+        parts: need(attributes, "data-parts").split(",").map(box),
+        pieces,
+       };
     }),
   };
+}
+
+function box(value: string): Box {
+  const [x = 0, y = 0, w = 0, h = 0] = numbers(value, 4);
+  if (w <= 0 || h <= 0) throw new Unreadable(`"${value}" is a box without a size.`);
+  return { x, y, w, h };
 }
 
 function readPath(attributes: Map<string, string>): Piece {
@@ -133,7 +155,7 @@ function need(attributes: Map<string, string>, name: string): string {
 }
 
 function numbers(value: string, count: number): number[] {
-  const parts = value.split(" ").map((part) => (/^-?\d+(\.\d+)?$/.test(part) ? Number(part) : NaN));
+  const parts = value.split(" ").map((part) => (/^-?\d{1,9}(\.\d+)?$/.test(part) ? Number(part) : NaN));
   if (parts.length !== count || parts.some(Number.isNaN)) throw new Unreadable(`"${value}" should be ${count} numbers.`);
   return parts;
 }

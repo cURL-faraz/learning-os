@@ -1,6 +1,7 @@
+import { readFile } from "node:fs/promises";
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { measure } from "../src/boards/measure";
+import { openSync, type Font } from "fontkit";
 import { expect, learnerTest } from "./support/test";
 
 const url = "/examples/boards/agent-loop";
@@ -61,33 +62,84 @@ learnerTest("the whole map can be opened at any stage and closed again", async (
   await expect.poll(() => shown(page)).toBe(1);
 });
 
-learnerTest("at 375px each stage is in view with text of at least 12px, and the map fits", async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto(url);
-  for (const [i, name] of ["Question", "Tools", "Done?", "Reply"].entries()) {
-    await expect(page.getByText(`${i + 1} of 4`)).toBeVisible();
-    const seen = await page.locator(`svg g[data-stage="${i + 1}"]`).evaluate((group, title) => {
-      const view = group.closest("[role=group]")?.getBoundingClientRect();
-      const box = [...group.querySelectorAll("text")].find((text) => text.textContent === title)?.getBoundingClientRect();
-      if (!view || !box) return undefined;
-      return {
-        size: 16 * ((group as SVGGElement).getScreenCTM()?.a ?? 0),
-        isInView: box.left >= view.left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom,
-      };
-    }, name);
-    expect(seen?.size).toBeGreaterThanOrEqual(12);
-    expect(seen?.isInView, name).toBe(true);
-    await page.getByRole("button", { name: "Next" }).click();
-  }
-  const svg = await page.locator("svg[role=img]").boundingBox();
-  expect(svg?.width).toBeLessThanOrEqual(375);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+const phone = { width: 375, height: 812 };
+const more = (page: Page) => page.getByRole("button", { name: /^More (to the (right|left)|below|above)$/ });
+
+/** The names of the boxes the active stage adds that are not fully in view, and the size of its smallest text. */
+function newOutOfView(page: Page, stage: number, parts: string[]) {
+  return page.locator("section svg").evaluate(
+    async (svg, { stage, parts }) => {
+      // A new stage is scrolled to with the next frame.
+      for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame);
+      const view = svg.closest("[role=group]")?.getBoundingClientRect();
+      const matrix = (svg as SVGSVGElement).getScreenCTM();
+      if (!view || !matrix) throw new Error("There is no drawing.");
+      const sizes = [...svg.querySelectorAll(`g[data-stage="${stage}"] text`)].map((text) => Number(text.getAttribute("font-size")) * matrix.a);
+      const outside = parts.filter((part) => {
+        const [x = 0, y = 0, w = 0, h = 0] = part.split(" ").map(Number);
+        const [from, to] = [new DOMPoint(x, y).matrixTransform(matrix), new DOMPoint(x + w, y + h).matrixTransform(matrix)];
+        return from.x < view.left - 1 || from.y < view.top - 1 || to.x > view.right + 1 || to.y > view.bottom + 1;
+      });
+      return { outside, smallest: Math.min(...sizes) };
+    },
+    { stage, parts },
+  );
+}
+
+for (const id of ["agent-loop", "queue-flow", "two-searches"]) {
+  learnerTest(`at 375px every new shape of ${id} is in view, or a button brings it there`, async ({ page }) => {
+    await page.setViewportSize(phone);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto(`/examples/boards/${id}`);
+    const file = await readFile(`fixtures/vault/Boards/${id}.light.svg`, "utf8");
+    const stages = [...file.matchAll(/data-parts="([^"]+)"/g)].map(([, parts = ""]) => parts.split(","));
+    expect(stages.length).toBeGreaterThan(1);
+    for (const [i, parts] of stages.entries()) {
+      await expect(page.getByText(`${i + 1} of ${stages.length}`)).toBeVisible();
+      let missing = new Set(parts);
+      await expect(async () => {
+        const { outside, smallest } = await newOutOfView(page, i + 1, parts);
+        expect(smallest).toBeGreaterThan(9.9);
+        expect(await more(page).count()).toBe(outside.length ? 1 : 0);
+        missing = new Set(outside);
+      }).toPass({ timeout: 5000 });
+      for (let press = 0; missing.size && press < parts.length; press++) {
+        const before = missing.size;
+        await more(page).press("Enter");
+        await expect(async () => {
+          const { outside } = await newOutOfView(page, i + 1, [...missing]);
+          expect(outside.length).toBeLessThan(before);
+          missing = new Set(outside);
+        }).toPass({ timeout: 5000 });
+      }
+      expect([...missing], `stage ${i + 1}`).toEqual([]);
+      await page.getByRole("button", { name: "Next" }).click();
+    }
+    await expect(more(page)).toHaveCount(0);
+    const svg = await page.locator("section svg").boundingBox();
+    expect(svg?.width).toBeLessThanOrEqual(375);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  });
+}
+
+learnerTest("the button to a hidden shape is large enough, reachable by keyboard, and names the way", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await page.goto("/examples/boards/two-searches");
+  await expect(more(page)).toHaveText("More to the right");
+  expect((await more(page).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  await page.getByRole("button", { name: "Whole map" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(more(page)).toBeFocused();
+  // Pressing it moves the drawing, not the stage.
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("1 of 3")).toBeVisible();
+  await expect(more(page)).toBeFocused();
 });
 
 learnerTest("the browser draws board text in the hand-drawn font, as wide as it was measured", async ({ page }) => {
   await page.goto(url);
   await page.evaluate(() => document.fonts.ready);
+  // Whole pixels for every letter mean that the browser rounds them, as Chromium on Linux does by default.
   const { family, texts } = await page.locator("section svg").evaluate((svg) => {
     const scale = (svg as SVGSVGElement).getScreenCTM()?.a ?? 0;
     return {
@@ -95,21 +147,20 @@ learnerTest("the browser draws board text in the hand-drawn font, as wide as it 
       texts: [...svg.querySelectorAll("text")].map((element) => {
         const { textContent: text } = element;
         const width = element.getComputedTextLength();
-        const advances = [...text].map((_, i) => (element.getSubStringLength(i, 1) * scale).toFixed(2)).join(" ");
-        element.style.textRendering = "geometricPrecision";
-        const precise = element.getComputedTextLength();
-        element.style.textRendering = "";
-        return { text, size: Number(element.getAttribute("font-size")), width, advances, precise };
+        const advances = Array.from(text, (_, i) => (element.getSubStringLength(i, 1) * scale).toFixed(2)).join(" ");
+        return { text, size: Number(element.getAttribute("font-size")), width, advances };
       }),
     };
   });
   expect(family).toMatch(/handDrawn/i);
   expect(await page.evaluate(() => [...document.fonts].filter((font) => /handDrawn/i.test(font.family)).map((font) => font.status))).toContain("loaded");
   expect(texts.length).toBeGreaterThan(15);
-  const different = texts.flatMap(({ text, size, width, advances, precise }) => {
-    const measured = measure(text, size);
+  // The generator measures with the same font file and the same library.
+  const font = openSync("src/boards/font/excalifont-latin.woff2") as Font;
+  const different = texts.flatMap(({ text, size, width, advances }) => {
+    const measured = (font.layout(text).advanceWidth / font.unitsPerEm) * size;
     if (Math.abs(width - measured) < 1) return [];
-    return `"${text}": measured ${measured.toFixed(2)}, drawn ${width.toFixed(2)}, geometricPrecision ${precise.toFixed(2)}, letters in screen pixels ${advances}`;
+    return `"${text}": measured ${measured.toFixed(2)}, drawn ${width.toFixed(2)}, letters in screen pixels ${advances}`;
   });
   expect(different).toEqual([]);
 });

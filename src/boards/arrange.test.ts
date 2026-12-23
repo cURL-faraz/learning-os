@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { checkLayout } from "./check";
+import { checkLayout, warnAbout } from "./check";
 import { readDescription } from "./description";
 import { overlaps, segments, span } from "./geometry";
 import { layOut, type Layout } from "./arrange";
@@ -94,6 +94,15 @@ test.each(damage)("the checker finds %s", (_name, break_, message) => {
   for (const { fix } of found) expect(fix).toMatch(/^[A-Z].+\.$/);
 });
 
+test("arrows that cross get a warning; arrows that only turn or meet do not", () => {
+  const layout = structuredClone(example());
+  expect(warnAbout(layout)).toEqual([]);
+  const { x, y } = shape(layout, "tools").box;
+  arrow(layout, "agent -> tools").points = [{ x: x - 100, y }, { x, y }, { x: x + 100, y }];
+  arrow(layout, "tools -> check").points = [{ x, y: y - 50 }, { x, y: y + 50 }];
+  expect(warnAbout(layout).map(({ element, message }) => `${element} ${message}`)).toContain('arrow "agent -> tools" crosses arrow "tools -> check".');
+});
+
 test("a full board is laid out quickly", () => {
   const ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
   const arrows = ids.flatMap((from, i) => [1, 4].map((step) => `{ from: ${from}, to: ${ids[(i + step) % 9] ?? ""}, label: goes there }`));
@@ -103,5 +112,5 @@ grid: [a b c, d e f, g h i]
 shapes: { ${ids.map((id) => `${id}: { title: ${id} }`).join(", ")} }
 arrows: [${arrows.slice(0, 16).join(", ")}]
 stages: [{ title: t, text: t, show: [${ids.join(", ")}] }]`));
-  expect(performance.now() - start).toBeLessThan(10_000);
+  expect(performance.now() - start).toBeLessThan(2000);
 });

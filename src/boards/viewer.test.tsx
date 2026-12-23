@@ -48,6 +48,22 @@ test.each([
   expect(readBoard(text)).toEqual({ ok: false, reason: expect.any(String) as string });
 });
 
+test("a file over 500 KB is refused before it is read", () => {
+  const started = performance.now();
+  expect(readBoard(`${svg}${" ".repeat(500_000)}`)).toEqual({ ok: false, reason: "The file is larger than 500 KB." });
+  expect(readBoard(`${svg}${"\u00e9".repeat(250_000)}`)).toEqual({ ok: false, reason: "The file is larger than 500 KB." });
+  expect(performance.now() - started).toBeLessThan(200);
+});
+
+test.each([
+  ["nothing at all", undefined as unknown as string],
+  ["a very long tag", `<svg${' a="b"'.repeat(80_000)}>`],
+  ["a box without a size", svg.replace(/data-whole="[^"]+"/, 'data-whole="1 2 0 0"')],
+  ["a number without end", svg.replace(/data-focus="\d+/, `data-focus="${"9".repeat(400)}`)],
+])("%s gives a reason, never an error", (_name, text) => {
+  expect(readBoard(text)).toEqual({ ok: false, reason: expect.any(String) as string });
+});
+
 test("an event handler never reaches the page", () => {
   const html = renderToStaticMarkup(<BoardViewer board={read(svg.replace("<path ", '<path onclick="alert(1)" '))} />);
   expect(html).not.toContain("onclick");

@@ -4,18 +4,18 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireLearner } from "@/auth";
 import { readBoard } from "@/boards";
-import { showExamples } from "@/env";
+import { getEnv } from "@/env";
 import { ExampleStep } from "./example-step";
 
 export const metadata: Metadata = { title: "Example board" };
 
-const examples = ["agent-loop", "two-searches"];
+const examples = ["agent-loop", "queue-flow", "two-searches"];
 
 /** Shows the boards in fixtures/vault to the browser tests. Off unless SHOW_EXAMPLES is "yes". */
 export default async function ExampleBoardPage({ params }: { params: Promise<{ id: string }> }) {
   await requireLearner();
   const { id } = await params;
-  if (!showExamples() || !examples.includes(id)) notFound();
+  if (!getEnv().SHOW_EXAMPLES || !examples.includes(id)) notFound();
   const result = readBoard(await readFile(path.join(process.cwd(), "fixtures/vault/Boards", `${id}.light.svg`), "utf8"));
   if (!result.ok) throw new Error(result.reason);
   return (

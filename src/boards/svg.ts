@@ -2,6 +2,7 @@ import { drawBoard, type Mark } from "./draw";
 import { union, type Box } from "./geometry";
 import type { Layout, TextBlock } from "./arrange";
 import { baseline, lineHeight, measure, visibleSpace, visibleSpaceWidth } from "./measure";
+import { phone } from "./phone";
 import { palette, type Colour, type Theme } from "./palette";
 import { sketch } from "./rough";
 
@@ -25,9 +26,8 @@ export function toSvg(layout: Layout, theme: Theme): string {
     `<g data-stage="0">${draw(always)}</g>`,
     ...drawn.map((marks, i) => {
       const { title: name, text } = stages[i] ?? { title: "", text: "" };
-      const { x, y, w, h } = focusOf(layout, i + 1);
-      const focus = [x, y, w, h].map(Math.round).join(" ");
-      return `<g data-stage="${i + 1}" data-title="${escape(name)}" data-text="${escape(text)}" data-detail="${escape(details[i] ?? "")}" data-focus="${focus}">${draw(marks)}</g>`;
+      const { focus, parts } = newIn(layout, i + 1);
+      return `<g data-stage="${i + 1}" data-title="${escape(name)}" data-text="${escape(text)}" data-detail="${escape(details[i] ?? "")}" data-focus="${numbersOf(focus)}" data-whole="${numbersOf(union(parts))}" data-parts="${parts.map(numbersOf).join(",")}">${draw(marks)}</g>`;
     }),
     "</svg>\n",
   ].join("\n");
@@ -75,24 +75,28 @@ function visibleSpaceMark(x: number, y: number, size: number, colour: string): s
   return `<path d="M${left},${high} L${left},${low} L${end},${low} L${end},${high}" fill="none" stroke="${colour}" stroke-width="1.5" stroke-linecap="round"/>`;
 }
 
-/** About what a phone shows of a board at a readable size. */
-const phoneView = { w: 450, h: 560 };
+const numbersOf = ({ x, y, w, h }: Box) => [x, y, w, h].map(Math.round).join(" ");
 
 /**
- * What to look at in a stage: its shapes in the order the author lists them, as many as fit a
- * phone. Without a new shape it is the new arrows, and a frame only when it is all there is.
+ * What to look at in a stage: `parts` is every new shape in the order the author lists them, `focus`
+ * holds as many of them as a phone shows at the usual size. Without a new shape it is the new arrows,
+ * and the title of a frame only when it is all there is.
  */
-function focusOf({ shapes, arrows, frames, stages }: Layout, stage: number): Box {
+export function newIn({ shapes, arrows, frames, stages }: Layout, stage: number): { focus: Box; parts: Box[] } {
   const isNew = (item: { stage: number }) => item.stage === stage;
-  const [first, ...rest] = (stages[stage - 1]?.show ?? []).flatMap((id) => shapes.find((shape) => shape.id === id)?.box ?? []);
+  const parts = (stages[stage - 1]?.show ?? []).flatMap((id) => shapes.find((shape) => shape.id === id)?.box ?? []);
+  const [first, ...rest] = parts;
   if (first) {
-    return rest.reduce((focus, box) => {
-      const both = union([focus, box]);
-      return both.w <= phoneView.w && both.h <= phoneView.h ? both : focus;
+    const [w, h] = [phone.w / phone.usual, phone.h / phone.usual];
+    const focus = rest.reduce((seen, box) => {
+      const both = union([seen, box]);
+      return both.w <= w && both.h <= h ? both : seen;
     }, first);
+    return { focus, parts };
   }
-  const lines = arrows.filter(isNew).map(({ label }) => label);
-  return union(lines.length ? lines : frames.filter(isNew).map(({ box }) => box));
+  const labels = arrows.filter(isNew).map(({ label }) => label);
+  const others = labels.length ? labels : frames.filter(isNew).map(({ title }) => title);
+  return { focus: union(others), parts: others };
 }
 
 /** What a stage adds, in words, for a learner who does not see the drawing. */

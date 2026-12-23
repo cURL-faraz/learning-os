@@ -2,8 +2,10 @@
 
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { handDrawn } from "./font";
+import { centre, contains, grow, type Box } from "./geometry";
 import type { Colour } from "./palette";
-import type { Board, Piece } from "./read-board";
+import { phone } from "./phone";
+import type { Board, Piece, Stage } from "./read-board";
 
 // Whole class names, so Tailwind finds them.
 const strokes: Record<Colour, string> = {
@@ -29,8 +31,6 @@ const fills: Record<Colour, string> = {
   storeSoft: "fill-store-soft",
 };
 
-/** In a stage the drawing never gets smaller than this, so its 16-unit text stays at 12px or more. */
-const readableScale = 0.75;
 const largestScale = 1.15;
 
 interface Props {
@@ -49,6 +49,10 @@ export function BoardViewer({ board, onPassed }: Props) {
   const [stage, setStage] = useState(1);
   const [isMap, setIsMap] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const drawing = useRef<SVGSVGElement>(null);
+  /** Which new part the learner was last taken to, so that every one gets its turn. */
+  const lastPart = useRef(0);
+  const [hidden, setHidden] = useState<HiddenPart>();
   const detailId = useId();
 
   const canGoBack = isMap || stage > 1;
@@ -86,26 +90,38 @@ export function BoardViewer({ board, onPassed }: Props) {
     };
   }, []);
 
-  const focus = board.stages[stage - 1]?.focus;
+  const current = board.stages[stage - 1];
   useEffect(() => {
-    const view = scroller.current;
-    if (!view || !focus || isMap) return;
-    const look = () => {
-      const scale = view.scrollWidth / board.width;
-      view.scrollTo({
-        left: (focus.x + focus.w / 2) * scale - view.clientWidth / 2,
-        top: (focus.y + focus.h / 2) * scale - view.clientHeight / 2,
-      });
+    const [view, svg] = [scroller.current, drawing.current];
+    if (!view || !svg || !current || isMap) return;
+    lastPart.current = 0;
+    const findHidden = () => {
+      const next = nextHidden(current.parts, lastPart.current, viewBox(view, svg, board.width));
+      // Scrolling asks again and again; mostly the answer stays the same.
+      setHidden((known) => (JSON.stringify(known) === JSON.stringify(next) ? known : next));
     };
-    look();
-    const observer = new ResizeObserver(look);
+    // Runs when the drawing is first measured, too.
+    const observer = new ResizeObserver(() => {
+      svg.style.minWidth = `${board.width * stageScale(view, board.width, current)}px`;
+      const seen = viewBox(view, svg, board.width);
+      const fits = current.whole.w <= seen.w && current.whole.h <= seen.h;
+      lookAt(view, svg, board.width, fits ? current.whole : current.focus);
+      findHidden();
+    });
     observer.observe(view);
+    view.addEventListener("scroll", findHidden);
     return () => {
       observer.disconnect();
+      view.removeEventListener("scroll", findHidden);
     };
-  }, [board.width, focus, isMap]);
+  }, [board.width, current, isMap]);
 
-  const current = board.stages[stage - 1];
+  function showHidden() {
+    if (!hidden || !scroller.current || !drawing.current) return;
+    lastPart.current = hidden.index;
+    lookAt(scroller.current, drawing.current, board.width, hidden.box);
+  }
+
   return (
     <section aria-label={`Board: ${board.title}`}>
       <div
@@ -118,14 +134,18 @@ export function BoardViewer({ board, onPassed }: Props) {
         <svg
           viewBox={`0 0 ${board.width} ${board.height}`}
           role="img"
+          // Else some browsers, such as Chromium on Linux, round every letter to whole pixels, and
+          // text gets wider or narrower than the generator measured.
+          textRendering="geometricPrecision"
           aria-label={board.title}
           aria-describedby={detailId}
+          ref={drawing}
           className={`${handDrawn.className} mx-auto block w-full ${isMap ? "max-h-[59svh] sm:max-h-[71svh]" : ""}`}
-          style={{ maxWidth: board.width * largestScale, minWidth: isMap ? undefined : board.width * readableScale }}
+          style={{ maxWidth: board.width * largestScale, minWidth: isMap ? undefined : board.width * phone.usual }}
         >
           <Pieces pieces={board.always} />
           {board.stages.map(({ pieces }, i) => (
-            <g key={i} data-stage={i + 1} className={`transition-opacity duration-500 ${look(i + 1, stage, isMap)}`}>
+            <g key={i} data-stage={i + 1} className={`transition-opacity duration-500 ${emphasis(i + 1, stage, isMap)}`}>
               <Pieces pieces={pieces} />
             </g>
           ))}
@@ -146,6 +166,7 @@ export function BoardViewer({ board, onPassed }: Props) {
         >
           Whole map
         </Control>
+        {hidden && !isMap && <Control onPress={showHidden}>{hidden.label}</Control>}
       </div>
       <div aria-live="polite" className="mt-3 max-w-[60ch]">
         <p className="text-muted text-sm">{isMap ? "Whole map" : `${stage} of ${last}`}</p>
@@ -159,8 +180,69 @@ export function BoardViewer({ board, onPassed }: Props) {
   );
 }
 
+interface HiddenPart {
+  index: number;
+  box: Box;
+  label: string;
+}
+
+/** The part of the drawing that shows, in board units. */
+function viewBox(view: HTMLElement, svg: SVGSVGElement, boardWidth: number): Box {
+  const { left, width } = svg.getBoundingClientRect();
+  const scale = width / boardWidth;
+  // A small board is centred in a wide view, so it can start to the right of it.
+  const x = (view.getBoundingClientRect().left + view.clientLeft - left) / scale;
+  return { x, y: view.scrollTop / scale, w: view.clientWidth / scale, h: view.clientHeight / scale };
+}
+
+/** The usual scale, or a smaller one that is still readable when that shows everything new at once. */
+function stageScale(view: HTMLElement, boardWidth: number, { whole }: Stage): number {
+  const { w, h } = grow(whole, phone.margin);
+  const largest = parseFloat(getComputedStyle(view).maxHeight);
+  const fitting = Math.min(view.clientWidth / w, largest / h);
+  return Math.max(view.clientWidth / boardWidth, fitting >= phone.least ? Math.min(fitting, phone.usual) : phone.usual);
+}
+
+function lookAt(view: HTMLElement, svg: SVGSVGElement, boardWidth: number, box: Box) {
+  const scale = svg.getBoundingClientRect().width / boardWidth;
+  const { x, y } = centre(box);
+  view.scrollTo({ left: x * scale - view.clientWidth / 2, top: y * scale - view.clientHeight / 2 });
+}
+
+/** The first new part after the last one shown that is not fully in view, and where it is. */
+function nextHidden(parts: Box[], last: number, seen: Box): HiddenPart | undefined {
+  // What is larger than the view is shown piece by piece.
+  const pieces = parts.flatMap((part) => cut(part, seen));
+  const found = [...pieces.keys()]
+    .map((i) => (last + 1 + i) % pieces.length)
+    .find((index) => {
+      const box = pieces[index];
+      return box && !contains(grow(seen, 2), box);
+    });
+  const box = found === undefined ? undefined : pieces[found];
+  if (found === undefined || !box) return undefined;
+  const outside = [
+    { by: box.x + box.w - seen.x - seen.w, label: "More to the right" },
+    { by: seen.x - box.x, label: "More to the left" },
+    { by: box.y + box.h - seen.y - seen.h, label: "More below" },
+    { by: seen.y - box.y, label: "More above" },
+  ];
+  const { label } = outside.reduce((most, next) => (next.by > most.by ? next : most));
+  return { index: found, box, label };
+}
+
+function cut(box: Box, { w, h }: Box): Box[] {
+  const [columns, rows] = [Math.ceil(box.w / w), Math.ceil(box.h / h)];
+  const size = { w: box.w / columns, h: box.h / rows };
+  return Array.from({ length: columns * rows }, (_, i) => ({
+    ...size,
+    x: box.x + (i % columns) * size.w,
+    y: box.y + Math.floor(i / columns) * size.h,
+  }));
+}
+
 /** Later stages are hidden; earlier ones step back so the eye goes to what is new. */
-function look(stage: number, active: number, isMap: boolean): string {
+function emphasis(stage: number, active: number, isMap: boolean): string {
   if (isMap || stage === active) return "opacity-100";
   return stage < active ? "opacity-65" : "invisible opacity-0";
 }

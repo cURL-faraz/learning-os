@@ -38,10 +38,20 @@ test.each([
   ["VAULT_REPOSITORY", "https://github.com/someone/vault"],
   ["VAULT_READ_TOKEN", "two\nlines"],
   ["VAULT_WEBHOOK_SECRET", "short"],
+  ["SHOW_EXAMPLES", "perhaps"],
 ])("a bad %s is named in the error, without its value", async (name, value) => {
   const error = await load({ [name]: value }).catch((caught: unknown) => caught);
   expect(String(error)).toContain(name);
   if (value) expect(String(error)).not.toContain(value);
+});
+
+test.each([
+  [undefined, false],
+  ["", false],
+  ["no", false],
+  ["yes", true],
+])("SHOW_EXAMPLES %j gives %j", async (value, expected) => {
+  expect((await load({ SHOW_EXAMPLES: value })).SHOW_EXAMPLES).toBe(expected);
 });
 
 const remote = "postgres://someone:hidden-word@db.example.test/app";

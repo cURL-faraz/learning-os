@@ -50,6 +50,10 @@ const siteUrl = z
     return protocol === "https:" || isLoopback(hostname);
   }, "must start with https://, unless it is local");
 
+/** An empty value counts as not set. */
+const optional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
+
 const numericId = /^[1-9]\d{0,18}$/;
 
 const schema = z.object({
@@ -62,6 +66,8 @@ const schema = z.object({
   GITHUB_CLIENT_SECRET: z.string("is missing").min(1, "is empty"),
   // ADR 4: anything but one plain numeric ID means nobody can log in.
   ALLOWED_GITHUB_ID: z.string().regex(numericId).nullable().catch(null),
+  /** Turns on the pages under /examples, which show synthetic content to the browser tests. */
+  SHOW_EXAMPLES: optional(z.enum(["yes", "no"], "must be yes or no")).transform((value) => value === "yes"),
 });
 
 const hostOf = (address: string) => {
@@ -89,10 +95,6 @@ const productionSchema = schema.extend({
     .string("is missing. It is the numeric id at https://api.github.com/users/<name>")
     .regex(numericId, "must be only the numeric id at https://api.github.com/users/<name>"),
 });
-
-/** An empty value counts as not set. */
-const optional = <T extends z.ZodType>(schema: T) =>
-  z.preprocess((value) => (value === "" ? undefined : value), schema.optional());
 
 const vaultSchema = z
   .object({
@@ -143,9 +145,6 @@ function parse<T>(base: z.ZodType<T>, values: NodeJS.ProcessEnv, failure: string
 }
 
 export const isDevelopment = process.env.NODE_ENV === "development";
-
-/** Turns on the pages under /examples, which show synthetic content to the browser tests. */
-export const showExamples = () => process.env["SHOW_EXAMPLES"] === "yes";
 
 let env: Env | undefined;
 

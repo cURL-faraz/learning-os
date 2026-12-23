@@ -20,6 +20,11 @@ export type Mark =
   /** `inside` names the shape or arrow that holds the text. */
   | { type: "text"; id: string; group?: string; text: TextBlock; inside?: string };
 
+// Every mark's id says what it is, so nothing an author names can take the id of something else.
+// Author ids never hold a colon.
+const shapeId = (id: string) => `shape:${id}`;
+const frameId = (id: string) => `frame:${id}`;
+
 /** The marks of a board by stage. Stage 0 is what always shows: the goal line and the source. */
 export function drawBoard(layout: Layout): Mark[][] {
   const { goal, source } = layout;
@@ -46,10 +51,11 @@ export function drawBoard(layout: Layout): Mark[][] {
   return [always, ...stages];
 }
 
-function drawFrame({ id, kind, box, title }: PlacedFrame): Mark[] {
+function drawFrame({ id: name, kind, box, title }: PlacedFrame): Mark[] {
+  const id = frameId(name);
   return [
     { type: "rectangle", id, group: id, box, isRound: true, stroke: frameColour[kind], strokeWidth: 2 },
-    { type: "text", id: `${id}-title`, group: id, text: title },
+    { type: "text", id: `${id}:title`, group: id, text: title },
   ];
 }
 
@@ -61,7 +67,8 @@ const fills: Partial<Record<PlacedShape["kind"], Colour>> = {
   store: "storeSoft",
 };
 
-function drawShape({ id, kind, box, title, bullets, tiles }: PlacedShape): Mark[] {
+function drawShape({ id: shapeName, kind, box, title, bullets, tiles }: PlacedShape): Mark[] {
+  const id = shapeId(shapeName);
   if (kind === "note") return [{ type: "text", id, text: title }];
   const group = bullets || tiles.length || kind === "store" ? { group: id } : {};
   const fill = fills[kind] && { fill: fills[kind] };
@@ -74,16 +81,16 @@ function drawShape({ id, kind, box, title, bullets, tiles }: PlacedShape): Mark[
         : kind === "decision"
           ? [{ type: "diamond", id, box, ...look } as const]
           : [{ type: "rectangle", id, box, isRound: true, ...look } as const]),
-    { type: "text", id: `${id}-title`, ...group, text: title, inside: id },
+    { type: "text", id: `${id}:title`, ...group, text: title, inside: id },
     ...tiles.flatMap((tile, i): Mark[] => {
-      const name = `${id}-tile-${i + 1}`;
+      const name = `${id}:tile-${i + 1}`;
       const outline = { stroke: "ink", strokeWidth: tile.isFollowed ? 2 : 1, group: id } as const;
       return [
         { type: "rectangle", id: name, box: tile.box, isRound: true, fill: "paper", ...outline },
-        ...(tile.text ? [{ type: "text", id: `${name}-text`, group: id, text: tile.text, inside: name } as const] : dots(name, id, tile.box)),
+        ...(tile.text ? [{ type: "text", id: `${name}:text`, group: id, text: tile.text, inside: name } as const] : dots(name, id, tile.box)),
       ];
     }),
-    ...(bullets ? [{ type: "text", id: `${id}-bullets`, group: id, text: bullets } as const] : []),
+    ...(bullets ? [{ type: "text", id: `${id}:bullets`, group: id, text: bullets } as const] : []),
   ];
 }
 
@@ -91,7 +98,7 @@ function dots(name: string, group: string, box: Box): Mark[] {
   const size = 7;
   return [0, 1, 2, 3].map((i) => ({
     type: "ellipse",
-    id: `${name}-dot-${i + 1}`,
+    id: `${name}:dot-${i + 1}`,
     group,
     box: { x: box.x + (box.w - size) / 2, y: box.y + 10 + i * ((box.h - 20 - size) / 3), w: size, h: size },
     stroke: "ink",
@@ -106,18 +113,18 @@ function drawStore(id: string, { x, y, w, h }: Box): Mark[] {
   const cap = { x, w, h: 2 * capHeight };
   const [top, low] = [y + capHeight, y + h - capHeight];
   return [
-    { type: "ellipse", id: `${id}-foot`, box: { ...cap, y: y + h - cap.h }, fill: "storeSoft", ...outline },
+    { type: "ellipse", id: `${id}:foot`, box: { ...cap, y: y + h - cap.h }, fill: "storeSoft", ...outline },
     { type: "rectangle", id, group: id, box: { x, y: top, w, h: low - top }, isRound: false, fill: "storeSoft", strokeWidth: 2 },
-    { type: "line", id: `${id}-left`, points: [{ x, y: top }, { x, y: low }], ...outline },
-    { type: "line", id: `${id}-right`, points: [{ x: x + w, y: top }, { x: x + w, y: low }], ...outline },
-    { type: "ellipse", id: `${id}-cap`, box: { ...cap, y }, fill: "storeSoft", ...outline },
+    { type: "line", id: `${id}:left`, points: [{ x, y: top }, { x, y: low }], ...outline },
+    { type: "line", id: `${id}:right`, points: [{ x: x + w, y: top }, { x: x + w, y: low }], ...outline },
+    { type: "ellipse", id: `${id}:cap`, box: { ...cap, y }, fill: "storeSoft", ...outline },
   ];
 }
 
 function drawArrow({ name, from, to, points, label }: PlacedArrow): Mark[] {
-  const id = `arrow-${name.replace(" -> ", "-to-")}`;
+  const id = `arrow:${name.replace(" -> ", ":")}`;
   return [
-    { type: "arrow", id, points, from, to, stroke: "ink", strokeWidth: 2 },
-    { type: "text", id: `${id}-label`, text: label, inside: id },
+    { type: "arrow", id, points, from: shapeId(from), to: shapeId(to), stroke: "ink", strokeWidth: 2 },
+    { type: "text", id: `${id}:label`, text: label, inside: id },
   ];
 }

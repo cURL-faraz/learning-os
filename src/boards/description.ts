@@ -1,4 +1,4 @@
-import { parseDocument } from "yaml";
+import { parseDocument, visit, type Alias } from "yaml";
 import { z } from "zod";
 import { missingCharacters } from "./measure";
 
@@ -16,21 +16,43 @@ const colourFix =
 /** Zod speaks through one string, so a message and its fix travel together. */
 const say = (message: string, fix: string) => `${message}\n${fix}`;
 
-function shapeOf<Shape extends z.ZodRawShape>(shape: Shape) {
-  return z.strictObject(shape, {
+/** A block of settings. Zod's own words never reach the author. */
+function blockOf<Settings extends z.ZodRawShape>(settings: Settings) {
+  return z.strictObject(settings, {
     error: (issue) => {
-      if (issue.code !== "unrecognized_keys") return undefined;
+      if (issue.code === "invalid_type") {
+        const [first = "title"] = Object.keys(settings);
+        return say("is not a block of settings.", `Write its settings by name, such as "${first}: ...".`);
+      }
       const keys = issue.keys.map((key) => `"${key}"`).join(", ");
       return issue.keys.some((key) => /colou?r|fill|stroke|tone/i.test(key))
         ? say(`sets a colour by hand (${keys}).`, colourFix)
-        : say(`has an unknown setting: ${keys}.`, `Use only: ${Object.keys(shape).join(", ")}.`);
+        : say(`has an unknown setting: ${keys}.`, `Use only: ${Object.keys(settings).join(", ")}.`);
     },
   });
 }
 
-const id = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, say("has an id that is not simple.", "Use small letters, digits and dashes."));
-const words = z
-  .string()
+/** A list, with one clear message for anything else. The items are only looked at once it is a list. */
+function listOf<Item extends z.ZodType>(item: Item, name: string, fix: string, most?: { count: number; error: string }) {
+  const missing = say(`has no ${name}.`, fix);
+  return z
+    .custom<unknown[]>(Array.isArray, {
+      error: ({ input }) => (input === undefined || input === "" ? missing : say(`has ${name} that are not a list.`, fix)),
+      abort: true,
+    })
+    .pipe(z.array(item).min(1, missing).max(most?.count ?? Infinity, most?.error));
+}
+
+/** A setting that is a number. Every value arrives as text. */
+function wholeNumber(name: string, most: number) {
+  const error = say(`has a "${name}" that is not a whole number from 1 to ${most}.`, "Correct the number.");
+  return z.string(error).regex(/^\d{1,3}$/, { error, abort: true }).transform(Number).pipe(z.int().min(1, error).max(most, error));
+}
+
+const id = z.string(say("has no id.", "Add an id, such as \"id: my-board\".")).regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, say("has an id that is not simple.", "Use small letters, digits and dashes."));
+const textOr = (error: string) =>
+  z
+  .string(error)
   .trim()
   .min(1, say("has an empty text.", "Write the text or remove the setting."))
   .superRefine((value, context) => {
@@ -45,40 +67,45 @@ const words = z
       });
     }
   });
-/** YAML reads 1729 as a number; on a board it is text. */
-const textOr = (error: string) => z.union([z.string(), z.number()], { error }).transform(String).pipe(words);
 const text = textOr(say("has a missing or unreadable text.", "Write a title, or put text with special signs in quotes."));
-const bullets = z
-  .array(text)
-  .max(3, say("has more than three bullets.", "Keep the three that matter, or split the shape in two."))
-  .default([]);
-const tileCount = say("has more than six tiles.", "Show fewer; a few are enough to see the pattern.");
+const names = (name: string) => listOf(z.string(say(`has ${name} that are not ids.`, "Name one id per entry.")), name, "Write the ids as a list, such as [first, second].");
+const tooManyTiles = { count: 6, error: say("has more than six tiles.", "Show fewer; a few are enough to see the pattern.") };
 
 const kinds = ["box", "input", "result", "agent", "model", "decision", "store"] as const;
-const shape = shapeOf({
+const shape = blockOf({
   kind: z.enum(kinds, say("has an unknown kind.", `Use one of: ${kinds.join(", ")}, note.`)).default("box"),
   title: text,
-  bullets,
+  bullets: listOf(text, "bullets", "Write them as a list, such as [one thing, another], or remove the setting.", {
+    count: 3,
+    error: say("has more than three bullets.", "Keep the three that matter, or split the shape in two."),
+  }).default([]),
   /** Small boxes in a row, such as the tokens of a sentence. */
-  tiles: z.array(text).min(1).max(6, tileCount).optional(),
+  tiles: listOf(text, "tiles", "Write them as a list, such as [one, two], or remove the setting.", tooManyTiles).optional(),
   /** Short columns of dots: a list of numbers whose values do not matter. */
-  dots: z.int().min(1).max(6, tileCount).optional(),
+  dots: wholeNumber("dots", 6).optional(),
   /** Which tile or column to draw bold, counted from 1, to follow one example across a board. */
-  follow: z.int().min(1).optional(),
+  follow: wholeNumber("follow", 6).optional(),
 });
-const note = shapeOf({
+const note = blockOf({
   kind: z.literal("note"),
   text,
-  size: z.literal([...textSizes], say("has a text size other than 16, 20 or 28.", "Use 16 for notes, 20 to stress one.")).default(16),
+  size: z
+    .enum(["16", "20", "28"], say("has a text size other than 16, 20 or 28.", "Use 16 for notes, 20 to stress one."))
+    .transform(Number)
+    .default(16),
 });
 
 const frameKinds = ["system", "loop", "monitoring"] as const;
-const schema = shapeOf({
+const schema = blockOf({
   id,
   title: text,
   goal: text,
   source: text.optional(),
-  grid: z.array(z.string()).min(1),
+  grid: listOf(
+    z.string(say("has a row that is not text.", "Write one line per row, such as \"- question agent\".")),
+    "rows",
+    "Write one line per row that starts with a dash, such as \"- question agent\".",
+  ),
   shapes: z.record(
     z.string(),
     z.unknown().transform((value, context) => {
@@ -88,30 +115,37 @@ const schema = shapeOf({
       for (const issue of result.error.issues) context.addIssue({ code: "custom", path: issue.path, message: issue.message });
       return z.NEVER;
     }),
+    say("has no shapes, or they are not a block of settings.", "Write each shape under its id, with a title."),
   ),
-  frames: z
-    .array(
-      shapeOf({
+  frames: listOf(
+      blockOf({
         id,
         kind: z.enum(frameKinds, say("has an unknown kind.", `Use one of: ${frameKinds.join(", ")}.`)),
         title: text,
-        around: z.array(z.string()).min(1),
+        around: names("shapes around it"),
       }),
+      "frames",
+      "Write each one after a dash, or remove the setting.",
     )
     .default([]),
-  arrows: z
-    .array(
-      shapeOf({
+  arrows: listOf(
+      blockOf({
         /** Only needed when a stage should show the arrow later than its two ends. */
         id: id.optional(),
-        from: z.string(),
-        to: z.string(),
+        from: z.string(say("does not say where it starts.", "Add \"from\" with the id of a shape.")),
+        to: z.string(say("does not say where it ends.", "Add \"to\" with the id of a shape.")),
         label: textOr(say("has no label.", "Say in one to four words what moves or happens.")),
       }),
+      "arrows",
+      "Write each one after a dash, or remove the setting.",
+      { count: 16, error: say("has more than 16 arrows.", "Keep one idea per board and make a second board for the rest.") },
     )
-    .max(16, say("has more than 16 arrows.", "Keep one idea per board and make a second board for the rest."))
     .default([]),
-  stages: z.array(shapeOf({ title: text, text, show: z.array(z.string()).min(1) })).min(1),
+  stages: listOf(
+    blockOf({ title: text, text, show: names("shapes to show") }),
+    "stages",
+    "Add at least one, with a title, a text and what it shows.",
+  ),
 });
 
 type Raw = z.infer<typeof schema>;
@@ -137,10 +171,17 @@ export interface Description extends Omit<Raw, "shapes" | "frames" | "arrows" | 
 }
 
 export function readDescription(yaml: string): { description?: Description; problems: Problem[] } {
-  const document = parseDocument(yaml, { prettyErrors: true });
+  // This schema reads every value as the text it was written with: 1.0 stays 1.0 and 007 stays 007.
+  const document = parseDocument(yaml, { prettyErrors: true, schema: "failsafe" });
   if (document.errors.length) {
     const fix = "Correct the YAML. Text with a colon or # in it needs quotes.";
     return { problems: document.errors.map(({ message }) => ({ element: "board", message, fix })) };
+  }
+  const aliases: Alias[] = [];
+  visit(document, { Alias: (_, alias) => void aliases.push(alias) });
+  if (aliases[0]) {
+    const message = `uses a YAML alias, "*${aliases[0].source}".`;
+    return { problems: [{ element: "board", message, fix: "Write the value out. Text that starts with * needs quotes." }] };
   }
   const raw: unknown = document.toJS();
   const result = schema.safeParse(raw);
@@ -158,12 +199,15 @@ function nameOf(path: readonly PropertyKey[], raw: unknown): string {
     (value, step) => (typeof value === "object" && value !== null ? (value as Record<PropertyKey, unknown>)[step] : undefined),
     raw,
   );
-  const part = (name: string) =>
-    typeof item === "object" && item !== null && name in item ? String((item as Record<string, unknown>)[name]) : "?";
+  const part = (name: string) => {
+    const value = typeof item === "object" && item !== null ? (item as Record<string, unknown>)[name] : undefined;
+    return typeof value === "string" ? value : undefined;
+  };
+  const place = typeof key === "number" ? key + 1 : "?";
   if (list === "grid") return "grid";
   if (key !== undefined && list === "shapes") return `shape "${String(key)}"`;
-  if (key !== undefined && list === "frames") return `frame "${part("id")}"`;
-  if (key !== undefined && list === "arrows") return `arrow "${part("from")} -> ${part("to")}"`;
+  if (key !== undefined && list === "frames") return part("id") ? `frame "${part("id") ?? ""}"` : `frame ${place}`;
+  if (key !== undefined && list === "arrows") return part("from") ?? part("to") ? `arrow "${part("from") ?? "?"} -> ${part("to") ?? "?"}"` : `arrow ${place}`;
   if (typeof key === "number" && list === "stages") return `stage ${key + 1}`;
   return "board";
 }
@@ -175,6 +219,8 @@ function resolve(raw: Raw): { description?: Description; problems: Problem[] } {
 
   const cells = readGrid(grid, report);
   for (const name of Object.keys(shapes)) {
+    const [what = "", fix = ""] = id.safeParse(name).error?.issues[0]?.message.split("\n") ?? [];
+    if (what) report(`shape "${name}"`, what, fix);
     if (!cells.has(name)) report(`shape "${name}"`, "is not placed.", "Put its id in the grid.");
   }
   for (const name of cells.keys()) {
