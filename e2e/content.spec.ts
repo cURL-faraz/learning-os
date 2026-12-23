@@ -1,15 +1,24 @@
-import { expect, learnerTest, test } from "./support/test";
+import { expect, learnerTest, test, withVaultFiles } from "./support/test";
 
-learnerTest("a healthy vault is one small line, which can read it again", async ({ page }) => {
+learnerTest("a healthy vault is one small line, which offers to read it again", async ({ page }) => {
   await page.goto("/roadmap");
   await expect(page.getByText("The vault needs attention")).toHaveCount(0);
   const refresh = page.getByRole("button", { name: "Refresh vault" });
   await expect(refresh).toBeHidden();
   await page.getByText(/^Vault last read/).click();
-  const answered = page.waitForResponse((response) => response.request().method() === "POST");
-  await refresh.click();
-  expect((await answered).status()).toBe(200);
-  await expect(page.getByText(/^Vault last read/)).toBeVisible();
+
+  await expect(refresh).toBeVisible();
+});
+
+learnerTest("Refresh shows what was added to the vault since", async ({ page }) => {
+  const added = "id: just-added\ntitle: Just added\nlayers: [{ id: one, title: One, nodes: [] }]\n";
+  const link = page.getByRole("link", { name: "Just added" });
+  await page.goto("/roadmap");
+  await expect(link).toHaveCount(0);
+  await withVaultFiles(page, { "Roadmaps/just-added.yaml": added }, async () => {
+    await expect(link).toBeVisible();
+  });
+  await expect(link).toHaveCount(0);
 });
 
 test("the webhook does not exist while the vault is a folder", async ({ request }) => {

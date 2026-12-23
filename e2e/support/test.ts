@@ -1,5 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
-import { test as base, type BrowserContext } from "@playwright/test";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { test as base, type BrowserContext, type Page } from "@playwright/test";
 import { Client } from "pg";
 
 export { expect } from "@playwright/test";
@@ -11,6 +13,33 @@ export async function databaseQuery(statement: string): Promise<unknown[]> {
   const { rows } = await client.query<Record<string, unknown>>(statement);
   await client.end();
   return rows;
+}
+
+/** Presses "Refresh vault" on the roadmap, and waits until the app has read the vault again. */
+async function refreshVault(page: Page) {
+  const refresh = page.getByRole("button", { name: "Refresh vault" });
+  if (!(await refresh.isVisible())) await page.locator("#vault summary").click();
+  const answered = page.waitForResponse((response) => response.request().method() === "POST");
+  await refresh.click();
+  await answered;
+}
+
+/** Adds files to the vault that all tests share, for as long as `whileThere` takes. */
+export async function withVaultFiles(page: Page, files: Record<string, string>, whileThere: () => Promise<void>) {
+  const place = (name: string) => path.join(process.env["E2E_VAULT"] ?? "", name);
+  try {
+    for (const [name, content] of Object.entries(files)) {
+      await mkdir(path.dirname(place(name)), { recursive: true });
+      await writeFile(place(name), content);
+    }
+    await page.goto("/roadmap");
+    await refreshVault(page);
+    await whileThere();
+  } finally {
+    for (const name of Object.keys(files)) await rm(place(name), { force: true });
+    await page.goto("/roadmap");
+    await refreshVault(page);
+  }
 }
 
 /** Replaces the learner with a fresh one and creates their login session, straight in the database. */

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { databaseQuery, expect, learnerTest as test } from "./support/test";
+import { databaseQuery, expect, learnerTest as test, withVaultFiles } from "./support/test";
 
 const start = (page: Page) => page.getByRole("link", { name: "Start", exact: true });
 const resume = (page: Page) => page.getByRole("link", { name: "Resume", exact: true });
@@ -13,15 +13,18 @@ test("choose time, start, come back, resume at the same step", async ({ page }) 
   await page.getByRole("button", { name: "25 minutes" }).click();
   await expect(heading(page)).toHaveText("How does a queue work?");
   await expect(page.getByText("It is next on your roadmap and fits in 25 minutes.")).toBeVisible();
+  const saved = () => page.waitForResponse((response) => response.request().method() === "POST");
+  const opened = saved();
   await start(page).click();
 
   await expect(page.getByText("Step 1 of 5")).toBeVisible();
-  const saved = () => page.waitForResponse((response) => response.request().method() === "POST");
+  expect((await opened).headers()["x-action-revalidated"]).toBeDefined();
   for (const step of [2, 3]) {
     const answer = saved();
     await page.getByRole("button", { name: "Next" }).click();
     await expect(page.getByText(`Step ${step} of 5`)).toBeVisible();
-    await answer;
+    // Saving a step does not render the screens again.
+    expect((await answer).headers()["x-action-revalidated"]).toBeUndefined();
   }
 
   // With the browser's own button, which would show an old copy if there was one.
@@ -31,6 +34,43 @@ test("choose time, start, come back, resume at the same step", async ({ page }) 
   await resume(page).click();
   await expect(page.getByText("Step 3 of 5")).toBeVisible();
   await expect(page.getByText("The same idea in Persian")).toBeVisible();
+});
+
+test("leaving a lesson and going back to it opens the step that was left", async ({ page }) => {
+  await page.goto("/lessons/how-queues-work");
+  await page.getByRole("button", { name: "Next" }).click();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("Step 3 of 5")).toBeVisible();
+  // At once, before the last step can have been saved.
+  await page.getByRole("link", { name: "Roadmap", exact: true }).click();
+  await expect(node(page, "You are here Queues Started, 6 min left")).toBeVisible();
+  await page.goBack();
+  await expect(page.getByText("Step 3 of 5")).toBeVisible();
+});
+
+test("a part session says in the lesson where it ends", async ({ page }) => {
+  await databaseQuery("insert into learner_choice (learner_id, minutes, minutes_day) select id, 10, current_date from learner");
+  await page.goto("/lessons/how-queues-work?until=2");
+  await expect(page.getByText("Step 1 of 5")).toBeVisible();
+  await expect(page.getByText("This session ends here.")).toHaveCount(0);
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("This session ends here.")).toBeVisible();
+  await page.getByRole("link", { name: "Go to Today" }).click();
+  await expect(resume(page)).toHaveAttribute("href", "/lessons/how-queues-work");
+});
+
+test("when only the exercise is left, Today says so and opens it", async ({ page }) => {
+  await page.goto("/lessons/how-queues-work");
+  const next = page.getByRole("button", { name: "Next" });
+  for (let step = 2; step <= 5; step++) await next.click();
+  await expect(page.getByText("Step 5 of 5")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await page.goto("/");
+  await page.getByRole("button", { name: "10 minutes" }).click();
+  await expect(page.getByText("Only its exercise is left to do.")).toBeVisible();
+  await expect(page.getByText("2 minutes, step 4 of 5")).toBeVisible();
+  await resume(page).click();
+  await expect(page.getByText("Write it yourself")).toBeVisible();
 });
 
 test("the time choice is remembered, and changing it keeps the place", async ({ page }) => {
@@ -72,14 +112,15 @@ test.describe("far from UTC", () => {
 
 test("a finished node counts in both roadmaps, and says so in words", async ({ page }) => {
   await databaseQuery(
-    "insert into lesson_progress (learner_id, lesson_id, trail, reached_end_at, done_at) select id, 'how-queues-work', '{a}', now(), now() from learner",
+    "insert into lesson_progress (learner_id, lesson_id, trail, done_at) select id, 'how-queues-work', '{a}', now() from learner",
   );
   await page.goto("/roadmap");
-  await expect(page.getByText("1 of 2", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("1 of 2 lessons done", { exact: true }).first()).toBeVisible();
   await expect(node(page, "Queues Done")).toBeVisible();
-  await expect(node(page, "You are here Stacks Coming")).toHaveAttribute("aria-current", "step");
+  await expect(node(page, "Coming next Stacks Not written yet")).toBeVisible();
+  await expect(page.locator("[aria-current=step]")).toHaveCount(0);
   await page.getByRole("link", { name: "The long path" }).click();
-  await expect(page.getByText("1 of 45", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 of 45 lessons done", { exact: true })).toBeVisible();
   await expect(node(page, "Queues Done")).toBeVisible();
 
   await page.goto("/");
@@ -88,9 +129,9 @@ test("a finished node counts in both roadmaps, and says so in words", async ({ p
 
 test("Deep shows every node, and the choice stays", async ({ page }) => {
   await page.goto("/roadmap?show=the-long-path");
-  await expect(page.getByText("0 of 45", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 of 45 lessons done", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Deep" }).click();
-  await expect(page.getByText("0 of 127", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 of 127 lessons done", { exact: true })).toBeVisible();
   await page.goto("/roadmap?show=the-long-path");
   await expect(page.getByRole("button", { name: "Deep" })).toHaveAttribute("aria-pressed", "true");
   // Six layers, of which only the one the learner is in is open.
@@ -132,6 +173,75 @@ test.describe("on a phone", () => {
     await sheet.getByRole("button", { name: "Close" }).tap();
     await expect(sheet).toBeHidden();
     await expect(node(page, /Queues/)).toBeFocused();
+  });
+
+  test("labels never touch, however long the titles are", async ({ page }) => {
+    await databaseQuery("insert into learner_choice (learner_id, depth) select id, 'deep' from learner");
+    await page.goto("/roadmap?show=the-long-path");
+    const [, ...folded] = await page.locator("main ol > li > details > summary").all();
+    for (const layer of folded) await layer.click();
+    const labels = await page.locator("[data-label]").evaluateAll((elements) =>
+      elements.map((element) => {
+        const { top, bottom, left, right } = element.getBoundingClientRect();
+        const lines = Math.round((element.children[0]?.getBoundingClientRect().height ?? 0) / 23);
+        return { text: element.textContent, top, bottom, left, right, lines };
+      }),
+    );
+    expect(labels).toHaveLength(127);
+    // Otherwise this proves nothing.
+    expect(labels.filter(({ lines }) => lines >= 3).length).toBeGreaterThan(20);
+    const touching = labels.flatMap((label, index) => {
+      const next = labels[index + 1];
+      return next && next.top < label.bottom ? [`${label.text} / ${next.text}`] : [];
+    });
+    expect(touching).toEqual([]);
+    expect(labels.filter(({ left, right }) => left < 0 || right > 375)).toEqual([]);
+  });
+
+  /** A node that waits for another one, and one whose lesson is missing. */
+  const sheetPath = {
+    "Lessons/sample-stacks/lesson.md":
+      "---\nid: sample-stacks\ntitle: Sample\nsummary: S\ntimeBox: 10\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n## One\n\nText.\n",
+    "Roadmaps/sheet-path.yaml": JSON.stringify({
+      id: "sheet-path",
+      title: "Sheet path",
+      layers: [
+        {
+          id: "one",
+          title: "One",
+          nodes: [
+            { id: "first", title: "First", lesson: "how-queues-work" },
+            { id: "waits", title: "Waits", lesson: "sample-stacks", requires: ["first"] },
+            { id: "broken", title: "Broken", lesson: "not-there" },
+          ].map((node) => ({ depth: "job-ready", minutes: 10, difficulty: 1, ...node })),
+        },
+      ],
+    }),
+  };
+
+  test("the sheet closes before its link goes to what to fix", async ({ page }) => {
+    await withVaultFiles(page, sheetPath, async () => {
+      await page.goto("/roadmap?show=sheet-path");
+      await node(page, /^Broken/).tap();
+      const sheet = page.getByRole("dialog", { name: "Broken" });
+      await sheet.getByRole("link", { name: "See what to fix" }).tap();
+      await expect(sheet).toBeHidden();
+      await expect(page.locator("#vault")).toBeInViewport();
+      await expect(page.locator("#vault")).toBeFocused();
+    });
+  });
+
+  test("the sheet keeps the focus, and gives it back to the node it shows", async ({ page }) => {
+    await withVaultFiles(page, sheetPath, async () => {
+      await page.goto("/roadmap?show=sheet-path");
+      await node(page, /^Waits/).press("Enter");
+      await page.getByRole("dialog", { name: "Waits" }).getByRole("button", { name: "Go to First first" }).press("Enter");
+      const sheet = page.getByRole("dialog", { name: "First" });
+      await expect(sheet.getByRole("heading", { name: "First" })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(sheet).toBeHidden();
+      await expect(node(page, /First Next/)).toBeFocused();
+    });
   });
 
   test("127 nodes answer quickly on a slow phone", async ({ page }) => {
