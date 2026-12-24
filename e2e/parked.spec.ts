@@ -197,7 +197,11 @@ test("words that are too long to save survive leaving and a reload", async ({ pa
   await field(page).fill("x".repeat(1001));
   await expect(box(page).getByRole("alert")).toHaveText("Too long: 1,001 of 1,000 characters.");
   await page.reload();
-  await page.keyboard.press("p");
+  // A slow machine may not listen for the key yet right after a reload.
+  await expect(async () => {
+    await page.keyboard.press("p");
+    await expect(field(page)).toBeVisible({ timeout: 500 });
+  }).toPass();
   await expect(field(page)).toHaveValue("x".repeat(1001));
   await page.getByRole("link", { name: "Today" }).click();
   await expect(page).toHaveURL("/");
