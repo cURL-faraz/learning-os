@@ -16,6 +16,10 @@ export function SceneView({ scene, onReady }: { scene: Scene } & SceneEvents) {
     if (isUnknown) onReady?.();
   }, [isUnknown, onReady]);
   if (!isKnown(scene)) return <p>This scene cannot be shown: the app does not know the type “{scene.type}”.</p>;
-  const Component = registry[scene.type];
-  return <Component {...scene.props} onReady={onReady} />;
+  return draw(scene.type, scene.props, onReady);
+}
+
+/** Keeps the type of a scene and its props together, which a look-up by a union of types would not. */
+function draw<Type extends keyof SceneProps>(type: Type, props: SceneProps[Type], onReady: SceneEvents["onReady"]) {
+  return registry[type]({ ...props, onReady });
 }

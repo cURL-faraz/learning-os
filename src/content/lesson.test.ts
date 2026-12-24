@@ -207,7 +207,8 @@ ${fence("widget", "id: x")}`;
   ]);
 });
 
-const tokenizer = (props: string) => fence("scene", `type: tokenizer\nprops:\n${props.replace(/^/gm, "  ")}`);
+const sceneOf = (type: string, props: string) => fence("scene", `type: ${type}\nprops:\n${props.replace(/^/gm, "  ")}`);
+const tokenizer = (props: string) => sceneOf("tokenizer", props);
 
 test("the tokenizer scene takes a goal, a view or guesses beside its text", () => {
   const scenes = [
@@ -236,6 +237,36 @@ test.each([
   ["text: jam\nview: merges\ngoal: { tokens: 1, message: M }", '5 This scene has more than one of "goal", "view" and "guesses".', "own step"],
 ])("a wrong prop of the tokenizer scene names its fix (%#)", (props, message, fix) => {
   const { problems } = parse(`## Step\n\n${tokenizer(props)}`);
+  expect(problems.map(({ line, message }) => `${line - headerLines} ${message}`)).toEqual([message]);
+  expect(problems[0]?.fix).toContain(fix);
+});
+
+test("texts to compare and the cost of a history are plain data", () => {
+  const scenes = [
+    ["compare-texts", "texts:\n  - { label: English, text: Good morning. }\n  - { label: German, text: Guten Morgen. }"],
+    ["compare-texts", 'texts: [{ label: One, text: a }, { label: Two, text: b }, { label: Yours, text: "" }]'],
+    ["history-cost", "calls: 10\ntokensPerCall: 1000"],
+    ["history-cost", "calls: 1\ntokensPerCall: 5000\nshortTokensPerCall: 250"],
+  ] as const;
+  for (const [type, props] of scenes) expect(report(`## Step\n\n${sceneOf(type, props)}`), props).toEqual([]);
+});
+
+const long = "a".repeat(1001);
+test.each([
+  ["compare-texts", "texts: [{ label: One, text: a }]", '6 "texts" is too short.', "minimum is 2"],
+  ["compare-texts", "texts: [{ label: A, text: a }, { label: B, text: a }, { label: C, text: a }, { label: D, text: a }]", '6 "texts" is too big.', "maximum is 3"],
+  ["compare-texts", "texts:\n  - { label: One, text: a }\n  - { label: One, text: b }", '8 The label "One" is there twice.', "own label"],
+  ["compare-texts", `texts: [{ label: One, text: a }, { label: ${"b".repeat(31)}, text: b }]`, '6 "label" is too long.', "maximum is 30 characters"],
+  ["compare-texts", `texts: [{ label: One, text: a }, { label: Two, text: ${long} }]`, '6 "text" is too long.', "maximum is 1000 characters"],
+  ["compare-texts", "texts: [{ label: One, text: a }, { label: Two, text: b, tokens: 2 }]", '6 Unknown field "tokens".', "correct its name"],
+  ["history-cost", "calls: 21\ntokensPerCall: 1000", '6 "calls" is too big.', "maximum is 20"],
+  ["history-cost", "calls: 0\ntokensPerCall: 1000", '6 "calls" is too small.', "minimum is 1"],
+  ["history-cost", "calls: 5\ntokensPerCall: 5100", '7 "tokensPerCall" is too big.', "maximum is 5000"],
+  ["history-cost", "calls: 5\ntokensPerCall: 1050", '7 "tokensPerCall" must be a multiple of 100.', "Correct"],
+  ["history-cost", "calls: 5", '5 "tokensPerCall" is missing.', 'Add "tokensPerCall:"'],
+  ["history-cost", "calls: 5\ntokensPerCall: 300\nshortTokensPerCall: 300", "8 Short tool results do not make a call smaller here.", 'below "tokensPerCall"'],
+])("a wrong prop of %s names its fix (%#)", (type, props, message, fix) => {
+  const { problems } = parse(`## Step\n\n${sceneOf(type, props)}`);
   expect(problems.map(({ line, message }) => `${line - headerLines} ${message}`)).toEqual([message]);
   expect(problems[0]?.fix).toContain(fix);
 });

@@ -1,18 +1,15 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
 import type { SceneProps } from "@/content";
 import type { SceneEvents } from "../registry";
-import { Control } from "./control";
+import { Control } from "../kit/control";
 import { cutText, type Cut } from "./cut";
 import { GoalNote } from "./goal-note";
 import { Guesses } from "./guesses";
-import { loadTokenizer } from "./load";
 import { Merges, Tokens, Total } from "./result";
 import { TextField } from "./text-field";
-import type { Tokenizer } from "./tokenizer";
-
-type Loading = { state: "loading" } | { state: "failed" } | { state: "ready"; tokenizer: Tokenizer };
+import { TokenizerStatus, useTokenizer } from "./use-tokenizer";
 
 /**
  * The learner changes a text and sees at once how `o200k_base` cuts it into tokens. A lesson can give them a goal,
@@ -20,7 +17,7 @@ type Loading = { state: "loading" } | { state: "failed" } | { state: "ready"; to
  */
 export function TokenizerScene({ text: startText, goal, view, guesses, onReady }: SceneProps["tokenizer"] & SceneEvents) {
   const [text, setText] = useState(startText);
-  const [loading, setLoading] = useState<Loading>({ state: "loading" });
+  const { loading, retry } = useTokenizer(onReady);
   const [picked, setPicked] = useState<{ cut: Cut; index: number }>();
   /** The part that is folded at first: the merges or, when those come first, the tokens. */
   const [isMoreOpen, setIsMoreOpen] = useState(false);
@@ -29,30 +26,6 @@ export function TokenizerScene({ text: startText, goal, view, guesses, onReady }
   const section = useRef<HTMLElement>(null);
   // The field answers each key at once; the tokens follow as soon as they can.
   const textToCut = useDeferredValue(text);
-
-  useEffect(() => {
-    if (loading.state !== "loading") return;
-    let isGone = false;
-    const show = (next: Loading) => {
-      if (!isGone) setLoading(next);
-    };
-    loadTokenizer().then(
-      (tokenizer) => {
-        show({ state: "ready", tokenizer });
-      },
-      () => {
-        show({ state: "failed" });
-      },
-    );
-    return () => {
-      isGone = true;
-    };
-  }, [loading.state]);
-
-  const isReady = loading.state !== "loading";
-  useEffect(() => {
-    if (isReady) onReady?.();
-  }, [isReady, onReady]);
 
   const tokenizer = loading.state === "ready" ? loading.tokenizer : undefined;
   const cut = useMemo(() => tokenizer && cutText(textToCut, tokenizer), [textToCut, tokenizer]);
@@ -66,28 +39,16 @@ export function TokenizerScene({ text: startText, goal, view, guesses, onReady }
   );
 
   const status = (
-    <>
-      {/* The learner can guess in the meantime, and needs no tokenizer for that. */}
-      {loading.state === "loading" && (!guesses || isChecked) && (
-        <p role="status" className="text-muted">
-          Getting the tokenizer. It is about 1 MB, so this can take a moment.
-        </p>
-      )}
-      {loading.state === "failed" && (
-        <div role="alert" className="space-y-3">
-          <p>The tokenizer did not load. Check your connection, then try again.</p>
-          <Control
-            onPress={() => {
-              setLoading({ state: "loading" });
-              // This button goes away, and focus must not go with it.
-              section.current?.focus();
-            }}
-          >
-            Try again
-          </Control>
-        </div>
-      )}
-    </>
+    <TokenizerStatus
+      state={loading.state}
+      // The learner can guess in the meantime, and needs no tokenizer for that.
+      isQuiet={guesses !== undefined && !isChecked}
+      onRetry={() => {
+        retry();
+        // The button goes away, and focus must not go with it.
+        section.current?.focus();
+      }}
+    />
   );
   const field = (
     <TextField text={text} startText={startText} shownText={textToCut} onChange={setText}>
@@ -112,7 +73,7 @@ export function TokenizerScene({ text: startText, goal, view, guesses, onReady }
       {status}
       {merges(true)}
       {/* It would jump down when the merges come. */}
-      {isReady && field}
+      {loading.state !== "loading" && field}
       {cut && (
         <>
           <Total cut={cut} />

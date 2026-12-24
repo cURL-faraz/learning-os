@@ -21,4 +21,7 @@ test("a lesson can only ask for the count of a text that is cut whole", () => {
   const isAllowed = (text: string) => knownScenes.tokenizer.safeParse({ text: "", guesses: [{ label: "Long", text }] }).success;
   expect(isAllowed("a".repeat(1000))).toBe(true);
   expect(isAllowed("a".repeat(1001))).toBe(false);
+  const canCompare = (text: string) => knownScenes["compare-texts"].safeParse({ texts: [{ label: "Long", text }, { label: "Short", text: "a" }] }).success;
+  expect(canCompare("a".repeat(1000))).toBe(true);
+  expect(canCompare("a".repeat(1001))).toBe(false);
 });

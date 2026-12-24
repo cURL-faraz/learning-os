@@ -4,12 +4,21 @@ import { pieceColours } from "../kit";
 import type { Cut } from "./cut";
 import { Cutting, pieceToShow } from "./cutting";
 import { explain, isRightToLeft } from "./look";
-import { Spoken } from "./spoken";
+import { Spoken } from "../kit/spoken";
 import { TokenBlock } from "./token-block";
 import type { Tokenizer } from "./tokenizer";
 
 /** With more tokens than this, the keyboard gets a way past them. */
 const fewTokens = 12;
+
+/** Which tokenizer the counts come from: another one can give other counts. */
+export function CutBy() {
+  return (
+    <p className="text-muted text-sm">
+      Cut by <span className="font-mono">o200k_base</span>, the tokenizer of GPT-4o.
+    </p>
+  );
+}
 
 /** How many tokens a text is. */
 export function Total({ cut: { text, shown, characters, tokens } }: { cut: Cut }) {
@@ -19,9 +28,7 @@ export function Total({ cut: { text, shown, characters, tokens } }: { cut: Cut }
       <div>
         <p className="text-2xl font-semibold tracking-tight">{total}</p>
         <Spoken text={total} />
-        <p className="text-muted text-sm">
-          Cut by <span className="font-mono">o200k_base</span>, the tokenizer of GPT-4o.
-        </p>
+        <CutBy />
       </div>
       {shown.length < text.length && (
         <p>This text is long, so only its first {characters} characters are cut here. The rest stays in the field.</p>
@@ -34,10 +41,14 @@ interface TokensProps {
   cut: Cut;
   selected: number | undefined;
   onSelect: (index: number) => void;
+  /** Tells several lists in one scene apart. */
+  name?: string;
+  /** Explains the ids while no token is picked. */
+  hasHint?: boolean;
 }
 
 /** The tokens of a text, and on request what is in one. */
-export const Tokens = memo(function Tokens({ cut: { shown, tokens }, selected, onSelect }: TokensProps) {
+export const Tokens = memo(function Tokens({ cut: { shown, tokens }, selected, onSelect, name = "Tokens", hasHint = true }: TokensProps) {
   const afterId = useId();
   const token = selected === undefined ? undefined : tokens[selected];
   return (
@@ -50,7 +61,7 @@ export const Tokens = memo(function Tokens({ cut: { shown, tokens }, selected, o
       {tokens.length > 0 && (
         <ol
           dir={isRightToLeft(shown) ? "rtl" : "ltr"}
-          aria-label="Tokens"
+          aria-label={name}
           className="flex max-h-[22.5rem] flex-wrap gap-x-5 gap-y-5 overflow-y-auto pt-3 pr-5 pb-2 pl-1"
         >
           {tokens.map(({ id, looks }, i) => (
@@ -73,7 +84,7 @@ export const Tokens = memo(function Tokens({ cut: { shown, tokens }, selected, o
         {token && selected !== undefined
           ? [`Token ${selected + 1} is ${count(token.bytes.length, "byte")}.`, explain(token.looks), `The model gets only its id, ${token.id}.`].filter(Boolean).join(" ")
           : tokens.length > 0
-            ? "The model gets only the ids, the numbers under the blocks. Tap a token to read more."
+            ? hasHint && "The model gets only the ids, the numbers under the blocks. Tap a token to read more."
             : "Type something to see its tokens."}
       </p>
     </>

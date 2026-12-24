@@ -1,7 +1,7 @@
 import type { TokenizerGoal } from "@/content";
 import { count } from "@/words";
 import { standingOf } from "./goal";
-import { Spoken } from "./spoken";
+import { Spoken } from "../kit/spoken";
 
 interface Props {
   goal: TokenizerGoal;
