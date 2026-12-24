@@ -1,13 +1,17 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { toKeep, type Attempt, type AttemptList, type SavedAttempt } from "@/attempts";
 import type { Exercise } from "@/content";
-import { PrimaryButton } from "@/ui";
+import { PrimaryButton, Tabs, type Tab } from "@/ui";
+import { AttemptsTab } from "./attempts-tab";
 import type { EditorHandle } from "./code-editor";
 import { readDraft, readHints, saveDraft, saveHints } from "./draft";
-import { codeBlock, nextFix, RunDetails, RunSummary } from "./run-results";
+import { CodeLines } from "./code-lines";
+import { QuietButton } from "./quiet-button";
+import { nextFix, RunDetails, RunSummary } from "./run-results";
 import { createRunner, type Loading, type Run, type Runner } from "./runner";
 
 /** Nothing else changes the opened hints while the panel shows. */
@@ -18,15 +22,16 @@ const CodeEditor = dynamic(() => import("./code-editor").then((module) => module
   loading: () => <div className="border-edge bg-surface h-52 rounded-lg border" />,
 });
 
-export interface Attempt {
-  passed: boolean;
-  durationMs: number;
-}
+type TabId = "description" | "theory" | "solution" | "attempts";
 
 interface Props {
   exercise: Exercise;
   /** After each run, unless the learner stopped it. Code that ran too long or broke counts as not passed. */
   onAttempt?: (attempt: Attempt) => void;
+  /** The attempts saved so far, here and on other devices. Asked each time their tab is opened. Null when the exercise is gone. */
+  loadAttempts?: () => Promise<AttemptList | null>;
+  /** What to read before the exercise. Without it, there is no tab for it. */
+  theory?: ReactNode;
   /** The first time the solution is opened here. */
   onSolutionOpened?: () => void;
   /** "Skip for now". Without it, the exercise cannot be skipped. */
@@ -39,10 +44,15 @@ interface Props {
 /**
  * One exercise: read, write, run the tests, see what to fix. Python (about 6 MB) starts loading when
  * the panel is mounted, so mount it when the learner gets to the exercise. Give it `key={exercise.id}`
- * if one exercise can replace another. Side by side, a line of 80 characters fits the editor and the solution,
- * also where the browser rounds each letter up to a whole pixel, as Chromium on Linux does.
+ * if one exercise can replace another.
+ *
+ * A workspace: the editor and its results always show, with tabs beside them, or below them where there is
+ * no room. Side by side the editor's letters are smaller, so that a line of 80 characters fits, also where the
+ * browser rounds each letter up to a whole pixel, as Chromium on Linux does. The tabs then scroll by themselves,
+ * so the editor stays in sight.
  */
-export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, state = "left", timeLimitMs = 10_000 }: Props) {
+export function ExercisePanel(props: Props) {
+  const { exercise, onAttempt, loadAttempts, theory, onSolutionOpened, onSkip, state = "left", timeLimitMs = 10_000 } = props;
   const { title, prompt, tests, hints, solution } = exercise;
   const names = tests.map(({ name }) => name);
 
@@ -58,12 +68,17 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
   const hintsBefore = useSyncExternalStore(neverChanges, () => readHints(exercise), () => 0);
   const [hintsOpened, setHintsOpened] = useState<number | null>(null);
   const hintsShown = Math.min(hintsOpened ?? hintsBefore, hints.length);
-  const [isSolutionOpen, setIsSolutionOpen] = useState(false);
+  const [tab, setTab] = useState<TabId>("description");
   const wasSolutionOpened = useRef(false);
-  /** The learner's code that a reset or a changed starter replaced, until they write again. */
-  const [replaced, setReplaced] = useState<{ code: string; by: "reset" | "new starter" } | null>(null);
+  /** Attempts since the panel was mounted, newest first, saved or not. */
+  const [attemptsHere, setAttemptsHere] = useState<readonly SavedAttempt[]>([]);
+  const [saved, setSaved] = useState<AttemptList>({ attempts: [], hasMore: false });
+  const [savedLoading, setSavedLoading] = useState<"loading" | "failed" | "loaded">("loaded");
+  const code = useRef<HTMLDivElement>(null);
+  /** The learner's code that a reset, an attempt or a changed starter replaced, until they write again. */
+  const [replaced, setReplaced] = useState<{ code: string; by: "reset" | "attempt" | "new starter" } | null>(null);
   const [isDraftSaved, setIsDraftSaved] = useState(true);
-  const [keysId, loadingId, solutionId] = [useId(), useId(), useId()];
+  const [keysId, loadingId] = [useId(), useId()];
 
   useEffect(() => {
     const current = createRunner({
@@ -86,6 +101,9 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
     };
   }, [timeLimitMs]);
 
+  /** The editor may still be loading; then the draft is what it will show. */
+  const readCode = () => editor.current?.read() ?? readDraft(exercise).code;
+
   async function runTests() {
     const current = runner.current;
     if (phase !== "idle" || !current) return;
@@ -97,11 +115,11 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
     }
     setPhase("waiting");
     setRun(null);
+    const ran = readCode();
     let finished: Run;
     try {
       finished = await current.run(
-        // The editor may still be loading; then the draft is what it will show.
-        editor.current?.read() ?? readDraft(exercise).code,
+        ran,
         tests.map(({ code }) => code),
         () => {
           setPhase("running");
@@ -124,14 +142,53 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
     if (losesFocus) status.current?.focus();
     // On a phone it is below the editor, out of view.
     status.current?.scrollIntoView({ block: "nearest" });
-    if (!isStopped) onAttempt?.({ passed: finished.passed, durationMs: finished.durationMs });
+    if (finished.ending === "stopped") return;
+    const attempt: Attempt = {
+      id: crypto.randomUUID(),
+      passed: finished.passed,
+      durationMs: finished.durationMs,
+      ...toKeep(ran, {
+        ending: finished.ending,
+        tests: names.map((name, index) => ({ name, result: finished.tests[index] ?? null })),
+        lastStarted: finished.lastStarted,
+        problem: finished.problem,
+      }),
+    };
+    setAttemptsHere((all) => [{ ...attempt, attemptedAt: new Date() }, ...all]);
+    onAttempt?.(attempt);
   }
 
-  function toggleSolution() {
-    setIsSolutionOpen(!isSolutionOpen);
-    if (wasSolutionOpened.current) return;
+  async function getAttempts() {
+    if (!loadAttempts) return;
+    setSavedLoading("loading");
+    try {
+      const list = await loadAttempts();
+      if (list) setSaved(list);
+      setSavedLoading("loaded");
+    } catch {
+      setSavedLoading("failed");
+    }
+  }
+
+  function openTab(id: TabId) {
+    setTab(id);
+    if (id === "attempts") void getAttempts();
+    if (id !== "solution" || wasSolutionOpened.current) return;
     wasSolutionOpened.current = true;
     onSolutionOpened?.();
+  }
+
+  function putBack(attempted: string) {
+    const before = readCode();
+    if (before !== attempted) {
+      if (editor.current) editor.current.replace(attempted);
+      else saveDraft(exercise, attempted);
+    }
+    // Set after the editor has reported the change, which clears it. What the learner wrote last is what
+    // is kept, also when they try one attempt after another.
+    setReplaced({ code: replaced?.code ?? before, by: "attempt" });
+    // On a phone it is above the tabs, out of view.
+    code.current?.scrollIntoView({ block: "nearest" });
   }
 
   function resetOrBringBack() {
@@ -146,22 +203,73 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
   const isTooEarly = loading !== null && phase === "idle";
   const fix = run?.ending === "finished" ? nextFix(run, names) : null;
 
-  return (
-    <section aria-label={`Exercise: ${title}`} className="@container">
-      <div className="grid grid-cols-1 gap-x-10 gap-y-6 @6xl:grid-cols-[minmax(0,1fr)_54rem] @6xl:grid-rows-[auto_auto_1fr]">
-        <div className="max-w-[42rem] min-w-0">
-          <h2 className="text-2xl font-semibold tracking-tight">{title}</h2>
-          <div className="mt-3 grid gap-3">
+  const isHere = new Set(attemptsHere.map(({ id }) => id));
+  const tabs: Tab<TabId>[] = [
+    {
+      id: "description",
+      name: "Description",
+      content: (
+        <div className="grid grid-cols-1 gap-6">
+          <div className="grid gap-3">
             {prompt.trim().split(/\n\s*\n/).map((paragraph, index) => (
               <p key={index} className="break-words whitespace-pre-line">
                 {paragraph}
               </p>
             ))}
           </div>
+          {hints.length > 0 && (
+            <div>
+              <ol aria-live="polite" className="grid gap-3 not-empty:mb-4">
+                {hints.slice(0, hintsShown).map((hint, index) => (
+                  <li key={index} className="border-edge border-l-2 pl-4">
+                    <span className="text-muted block text-sm">
+                      Hint {index + 1} of {hints.length}
+                    </span>
+                    <span className="break-words whitespace-pre-line">{hint}</span>
+                  </li>
+                ))}
+              </ol>
+              <QuietButton
+                isOff={hintsShown === hints.length}
+                onClick={() => {
+                  const opened = Math.min(hintsShown + 1, hints.length);
+                  setHintsOpened(opened);
+                  saveHints(exercise, opened);
+                }}
+              >
+                {hintsShown === 0 ? "Show a hint" : hintsShown < hints.length ? "Show the next hint" : "No more hints"}
+              </QuietButton>
+            </div>
+          )}
         </div>
+      ),
+    },
+    ...(theory === undefined ? [] : [{ id: "theory" as const, name: "Theory", content: theory }]),
+    // It is not on the page before the learner opens it.
+    { id: "solution", name: "Solution", content: tab === "solution" && <CodeLines code={solution} /> },
+    {
+      id: "attempts",
+      name: "Attempts",
+      content: (
+        <AttemptsTab
+          attempts={[...attemptsHere, ...saved.attempts.filter(({ id }) => !isHere.has(id))]}
+          hasMore={saved.hasMore}
+          loading={savedLoading}
+          onTryAgain={() => void getAttempts()}
+          onUse={putBack}
+          timeLimitMs={timeLimitMs}
+        />
+      ),
+    },
+  ];
 
-        <div className="grid min-w-0 grid-cols-1 content-start gap-5 @6xl:row-span-2">
-          <div>
+  return (
+    <section aria-label={`Exercise: ${title}`} className="@container">
+      <div className="grid grid-cols-1 gap-x-8 gap-y-4 @6xl:grid-cols-[minmax(0,1fr)_49rem] @6xl:grid-rows-[auto_1fr]">
+        <h2 className="min-w-0 text-2xl font-semibold tracking-tight">{title}</h2>
+
+        <div className="grid min-w-0 grid-cols-1 content-start gap-5 @6xl:col-start-2 @6xl:row-span-2 @6xl:row-start-1 @6xl:[--code-height:max(11rem,calc(100dvh-28rem))] @6xl:[--code-size:0.875rem]">
+          <div ref={code} className="scroll-mt-4">
             <CodeEditor
               handle={editor}
               initialCode={() => {
@@ -186,6 +294,9 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
                   This exercise has changed, so you see its new starter. Your earlier code is kept until you write here:
                   select “Bring my code back” to see it.
                 </p>
+              )}
+              {replaced?.by === "attempt" && (
+                <p className="mt-2">The editor has the code of that attempt. To undo this, select “Bring my code back”.</p>
               )}
               {!isDraftSaved && (
                 <p className="mt-2">
@@ -238,40 +349,14 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
           {run && <RunDetails run={run} names={names} />}
         </div>
 
-        {hints.length > 0 && (
-          <div className="max-w-[42rem] min-w-0 @6xl:row-span-2">
-            <ol aria-live="polite" className="grid gap-3 not-empty:mb-4">
-              {hints.slice(0, hintsShown).map((hint, index) => (
-                <li key={index} className="border-edge border-l-2 pl-4">
-                  <span className="text-muted block text-sm">
-                    Hint {index + 1} of {hints.length}
-                  </span>
-                  <span className="break-words whitespace-pre-line">{hint}</span>
-                </li>
-              ))}
-            </ol>
-            <QuietButton
-              isOff={hintsShown === hints.length}
-              onClick={() => {
-                const opened = Math.min(hintsShown + 1, hints.length);
-                setHintsOpened(opened);
-                saveHints(exercise, opened);
-              }}
-            >
-              {hintsShown === 0 ? "Show a hint" : hintsShown < hints.length ? "Show the next hint" : "No more hints"}
-            </QuietButton>
-          </div>
-        )}
-
-        <div className="min-w-0 @6xl:col-start-2">
-          <QuietButton onClick={toggleSolution} expands={{ id: solutionId, isOpen: isSolutionOpen }}>
-            {isSolutionOpen ? "Hide solution" : "Show solution"}
-          </QuietButton>
-          {isSolutionOpen && (
-            <pre id={solutionId} tabIndex={0} role="region" aria-label="Solution" className={`${codeBlock} mt-3`}>
-              {solution}
-            </pre>
-          )}
+        <div className="mt-4 max-w-[42rem] min-w-0 @6xl:sticky @6xl:top-4 @6xl:col-start-1 @6xl:row-start-2 @6xl:mt-0 @6xl:self-start">
+          <Tabs
+            label="About this exercise"
+            tabs={tabs}
+            selected={tab}
+            onSelect={openTab}
+            panelClass="@6xl:max-h-[calc(100dvh-10rem)] @6xl:overflow-y-auto"
+          />
         </div>
       </div>
     </section>
@@ -298,32 +383,5 @@ function LoadingPython({ id, loading, isWaiting }: { id: string; loading: Loadin
         />
       )}
     </div>
-  );
-}
-
-interface QuietButtonProps {
-  ref?: Ref<HTMLButtonElement>;
-  children: ReactNode;
-  onClick: () => void;
-  /** Still reachable, so focus stays, but does nothing. */
-  isOff?: boolean;
-  expands?: { id: string; isOpen: boolean };
-  /** Without a border, for what is rarely needed. */
-  isPlain?: boolean;
-}
-
-function QuietButton({ ref, children, onClick, isOff = false, expands, isPlain = false }: QuietButtonProps) {
-  return (
-    <button
-      ref={ref}
-      type="button"
-      onClick={onClick}
-      aria-disabled={isOff || undefined}
-      aria-expanded={expands?.isOpen}
-      aria-controls={expands?.isOpen ? expands.id : undefined}
-      className={`hover:bg-line min-h-12 cursor-pointer rounded-lg px-4 transition-colors aria-disabled:cursor-default aria-disabled:border-dashed aria-disabled:hover:bg-transparent ${isPlain ? "text-muted hover:text-ink" : "border-edge aria-disabled:text-muted border"}`}
-    >
-      {children}
-    </button>
   );
 }

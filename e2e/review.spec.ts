@@ -26,7 +26,7 @@ test("fail, skip, answer wrong, done with a summary, review, answer right, nothi
   await goToStep(page, 4);
   await page.getByRole("button", { name: "Run tests" }).click();
   await expect(panel(page)).toContainText("Fix this one first", { timeout: 30_000 });
-  await page.getByRole("button", { name: "Show solution" }).click();
+  await page.getByRole("tab", { name: "Solution" }).click();
   await goToStep(page, 5);
   await pick(page, "Three people join a queue.", ["The one who came last"]);
   await pick(page, "Which of these", ["wait", "go"]);
