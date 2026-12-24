@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 import { barTop } from "../use-visual";
 
 const gap = 8;
 
 /** Shows a box in the top layer: nothing on the page can cover it, and it moves nothing. It stays beside what it is about. */
 export function useFloating(box: RefObject<HTMLElement | null>, rect: () => DOMRect | undefined) {
-  useEffect(() => {
+  // Before other effects: what is in a box that does not show yet cannot get the focus.
+  useLayoutEffect(() => {
     const element = box.current;
     if (!element) return;
     if (!element.matches(":popover-open")) element.showPopover();

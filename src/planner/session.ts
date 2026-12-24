@@ -48,6 +48,7 @@ interface Candidate {
   end: number;
   exercisesLeft: number;
   questionsLeft: number;
+  isAtStop: boolean;
 }
 
 /**
@@ -73,9 +74,11 @@ export function planSession(minutes: number, input: PlannerInput): Session {
 const minutesLeft = ({ outline, step, end }: Candidate) => minutesFor(outline, end - step);
 const isNext = "It is next on your roadmap.";
 
-function whyResume({ step, exercisesLeft, questionsLeft }: Candidate): string {
+function whyResume({ step, exercisesLeft, questionsLeft, isAtStop }: Candidate): string {
   const left = amounts(exercisesLeft, questionsLeft);
-  if (left.length) return `Only ${listOf(left)} ${exercisesLeft + questionsLeft === 1 ? "is" : "are"} left to do.`;
+  const areLeft = `${listOf(left)} ${exercisesLeft + questionsLeft === 1 ? "is" : "are"} left to do.`;
+  if (isAtStop) return left.length ? `You stopped at step ${step + 1}, and ${areLeft}` : `You stopped at step ${step + 1}.`;
+  if (left.length) return `Only ${areLeft}`;
   return step === 0 ? "You opened it before." : "You are partway through.";
 }
 
@@ -134,6 +137,7 @@ function candidates(input: PlannerInput, states: NodeState[], depth?: PlannerInp
       end: record ? record.lastStep + 1 : outline.steps,
       exercisesLeft: record?.exercisesLeft ?? 0,
       questionsLeft: record?.questionsLeft ?? 0,
+      isAtStop: record?.isAtStop ?? false,
     });
   }
   return [...found.values()];

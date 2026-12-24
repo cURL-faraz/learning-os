@@ -18,6 +18,8 @@ export interface PlannedProgress {
   /** How many exercises and questions are left once every step was reached. 0 while there are steps to see. */
   exercisesLeft: number;
   questionsLeft: number;
+  /** The step is the one of the stop mark. What is left can be before it. */
+  isAtStop: boolean;
   touchedAt: Date;
 }
 

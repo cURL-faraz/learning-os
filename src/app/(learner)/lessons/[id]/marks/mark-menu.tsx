@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import type { Parked } from "../parked/use-parked";
 import { useFloating } from "./floating";
 import { MarkIcon, meaningList, meaningNames } from "./looks";
-import { readSelection } from "./read-selection";
+import { readSelection, type Range } from "./read-selection";
 import { isStopIn, pieceOf, type Marks, type MenuTarget } from "./use-marks";
 
 const choice =
@@ -17,14 +17,20 @@ export function MarkMenu({ marks, parked }: { marks: Marks; parked: Parked }) {
   const { menu, text, openMenu, closeMenu } = marks;
 
   const isMousePressed = useRef(false);
+  /** What was selected already when the menu was opened. It leaves that menu alone; a new selection does not. */
+  const old = useRef<Range | null>(null);
+  const noteOld = useEffectEvent(() => { old.current = menu && !menu.isSelection ? readSelection(text.text) : null; });
+  useEffect(() => { noteOld(); }, [menu]);
   const offer = useEffectEvent(() => {
-    // What the learner opened on purpose stays, also when some text is still selected.
-    if (isMousePressed.current || parked.isTyping || (menu && !menu.isSelection)) return;
+    // While the learner types a question, nothing comes over it.
+    if (isMousePressed.current || parked.isTyping) return;
     const range = readSelection(text.text);
+    if (range && range.from === old.current?.from && range.to === old.current.to) return;
+    old.current = null;
     if (range) {
       const selected = window.getSelection()?.getRangeAt(0);
       openMenu({ range, isSelection: true, rect: () => selected?.getBoundingClientRect() });
-    } else if (menu) closeMenu();
+    } else if (menu?.isSelection) closeMenu();
   });
   useEffect(() => {
     let timer = 0;

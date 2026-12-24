@@ -52,11 +52,15 @@ export async function saveMarks(learnerId: string, lessonId: string, change: { s
   });
 }
 
-/** The step of each lesson's stop mark, by lesson id. A lesson without one, or with one that is not found, is not here. */
-export async function getStopSteps(db: Pick<Db, "select">, learnerId: string, lessons: Iterable<Lesson>): Promise<ReadonlyMap<string, number>> {
+/** The step of each lesson's stop mark and when it was put there, by lesson id. A lesson without one, or with one that is not found, is not here. */
+export async function getStops(
+  db: Pick<Db, "select">,
+  learnerId: string,
+  lessons: Iterable<Lesson>,
+): Promise<ReadonlyMap<string, { step: number; markedAt: Date }>> {
   const byId = new Map([...lessons].map((lesson) => [lesson.id, lesson]));
-  const steps = new Map<string, number>();
-  if (!byId.size) return steps;
+  const found = new Map<string, { step: number; markedAt: Date }>();
+  if (!byId.size) return found;
   const stops = await db
     .select()
     .from(mark)
@@ -64,9 +68,9 @@ export async function getStopSteps(db: Pick<Db, "select">, learnerId: string, le
   for (const stop of stops) {
     const lesson = byId.get(stop.lessonId);
     const place = lesson && finderFor(lesson)(stop);
-    if (place) steps.set(stop.lessonId, place.step);
+    if (place) found.set(stop.lessonId, { step: place.step, markedAt: stop.createdAt });
   }
-  return steps;
+  return found;
 }
 
 /** Removes the stop mark once the learner is at a step after its own. */
