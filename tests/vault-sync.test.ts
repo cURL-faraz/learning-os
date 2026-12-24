@@ -37,6 +37,13 @@ const pushFromOutside = (name: string, text: string) => {
   git(other, "commit", "--quiet", "-m", "Outside");
   git(other, "push", "--quiet");
 };
+/** A git in front of the real one: `before` runs first, with the real one as $real. */
+const wrapGit = (before: string) => {
+  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  write(root, "bin/git", `#!/bin/bash\nreal="${real}"\n${before}\nexec "$real" "$@"\n`);
+  chmodSync(`${root}/bin/git`, 0o755);
+};
+const ago = (seconds: number) => Math.floor(Date.now() / 1000) - seconds;
 const onGitHub = (name: string) => git(`${root}/github.git`, "show", `main:${name}`);
 
 beforeEach(() => {
@@ -297,14 +304,15 @@ test("a merge that is opened while it works is never committed", () => {
   pushFromOutside("Notes/Mine/a.md", "one\noutside\nthree\n");
   git(vault, "fetch", "--quiet");
   write(vault, "Notes/Mine/b.md", "b");
-  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
   // The learner starts it just when the script has looked and goes on to take in the changes.
-  write(root, "bin/git", `#!/bin/bash\ncase " $* " in *" add --all "*) "${real}" -C "${vault}" merge -q origin/main >/dev/null 2>&1 ;; esac\nexec "${real}" "$@"\n`);
-  chmodSync(`${root}/bin/git`, 0o755);
+  wrapGit(`case " $* " in *" add --all "*) env -u GIT_INDEX_FILE "$real" -C "${vault}" merge -q origin/main >/dev/null 2>&1 ;; esac`);
   const before = git(vault, "rev-parse", "HEAD");
   expect(once().status).toBe(1);
   expect(git(vault, "rev-parse", "HEAD")).toBe(before);
   expect(has(vault, ".git/MERGE_HEAD")).toBe(true);
+  // Git still knows which file has the conflict, so a commit by the learner is still refused.
+  expect(git(vault, "ls-files", "--unmerged").split("\n")).toHaveLength(3);
+  expect(() => git(vault, "commit", "--no-edit")).toThrow();
   for (const step of ["git add -A", "git commit --no-edit", "git merge --abort", "deleted the file"]) expect(read(vault, notice)).toContain(step);
 });
 
@@ -322,9 +330,7 @@ test.each([
 });
 
 test("a slow line is given up", () => {
-  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
-  write(root, "bin/git", `#!/bin/bash\ncase " $* " in *" fetch "*) echo "$GIT_SSH_COMMAND $*" >>"${root}/fetch.log" ;; esac\nexec "${real}" "$@"\n`);
-  chmodSync(`${root}/bin/git`, 0o755);
+  wrapGit(`case " $* " in *" fetch "*) echo "$GIT_SSH_COMMAND $*" >>"${root}/fetch.log" ;; esac`);
   once();
   git(vault, "config", "core.sshCommand", "ssh -i key");
   once();
@@ -336,11 +342,14 @@ test("a slow line is given up", () => {
 test.runIf(process.platform === "darwin")("install describes the job and starts it; uninstall takes both away", () => {
   const plist = `${root}/Library/LaunchAgents/learning-os.vault-sync.plist`;
   const copy = `${root}/Library/Application Support/Learning OS/vault-sync`;
+  write(vault, ".gitignore", ".trash/\n.obsidian/workspace*.json\n.DS_Store\n.obsidian/plugins/*/data.json\n");
   write(vault, "Notes/Mine/first.md", "first");
   const installed = run(["install", process.platform === "darwin" ? vault.toUpperCase().replace(root.toUpperCase(), root) : vault], { VAULT_SYNC_QUIET_SECONDS: "0" });
   expect(installed.status).toBe(0);
   expect(installed.output).toContain("A first sync went well");
-  for (const line of [".obsidian/workspace.json", ".trash/", ".DS_Store", "API key"]) expect(installed.output).toContain(line);
+  // The command that it prints works as it is, from any folder.
+  const told = /To see whether it works: (.*)/.exec(installed.output)?.[1] ?? "false";
+  expect(execFileSync("/bin/bash", ["-c", told], { env: environment(), cwd: "/", encoding: "utf8" })).toMatch(/The last good sync: \d{4}-\d\d-\d\d \d\d:\d\d\nNothing is in its way/);
   expect(onGitHub("Notes/Mine/first.md")).toBe("first");
   const job = JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", plist], { encoding: "utf8" })) as Record<string, unknown>;
   expect(job).toMatchObject({ Label: "learning-os.vault-sync", ProgramArguments: ["/bin/bash", copy, "once", vault], StartInterval: 120, RunAtLoad: true });
@@ -362,6 +371,166 @@ test.runIf(process.platform === "darwin")("install describes the job and starts 
   write(vault, notice, "# Vault sync stopped\n");
   expect(run(["uninstall"]).status).toBe(0);
   expect([plist, copy, log, path.dirname(copy), path.join(vault, notice)].filter((name) => existsSync(name))).toEqual([]);
-  expect(readFileSync(`${root}/launchctl.log`, "utf8")).toMatch(/^bootout gui\/\d+\/learning-os\.vault-sync\nbootstrap gui\/\d+ .*\nprint .*\nbootout /);
+  expect(readFileSync(`${root}/launchctl.log`, "utf8")).toMatch(/^bootout gui\/\d+\/learning-os\.vault-sync\nbootstrap gui\/\d+ .*\nprint .*\nprint .*\nbootout /);
   expect(run(["status"])).toMatchObject({ status: 1, output: "Not installed on this Mac.\n" });
+});
+
+test.runIf(process.platform === "darwin")("install sends nothing before the learner has seen what", () => {
+  write(vault, ".obsidian/plugins/old/data.json", "{}");
+  git(vault, "add", "-A");
+  git(vault, "commit", "--quiet", "-m", "Settings");
+  write(vault, ".gitignore", ".trash/");
+  write(vault, ".obsidian/plugins/odd/data.json", "synthetic key");
+  const before = git(`${root}/github.git`, "rev-parse", "main");
+  const refused = run(["install", vault]);
+  expect(refused.status).toBe(1);
+  for (const line of [".obsidian/workspace*.json", ".DS_Store", ".obsidian/plugins/*/data.json"]) expect(refused.output).toContain(`  ${line}\n`);
+  expect(refused.output).not.toContain("  .trash/");
+  expect(refused.output).toContain("already has these files, and goes on getting their changes. If one holds a key, replace that key:\n  .obsidian/plugins/old/data.json\n");
+  expect(refused.output).toContain("  .obsidian/plugins/odd/data.json\n");
+  expect(git(`${root}/github.git`, "rev-parse", "main")).toBe(before);
+  expect(read(vault, ".gitignore")).toBe(".trash/");
+  expect([has(root, "Library/LaunchAgents"), has(root, "launchctl.log")]).toEqual([false, false]);
+  const command = /To add the lines and go on:\n {2}(.*)/.exec(refused.output)?.[1] ?? "false";
+  expect(spawnSync("/bin/bash", ["-c", command], { env: environment() }).status).toBe(0);
+  expect(read(vault, ".gitignore")).toBe(".trash/\n.obsidian/workspace*.json\n.DS_Store\n.obsidian/plugins/*/data.json\n");
+  expect(git(`${root}/github.git`, "ls-tree", "-r", "--name-only", "main")).not.toContain("odd/data.json");
+  // What is on GitHub already is not taken away.
+  expect(onGitHub(".obsidian/plugins/old/data.json")).toBe("{}");
+});
+
+test("a git that does not work is told in its own words, and is no reason for a new folder", () => {
+  once();
+  const real = `${root}/bin/git`;
+  write(root, "bin/git", "#!/bin/sh\necho 'xcrun: error: invalid active developer path (/x), missing xcrun' >&2\nexit 1\n");
+  chmodSync(real, 0o755);
+  expect(once().status).toBe(1);
+  expect(read(vault, notice)).toMatch(/^# Vault sync stopped\n[^]*xcrun: error: invalid active developer path[^]*xcode-select --install/);
+  if (process.platform === "darwin") {
+    mkdirSync(`${root}/Library/LaunchAgents`, { recursive: true });
+    const plist = `${root}/Library/LaunchAgents/learning-os.vault-sync.plist`;
+    execFileSync("/usr/bin/plutil", ["-create", "xml1", plist]);
+    execFileSync("/usr/bin/plutil", ["-insert", "ProgramArguments", "-json", JSON.stringify(["/bin/bash", script, "once", vault]), plist]);
+    const { status, output } = run(["status"]);
+    expect([status, output]).toEqual([1, expect.stringContaining("xcode-select --install")]);
+    expect(output).not.toContain("moved");
+  }
+  rmSync(real);
+  expect(once().status).toBe(0);
+  expect(has(vault, notice)).toBe(false);
+});
+
+test("another branch that is checked out while it works is not sent to main", () => {
+  write(vault, "Notes/Mine/b.md", "b");
+  // Just before each step that changes something.
+  for (const step of ["add --all", "merge --quiet", "push --quiet"]) {
+    rmSync(`${root}/bin/git`, { force: true });
+    git(vault, "switch", "--quiet", "main");
+    pushFromOutside("Notes/Auto/x.md", step);
+    write(vault, "Notes/Mine/b.md", step);
+    git(vault, "branch", "--quiet", "--force", "try", "main");
+    const trial = git(vault, "commit-tree", "-p", "main", "-m", "Only a trial", "main^{tree}");
+    git(vault, "update-ref", "refs/heads/try", trial);
+    wrapGit(`case " $* " in *" ${step} "*) env -u GIT_INDEX_FILE "$real" -C "${vault}" symbolic-ref HEAD refs/heads/try ;; esac`);
+    once();
+    expect(git(`${root}/github.git`, "log", "--format=%s", "main")).not.toContain("Only a trial");
+    if (step === "add --all") expect(git(vault, "rev-parse", "try")).toBe(trial);
+    git(vault, "symbolic-ref", "HEAD", "refs/heads/main");
+    rmSync(`${root}/bin/git`, { force: true });
+    git(vault, "reset", "--quiet");
+    expect(once().status).toBe(0);
+  }
+});
+
+test.skipIf(process.getuid?.() === 0)("a git folder that cannot be written to is told when it lasts", () => {
+  mkdirSync(`${root}/Library/Application Support/Learning OS`, { recursive: true });
+  chmodSync(path.join(vault, ".git"), 0o500);
+  try {
+    expect(once().status).toBe(0);
+    expect(has(vault, notice)).toBe(false);
+    expect(once({ VAULT_SYNC_PATIENCE_SECONDS: "0" }).status).toBe(1);
+    expect(read(vault, notice)).toContain("cannot be written to");
+    // Without the folder of the job there is no place for the time at all.
+    rmSync(`${root}/Library`, { recursive: true });
+    rmSync(path.join(vault, notice));
+    expect(once().status).toBe(1);
+    expect(has(vault, notice)).toBe(true);
+  } finally { chmodSync(path.join(vault, ".git"), 0o700); }
+  expect(once().status).toBe(0);
+  expect(has(vault, notice)).toBe(false);
+});
+
+test.skipIf(process.getuid?.() === 0)("a file in the git folder that is read-only is not told as a login", () => {
+  once();
+  git(vault, "fetch", "--quiet");
+  chmodSync(path.join(vault, ".git/FETCH_HEAD"), 0o400);
+  expect(once({ VAULT_SYNC_PATIENCE_SECONDS: "0" }).status).toBe(1);
+  expect(read(vault, notice)).toContain("cannot be written to");
+  expect(read(vault, notice)).not.toContain("login");
+});
+
+test("no connection for days is told, and not before", () => {
+  expect(once().status).toBe(0);
+  git(vault, "remote", "set-url", "origin", "http://127.0.0.1:9/x.git");
+  expect(once({ VAULT_SYNC_PATIENCE_SECONDS: "0" }).status).toBe(0);
+  write(vault, ".git/learning-os-sync.good", String(ago(4 * 86_400)));
+  // The Mac has only just woken up.
+  expect(once().status).toBe(0);
+  expect(has(vault, notice)).toBe(false);
+  expect(once({ VAULT_SYNC_PATIENCE_SECONDS: "0" }).status).toBe(1);
+  expect(read(vault, notice)).toContain("has not reached GitHub for days");
+});
+
+test("the time that the Mac slept does not count as failing", () => {
+  write(vault, "Notes/Mine/b.md", "b");
+  write(vault, ".git/index.lock", "");
+  write(vault, ".git/learning-os-sync.since-changes", `${ago(30_000)} ${ago(29_000)}`);
+  expect(once().status).toBe(0);
+  expect(has(vault, notice)).toBe(false);
+  write(vault, ".git/learning-os-sync.since-changes", `${ago(1000)} ${ago(100)}`);
+  expect(once().status).toBe(1);
+});
+
+test("the notice is never sent, whatever the vault says about ignoring", () => {
+  write(vault, ".gitignore", "!*.md\n");
+  write(vault, notice, "# Vault sync stopped\n\nold");
+  write(vault, "Notes/Mine/b.md", "b");
+  expect(once().status).toBe(0);
+  expect(onGitHub("Notes/Mine/b.md")).toBe("b");
+  expect(git(vault, "log", "--all", "--format=%H", "--", notice)).toBe("");
+});
+
+test("an open rebase is told as that", () => {
+  write(vault, "Notes/Mine/a.md", "one\nMac\nthree\n");
+  git(vault, "commit", "--quiet", "-am", "Mine");
+  pushFromOutside("Notes/Mine/a.md", "one\noutside\nthree\n");
+  expect(() => git(vault, "pull", "--rebase")).toThrow();
+  expect(once().status).toBe(1);
+  expect(read(vault, notice)).toContain("A git task is still open");
+});
+
+test("each kind of conflict has its own words", () => {
+  write(vault, "Notes/Mine/a.md", "one\nMac\nthree\n");
+  git(other, "rm", "--quiet", "Notes/Mine/a.md");
+  pushFromOutside("Notes/other.md", "x");
+  expect(once().status).toBe(1);
+  expect(read(vault, notice)).toContain("deleted on one side and changed on the other");
+  git(vault, "reset", "--quiet", "--hard", "origin/main");
+  expect(once().status).toBe(0);
+  // One side renames the folder, the other puts a new file in the old one.
+  for (const name of ["1", "2", "3"]) write(vault, `Old/${name}.md`, `${name} text\n`.repeat(5));
+  expect(once().status).toBe(0);
+  renameSync(path.join(vault, "Old"), path.join(vault, "New"));
+  pushFromOutside("Old/4.md", "new");
+  expect(once().status).toBe(1);
+  expect(read(vault, notice)).toContain("got another name on one side");
+  expect(read(vault, notice)).not.toContain("in the same place");
+});
+
+test("a change of the same length within the same second is not missed", () => {
+  for (const word of ["abc", "def", "ghi", "jkl"]) {
+    write(vault, "Notes/Mine/a.md", word);
+    expect(once().status).toBe(0);
+    expect(onGitHub("Notes/Mine/a.md")).toBe(word);
+  }
 });
