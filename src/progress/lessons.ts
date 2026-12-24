@@ -1,8 +1,10 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import type { Attempt } from "@/attempts";
 import type { Exercise, Lesson, Part, Question } from "@/content";
 import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, skippedExercise, type Db } from "@/db";
+import { getStops } from "@/marks";
 import { judge, LessonChangedError, readResponse, type Answer } from "./answers";
-import { goTo, hasReachedEnd, placeIn, stepOf, trailTo, type Place, type ShownStep } from "./place";
+import { goTo, hasReachedEnd, nowhere, placeIn, stepOf, trailTo, type Place, type ShownStep, type Trails } from "./place";
 
 export type LessonStatus = "new" | "started" | "done";
 
@@ -33,6 +35,8 @@ export interface LessonProgress extends Place, Work {
   isEndSeen: boolean;
   /** The step that was saved as the place, counted from 0, also when less than that is left. */
   savedStep: number;
+  /** The furthest step that was seen, counted from 0. Going back does not lower it. */
+  furthestStep: number;
 }
 
 /** One started or done lesson. */
@@ -63,6 +67,7 @@ const isLeftIn = ({ exercises, questions }: Work) => (part: Part): boolean => {
 /**
  * Every lesson the learner started or finished, by id and in the order they were started, with the place
  * in the lesson as it is now. Lessons that are not here are new. One that was not passed in keeps its status, at step 0.
+ * A stop mark starts a lesson too, when its place could not be saved.
  */
 export async function getProgress(
   learnerId: string,
@@ -72,13 +77,19 @@ export async function getProgress(
   const byId = new Map([...lessons].map((lesson) => [lesson.id, lesson]));
   const rows = await db.select().from(lessonProgress).where(eq(lessonProgress.learnerId, learnerId)).orderBy(lessonProgress.startedAt);
   const isLeft = isLeftIn(await readWork(db, learnerId, [...byId.values()]));
-  return new Map(
-    rows.map((row) => {
+  const stops = await getStops(db, learnerId, byId.values());
+  const records = new Map(
+    rows.map((row): [string, LessonRecord] => {
       const lesson = byId.get(row.lessonId);
-      const place = lesson ? placeIn(lesson, row, isLeft) : { step: 0, lastStep: 0, exercisesLeft: 0, questionsLeft: 0 };
+      const place = lesson ? placeIn(lesson, row, isLeft, stops.get(lesson.id)?.step) : { step: 0, lastStep: 0, exercisesLeft: 0, questionsLeft: 0, isAtStop: false };
       return [row.lessonId, { ...place, status: statusOf(row), touchedAt: row.touchedAt, doneAt: row.doneAt }];
     }),
   );
+  for (const [id, { step, markedAt }] of stops) {
+    const lesson = byId.get(id);
+    if (lesson && !records.has(id)) records.set(id, { ...placeIn(lesson, nowhere, isLeft, step), status: "started", touchedAt: markedAt, doneAt: null });
+  }
+  return records;
 }
 
 export async function getLessonProgress(learnerId: string, lesson: Lesson): Promise<LessonProgress> {
@@ -90,27 +101,44 @@ export async function getLessonProgress(learnerId: string, lesson: Lesson): Prom
  * seen, and is still in the lesson, can count as its end.
  */
 export async function recordStep(learnerId: string, lesson: Lesson, shown: ShownStep, options?: EventOptions): Promise<LessonProgress> {
-  return record(learnerId, lesson, options, async (tx, savedTrail) => {
-    const place = goTo(lesson, shown, savedTrail);
+  return record(learnerId, lesson, options, async (tx, saved) => {
+    const place = goTo(lesson, shown, saved);
     await tx
       .update(lessonProgress)
-      .set(options?.isVisit ? { ...place, trail: savedTrail } : place)
+      .set(options?.isVisit ? { ...place, trail: saved.trail } : place)
       .where(rowOf(learnerId, lesson));
   });
 }
 
-/** One run of an exercise's tests. */
+/** Only a page from before code was saved leaves the rest out. */
+type NewAttempt = Pick<Attempt, "passed" | "durationMs"> & { [Key in "id" | "code" | "results"]?: Attempt[Key] | undefined };
+
+/** Postgres takes no zero character, and no half of a surrogate pair in JSON. A learner's code can hold and print both. */
+const storable = (text: string) => text.toWellFormed().replaceAll("\0", "\uFFFD");
+
+/** One run of an exercise's tests. The same id twice is saved once. */
 export async function recordAttempt(
   learnerId: string,
   lesson: Lesson,
   exerciseId: string,
-  { passed, durationMs }: { passed: boolean; durationMs: number },
+  { id, passed, durationMs, code = null, results = null }: NewAttempt,
   options?: EventOptions,
 ): Promise<LessonProgress> {
   requireExercise(lesson, exerciseId);
   return record(learnerId, lesson, options, async (tx) => {
-    const row = { learnerId, lessonId: lesson.id, exerciseId, passed, durationMs: Math.round(durationMs) };
-    await tx.insert(exerciseAttempt).values(row);
+    await tx
+      .insert(exerciseAttempt)
+      .values({
+        ...(id && { id }),
+        learnerId,
+        lessonId: lesson.id,
+        exerciseId,
+        passed,
+        durationMs: Math.round(durationMs),
+        code: code === null ? null : storable(code),
+        results: results && (JSON.parse(JSON.stringify(results), (_, value: unknown) => (typeof value === "string" ? storable(value) : value)) as unknown),
+      })
+      .onConflictDoNothing();
   });
 }
 
@@ -182,7 +210,7 @@ async function record(
   learnerId: string,
   lesson: Lesson,
   options: EventOptions | undefined,
-  save: (tx: Tx, savedTrail: string[]) => Promise<void>,
+  save: (tx: Tx, saved: Trails) => Promise<void>,
 ): Promise<LessonProgress> {
   const db = await getDb();
   return db.transaction(async (tx) => {
@@ -193,8 +221,8 @@ async function record(
         target: [lessonProgress.learnerId, lessonProgress.lessonId],
         set: { touchedAt: options?.isVisit ? sql`${lessonProgress.touchedAt}` : sql`now()` },
       })
-      .returning({ trail: lessonProgress.trail });
-    await save(tx, saved?.trail ?? []);
+      .returning({ trail: lessonProgress.trail, furthestTrail: lessonProgress.furthestTrail });
+    await save(tx, saved ?? { trail: [], furthestTrail: null });
     const [row] = await tx.select().from(lessonProgress).where(rowOf(learnerId, lesson));
     const isLeft = isLeftIn(await readWork(tx, learnerId, [lesson]));
     if (row && !row.doneAt && hasReachedEnd(lesson, row) && !partsOf(lesson).some(isLeft)) {
@@ -207,16 +235,20 @@ async function record(
 async function read(tx: Tx, learnerId: string, lesson: Lesson): Promise<LessonProgress> {
   const [row] = await tx.select().from(lessonProgress).where(rowOf(learnerId, lesson));
   const work = await readWork(tx, learnerId, [lesson]);
-  const place = row
-    ? placeIn(lesson, row, isLeftIn(work))
-    : { step: 0, lastStep: lesson.steps.length - 1, exercisesLeft: 0, questionsLeft: 0 };
+  const stopStep = (await getStops(tx, learnerId, [lesson])).get(lesson.id)?.step;
   return {
-    ...place,
-    status: row ? statusOf(row) : "new",
+    ...placeIn(lesson, row ?? nowhere, isLeftIn(work), stopStep),
+    status: row ? statusOf(row) : stopStep === undefined ? "new" : "started",
     isEndSeen: row !== undefined && hasReachedEnd(lesson, row),
     savedStep: row ? stepOf(lesson, row.trail) : 0,
+    furthestStep: row ? stepOf(lesson, row.furthestTrail ?? row.trail) : 0,
     ...work,
   };
+}
+
+/** The learner's latest answer to every question of these lessons, by question id. */
+export async function getAnswers(learnerId: string, lessons: Iterable<Lesson>): Promise<ReadonlyMap<string, QuestionProgress>> {
+  return readQuestions(await getDb(), learnerId, [...lessons]);
 }
 
 /** The one place that says what is left and what is to review (ADR 9). */
@@ -278,7 +310,7 @@ async function readQuestions(tx: Tx, learnerId: string, lessons: Lesson[]): Prom
     .selectDistinctOn([questionId], { questionId, response, result })
     .from(questionAnswer)
     .where(and(eq(questionAnswer.learnerId, learnerId), inArray(questionId, questions.map(({ id }) => id))))
-    .orderBy(questionId, desc(answeredAt));
+    .orderBy(questionId, desc(answeredAt), desc(questionAnswer.id));
   const latest = new Map(rows.map((row) => [row.questionId, row]));
   return new Map<string, QuestionProgress>(
     questions.map((question) => {
@@ -303,7 +335,7 @@ function questionsOf(lesson: Lesson): Question[] {
   return partsOf(lesson).flatMap((part) => (part.kind === "question" ? part.question : []));
 }
 
-function requireExercise(lesson: Lesson, id: string): void {
+export function requireExercise(lesson: Lesson, id: string): void {
   if (exercisesOf(lesson).some((exercise) => exercise.id === id)) return;
   throw new LessonChangedError(`The lesson "${lesson.id}" has no exercise "${id}".`);
 }

@@ -15,7 +15,7 @@ const node = (id: string, rest: Partial<RoadmapNode> = {}): RoadmapNode => ({
 const describeNodes = (nodes: RoadmapNode[], done: string[]) => {
   const roadmap: Roadmap = { id: "r", title: "R", layers: [{ id: "l", title: "L", nodes }] };
   const lessons = new Map(["a", "b"].map((id) => [id, { title: `Lesson ${id}`, timeBox: 10, steps: 5 }]));
-  const place = { status: "done" as const, step: 0, lastStep: 4, exercisesLeft: 0, questionsLeft: 0, touchedAt: new Date(0) };
+  const place = { status: "done" as const, step: 0, lastStep: 4, exercisesLeft: 0, questionsLeft: 0, isAtStop: false, touchedAt: new Date(0) };
   const map = mapRoadmap(roadmap, { depth: "job-ready", lessons, progress: new Map(done.map((id) => [id, place])) });
   return describeLayers(map, new Map())[0];
 };

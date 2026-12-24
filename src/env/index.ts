@@ -66,6 +66,8 @@ const schema = z.object({
   GITHUB_CLIENT_SECRET: z.string("is missing").min(1, "is empty"),
   // ADR 4: anything but one plain numeric ID means nobody can log in.
   ALLOWED_GITHUB_ID: z.string().regex(numericId).nullable().catch(null),
+  /** Where questions are asked. Its value is private, so nothing but the link to it may show it. */
+  ASK_TELEGRAM_CHAT: optional(z.string().regex(/^[a-z]\w{3,31}$/i, "must be the username of one Telegram chat or bot, without @ or https://t.me/")),
   /** Turns on the pages under /examples, which show synthetic content to the browser tests. */
   SHOW_EXAMPLES: optional(z.enum(["yes", "no"], "must be yes or no")).transform((value) => value === "yes"),
 });
@@ -130,17 +132,46 @@ const vaultSchema = z
     };
   });
 
+const syncSchema = z
+  .object({
+    VAULT_REPOSITORY: optional(z.string()),
+    NOTES_WRITE_TOKEN: optional(z.string().regex(/^\w+$/, "must be one GitHub token")),
+    EXCHANGE_REPOSITORY: optional(z.string().regex(/^[\w.-]+\/[\w.-]+$/, "must look like owner/name")),
+  })
+  .transform(({ VAULT_REPOSITORY, NOTES_WRITE_TOKEN, EXCHANGE_REPOSITORY }, ctx) => {
+    const refuse = (name: string, message: string) => {
+      ctx.addIssue({ code: "custom", path: [name], message });
+      return z.NEVER;
+    };
+    if (!NOTES_WRITE_TOKEN) {
+      return EXCHANGE_REPOSITORY ? refuse("NOTES_WRITE_TOKEN", "is missing. EXCHANGE_REPOSITORY cannot be used without it") : null;
+    }
+    // The exchange needs one as well: its webhook is signed with the vault's secret.
+    if (!VAULT_REPOSITORY) {
+      return refuse("NOTES_WRITE_TOKEN", "needs a vault on GitHub (VAULT_REPOSITORY). On a laptop with VAULT_FOLDER, leave it and EXCHANGE_REPOSITORY out");
+    }
+    if (EXCHANGE_REPOSITORY?.toLowerCase() === VAULT_REPOSITORY.toLowerCase()) {
+      return refuse("EXCHANGE_REPOSITORY", "must be another repository than VAULT_REPOSITORY");
+    }
+    return { token: NOTES_WRITE_TOKEN, exchange: EXCHANGE_REPOSITORY ?? null };
+  });
+
 /** Where the vault is read from. */
 export type VaultSettings = NonNullable<z.infer<typeof vaultSchema>>;
 /** `vault` is null until one is connected; everything else works without it. */
-export type Env = z.infer<typeof schema> & { vault: VaultSettings | null };
+export type Env = z.infer<typeof schema> & {
+  vault: VaultSettings | null;
+  /** For writing notes to the vault and for the exchange (ADR 11). Null: the app does neither. */
+  sync: z.infer<typeof syncSchema>;
+};
 
 /** Parses the variables of `base` and of the vault, and names every bad one in a single error. */
 function parse<T>(base: z.ZodType<T>, values: NodeJS.ProcessEnv, failure: string) {
   const settings = base.safeParse(values);
   const vault = vaultSchema.safeParse(values);
-  if (settings.success && vault.success) return { ...settings.data, vault: vault.data };
-  const issues = [...(settings.error?.issues ?? []), ...(vault.error?.issues ?? [])];
+  const sync = syncSchema.safeParse(values);
+  if (settings.success && vault.success && sync.success) return { ...settings.data, vault: vault.data, sync: sync.data };
+  const issues = [...(settings.error?.issues ?? []), ...(vault.error?.issues ?? []), ...(sync.error?.issues ?? [])];
   throw new Error(`${failure}\n${issues.map(({ path, message }) => `  ${path.join(".")}: ${message}`).join("\n")}`);
 }
 

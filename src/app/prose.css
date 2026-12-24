@@ -35,7 +35,7 @@
       margin-inline-start: 1.6rem;
     }
     li + li,
-    li > * + * {
+    li > :is(p, ul, ol, pre, blockquote, div) + * {
       margin-top: 0.5rem;
     }
     ::marker {
@@ -103,6 +103,47 @@
       font-weight: 500;
       white-space: nowrap;
       border-bottom-color: var(--color-edge);
+    }
+
+    /* A highlight. It takes no room of its own, so nothing moves. Each meaning has its own line, too. */
+    mark {
+      position: relative;
+      color: var(--color-ink);
+      text-decoration: underline 2px;
+      text-underline-offset: 4px;
+      text-decoration-skip-ink: none;
+      cursor: pointer;
+    }
+    mark[data-look="key-idea"] {
+      background: var(--color-key-idea-soft);
+      text-decoration-color: var(--color-key-idea);
+    }
+    mark[data-look="example"] {
+      background: var(--color-example-soft);
+      text-decoration-color: var(--color-example);
+      text-decoration-style: dashed;
+    }
+    mark[data-look="confusing"] {
+      background: var(--color-confusing-soft);
+      text-decoration-color: var(--color-confusing);
+      text-decoration-style: wavy;
+      text-decoration-thickness: 1px;
+    }
+    /* Read out, not shown: few screen readers say that a text is marked, and none says as what. */
+    mark[data-start]::before,
+    mark[data-end]::after {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    mark[data-start]::before {
+      content: " [" attr(data-start) ": ";
+    }
+    mark[data-end]::after {
+      content: "] ";
     }
   }
 }

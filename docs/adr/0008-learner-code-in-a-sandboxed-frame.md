@@ -10,6 +10,8 @@ Exercise code is Python that runs in the learner's browser, with Pyodide in a we
 
 **Python itself.** The four files come from the exact version of the `pyodide` npm package. npm checks the package against its published hash, and `scripts/prepare-runner.ts` checks each file against `src/runner/python-files.json` before it copies them to `public/runner`, which git ignores. They are 13.4 MB, about 6 MB on the way to the browser, public, and hold nothing private. There are no extra Python packages.
 
+**Trace.** The step-through records a run in the same worker, with the same policy and time limit (`src/runner/sandbox/tracer.py`). It stops after 1,000 steps. It writes values down without running any of the learner's code, so no `__repr__` can fail, hang or change the run. The page checks these lines like the others. The recorder lives in the same Python as the learner's code, as the test harness does, so code can forge its own trace. It learns nothing new by that.
+
 What this does not stop, or does only in part:
 
 - Code can use the processor until the time limit. Workers that the code started itself end only some seconds after Stop.

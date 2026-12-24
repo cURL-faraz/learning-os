@@ -1,10 +1,11 @@
 "use server";
 
 import { eq } from "drizzle-orm";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { getDb, loginSession } from "@/db";
 import { getAuth } from "./better-auth";
+import { LOGGED_OUT_COOKIE } from "./guard";
 
 export async function logIn(): Promise<never> {
   const auth = await getAuth();
@@ -23,5 +24,7 @@ export async function logOut(): Promise<never> {
   const login = await auth.api.getSession(request);
   if (login) await (await getDb()).delete(loginSession).where(eq(loginSession.id, login.session.id));
   await auth.api.signOut(request);
+  // For the login page, which comes next.
+  (await cookies()).set(LOGGED_OUT_COOKIE, "1", { path: "/", maxAge: 60, httpOnly: true, sameSite: "lax" });
   redirect("/login");
 }

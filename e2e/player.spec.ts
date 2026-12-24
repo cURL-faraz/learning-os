@@ -155,7 +155,7 @@ test("the end lists what is left and leads to it, and only a skip or a pass fini
   await expect(panel(page)).toContainText('take_next(["a", "b"])');
 
   // An opened solution leaves the exercise to do.
-  await page.getByRole("button", { name: "Show solution" }).click();
+  await page.getByRole("tab", { name: "Solution" }).click();
   await expect(mainButtons(page)).toHaveText(["Run tests"]);
   await next(page).click();
   await expect(page.getByRole("heading", { name: "1 exercise left" })).toBeVisible();
@@ -173,7 +173,7 @@ test("the end lists what is left and leads to it, and only a skip or a pass fini
   await page.reload();
   await goToStep(page, 4);
   await expect(page.getByRole("button", { name: "Skipped for now" })).toBeVisible();
-  await page.getByRole("button", { name: "Show solution" }).click();
+  await page.getByRole("tab", { name: "Solution" }).click();
   await goToStep(page, 5);
   await expect(page.getByRole("heading", { name: "Lesson done" })).toBeVisible();
   await expect(page.getByText("could not be saved")).toHaveCount(0);
@@ -211,8 +211,8 @@ test("the whole lesson works with the keyboard alone", async ({ page }) => {
   await expect(stepTitle(page, "Spaces count")).toBeFocused();
   await press("ArrowLeft");
   await expect(stepTitle(page, "Wait your turn")).toBeFocused();
-  // The drawing and the board's three buttons come first.
-  for (let stop = 0; stop < 5; stop++) await press("Tab");
+  // The control of the paragraph, the drawing and the board's three buttons come first.
+  for (let stop = 0; stop < 6; stop++) await press("Tab");
   await expect(page.locator("summary", { hasText: "Under the hood" })).toBeFocused();
   await press("Enter");
   await expect(page.getByText("moves every other item")).toBeVisible();
@@ -399,8 +399,8 @@ test("arrow keys inside a control that uses them never move the lesson", async (
   });
   await page.goto(lesson);
   await goToStep(page, 4);
-  await page.getByRole("button", { name: "Show solution" }).click();
-  for (const control of [editor(page), page.getByRole("region", { name: "Solution" })]) {
+  await page.getByRole("tab", { name: "Solution" }).click();
+  for (const control of [editor(page), page.getByRole("tab", { name: "Solution" }), page.getByRole("tabpanel", { name: "Solution" })]) {
     await control.focus();
     for (const key of ["ArrowRight", "ArrowLeft", "ArrowLeft"]) await page.keyboard.press(key);
     await expect(stepTitle(page, "Write it yourself")).toBeVisible();
@@ -689,17 +689,17 @@ test("on a phone, a scene whose data still loads does not count as seen, and doe
   });
 });
 
-test("at 1280px, a line of 80 characters fits the editor and the solution", async ({ page }) => {
+test("at 1280px, a line of 80 characters fits the editor, and the whole of it shows in the solution", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const line = `x = "${"a".repeat(75)}"`;
   const exercise = `\`\`\`los:exercise\nid: sample-width\ntitle: Wide\nprompt: Do it.\nstarter: '${line}'\ntests: [{ name: works, code: assert x }]\nsolution: '${line}'\n\`\`\`\n`;
   await withVaultFiles(page, sample("sample-width", `## Wide\n\n${exercise}`), async () => {
     await page.goto("/lessons/sample-width");
-    await page.getByRole("button", { name: "Show solution" }).click();
-    const solution = page.getByRole("region", { name: "Solution" });
+    await page.getByRole("tab", { name: "Solution" }).click();
+    const solution = page.getByRole("tabpanel", { name: "Solution" });
     await expect(solution).toContainText(line);
     await expect(editor(page)).toContainText(line);
-    for (const box of [page.locator(".cm-scroller"), solution]) {
+    for (const box of [page.locator(".cm-scroller"), solution, solution.locator("pre")]) {
       expect(await box.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
     }
   });
@@ -760,6 +760,9 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
       for (const [index, id] of boards.entries()) {
         await goToStep(page, index + 1);
         const stages = Number((await page.getByText(/^Scene 1 of \d$/).textContent())?.slice(-1));
+        // On a phone the board's words may start behind the bar, and the first press would only bring them up.
+        await page.getByRole("region", { name: /^Board:/ }).evaluate((board) => { board.scrollIntoView({ block: "start" }); });
+        await expect(next(page)).not.toHaveText("See the board");
         for (let at = 1; at <= stages; at++) {
           await expect(stage(page, `${at} of ${stages}`)).toBeVisible();
           await expect.poll(title, `${id}, stage ${at}`).not.toBe("cut");
@@ -940,11 +943,11 @@ for (const width of [375, 1280]) {
         await goToStep(page, step);
         const isSkipped = (await databaseQuery("select from skipped_exercise")).length > 0;
         if (step === 5) await expect(page.getByRole("heading", { name: isSkipped ? "Lesson done" : "left" })).toBeVisible();
-        for (const fold of await page.locator("main summary").all()) await fold.click();
+        for (const fold of await page.locator("main summary:visible").all()) await fold.click();
         // Makes the lesson done, so that its last step shows that.
         if (step === 4) {
           await answerFixtureQuestions();
-          await page.getByRole("button", { name: "Show solution" }).click();
+          await page.getByRole("tab", { name: "Solution" }).click();
           await page.getByRole("button", { name: "Skip for now" }).click();
           await expect.poll(() => databaseQuery("select exercise_id from skipped_exercise")).toHaveLength(1);
         }
@@ -1172,6 +1175,31 @@ test("arrow keys on the zoomed drawing of the whole map move over it, and elsewh
   await expect(stage(page, "2 of 2")).toBeVisible();
   // The button went away with the map, and the focus went to the drawing.
   await expect(drawing).toBeFocused();
+});
+
+test("after going back, the steps seen before stay marked, unlike those behind", async ({ page }) => {
+  const id = "sample-going-back";
+  const steps = ["One", "Two", "Three", "Four"].map((title) => `## ${title}\n\nText.\n`).join("\n");
+  await withVaultFiles(page, sample(id, steps), async () => {
+    await page.goto(`/lessons/${id}`);
+    const looks = () => page.locator("nav[aria-label=Steps] [data-look]").evaluateAll((slabs) => slabs.map((slab) => slab.getAttribute("data-look")));
+    await next(page).click();
+    await next(page).click();
+    await expect(stepTitle(page, "Three")).toBeVisible();
+    await previous(page).click();
+    await expect(stepTitle(page, "Two")).toBeVisible();
+    expect(await looks()).toEqual(["past", "now", "seen", "ahead"]);
+    await page.waitForLoadState("networkidle");
+    await page.reload();
+    await expect(stepTitle(page, "Two")).toBeVisible();
+    expect(await looks()).toEqual(["past", "now", "seen", "ahead"]);
+    if (process.env["SHOTS"]) {
+      for (const [name, width, height] of [["wide", 1280, 800], ["phone", 375, 812]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.screenshot({ path: `${process.env["SHOTS"]}/seen-${name}.png` });
+      }
+    }
+  });
 });
 
 test("in the list of steps every number stays on one line", async ({ page }) => {

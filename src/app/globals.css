@@ -13,6 +13,13 @@
       transform: translateX(16px);
     }
   }
+  /* What stands at the edge of the screen waits there meanwhile, or the page would scroll sideways. */
+  --animate-stay-in: stay-in 180ms ease-out;
+  @keyframes stay-in {
+    from {
+      transform: translateX(-16px);
+    }
+  }
 }
 
 @layer base {
@@ -33,15 +40,23 @@
     --page: 80rem;
   }
 
+  .animate-step-in [data-gutter] {
+    animation: var(--animate-stay-in);
+  }
+
   /* The bar with Next stays at the bottom of a lesson. What gets the focus stops above it. */
   :root:has([data-bar]) {
     scroll-padding-bottom: 6rem;
+    /* How high it is, for what stops right above it. */
+    --bar: 4.5625rem;
   }
   :root:has([data-bar] [role="status"] > *) {
     scroll-padding-bottom: 12rem;
+    --bar: 9.125rem;
   }
   :root:has([data-bar] [role="status"] > * + *) {
     scroll-padding-bottom: 16rem;
+    --bar: 12.875rem;
   }
   /* The bar's own buttons always show, so the page need not move for them. */
   [data-bar] * {
@@ -80,5 +95,41 @@
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
+  }
+}
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+  :root {
+    font-size: 85%;
+  }
+  body {
+    font-size: 10.5pt;
+    line-height: 1.45;
+  }
+  h1 {
+    font-size: 20pt;
+  }
+  /* A heading stays with what comes after it, and a short piece on one page. */
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+  li,
+  blockquote,
+  pre,
+  tr {
+    break-inside: avoid;
+  }
+  p {
+    orphans: 3;
+    widows: 3;
+  }
+  /* Paper does not scroll. */
+  .prose pre code {
+    white-space: pre-wrap;
   }
 }

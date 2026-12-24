@@ -8,6 +8,7 @@ import { amounts, listOf } from "@/words";
 import { saveAnswer, type AnswerInput } from "../lessons/[id]/actions";
 import type { QuestionView } from "../lessons/[id]/lesson-view";
 import { openQuestion, QuestionCard, type QuestionState } from "../lessons/[id]/question-card";
+import { useDrafts } from "../parked/drafts";
 import { takeIn } from "./take-in";
 
 export interface ReviewLesson {
@@ -19,7 +20,7 @@ export interface ReviewLesson {
 }
 
 /** A question answered here stays to be read, but no longer counts once it is right. */
-export function ReviewList(props: { lessons: ReviewLesson[] }) {
+export function ReviewList(props: { lessons: ReviewLesson[]; hasParked: boolean }) {
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
   const [{ lessons, from }, setShown] = useState({ lessons: props.lessons, from: props.lessons });
   // Newer data comes when something the learner did just before was still being saved.
@@ -47,6 +48,15 @@ export function ReviewList(props: { lessons: ReviewLesson[] }) {
 
   const questionsLeft = lessons.flatMap((lesson) => lesson.questions).filter(({ id }) => results[id] !== "got-it").length;
   const left = amounts(lessons.flatMap(({ exercises }) => exercises).length, questionsLeft);
+  const hasKept = useDrafts().length > 0;
+  if (!lessons.length && (props.hasParked || hasKept)) {
+    return (
+      <div className="mx-auto max-w-[42rem]">
+        <h1>Review</h1>
+        <p className="text-muted mt-4 text-xl">No answers or exercises to go back to. {props.hasParked ? "Your parked questions are here." : "What you typed in and did not save is here."}</p>
+      </div>
+    );
+  }
   if (!lessons.length) {
     return (
       <>

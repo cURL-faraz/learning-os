@@ -23,6 +23,14 @@
   --color-loop: light-dark(#b45309, #f2b441);
   --color-monitor: light-dark(#2459c4, #6ea3fa);
 
+  /* Highlights: ink on the soft colour, and the line under it on that colour or the page. */
+  --color-key-idea-soft: light-dark(#ffe9a8, #54400c);
+  --color-key-idea: light-dark(#946200, #e3b341);
+  --color-example-soft: light-dark(#c6efdc, #10493c);
+  --color-example: light-dark(#0b7450, #4bc79c);
+  --color-confusing-soft: light-dark(#f7d3e6, #5c2145);
+  --color-confusing: light-dark(#a82a72, #f28ac4);
+
   /* Boards: ink on the surface colour, and soft fills under ink. src/boards/palette.ts holds the
      same values for board files; its test compares them. */
   --color-board-ink: light-dark(#1e1e1e, #e6ecf5);
@@ -40,4 +48,15 @@
   --color-piece-3-side: light-dark(#a487ea, #8a6bd6);
   --color-piece-4: light-dark(#bfeee0, #0d4a40);
   --color-piece-4-side: light-dark(#3fb598, #2a9a80);
+}
+
+/* On paper: black on white, whatever theme is on the screen. */
+@media print {
+  :root:root,
+  :root[data-theme] {
+    color-scheme: light;
+    --color-paper: #ffffff;
+    --color-ink: #000000;
+    --color-muted: #333333;
+  }
 }

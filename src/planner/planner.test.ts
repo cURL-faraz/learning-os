@@ -19,7 +19,7 @@ const roadmap = (specs: NodeSpec[], id = "r"): Roadmap => ({
 });
 const coming = { lesson: undefined };
 
-type Done = "done" | { step: number; at?: number; lastStep?: number; exercisesLeft?: number; questionsLeft?: number };
+type Done = "done" | { step: number; at?: number; lastStep?: number; exercisesLeft?: number; questionsLeft?: number; isAtStop?: boolean };
 function input(
   specs: NodeSpec[],
   lessons: Record<string, [timeBox: number, steps: number]>,
@@ -35,7 +35,7 @@ function input(
     ),
     progress: new Map(
       Object.entries(progress).map(([id, done]): [string, PlannedProgress] => {
-        const rest = { lastStep: (lessons[id]?.[1] ?? 1) - 1, exercisesLeft: 0, questionsLeft: 0 };
+        const rest = { lastStep: (lessons[id]?.[1] ?? 1) - 1, exercisesLeft: 0, questionsLeft: 0, isAtStop: false };
         if (done === "done") return [id, { ...rest, status: "done", step: 0, touchedAt: new Date(0) }];
         const { at = 0, ...place } = done;
         return [id, { ...rest, status: "started", touchedAt: new Date(at), ...place }];
@@ -160,6 +160,18 @@ test.each<[string, number, PlannerInput, object]>([
     25,
     input([{ id: "a" }], { a: [50, 10] }, { a: { step: 8, lastStep: 9, exercisesLeft: 1, questionsLeft: 1 } }),
     { reason: "Only 1 exercise and 1 question are left to do." },
+  ],
+  [
+    "a stop mark after the only exercise that is left",
+    25,
+    input([{ id: "a" }], { a: [50, 10] }, { a: { step: 9, lastStep: 9, exercisesLeft: 1, isAtStop: true } }),
+    { steps: { from: 10, to: 10, total: 10 }, reason: "You stopped at step 10, and 1 exercise is left to do." },
+  ],
+  [
+    "a stop mark, and steps that were not seen yet",
+    25,
+    input([{ id: "a" }], { a: [50, 10] }, { a: { step: 6, isAtStop: true } }),
+    { steps: { from: 7, to: 10, total: 10 }, reason: "You stopped at step 7." },
   ],
 ])("%s", (_, minutes, from, expected) => {
   const session = planSession(minutes, from);

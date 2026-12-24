@@ -5,13 +5,15 @@ import "server-only";
 export {
   getBoard,
   getContentStatus,
+  getLatestVault,
   getLesson,
   getRoadmap,
   getRoadmaps,
+  getVaultNotes,
   refreshContent,
   type ContentStatus,
 } from "./store";
-export { receivePush } from "./webhook";
+export { receivePush, type ForeignPush } from "./webhook";
 export type { Board } from "./vault";
 
 // Checking content, for the check command and tests.
@@ -23,6 +25,10 @@ export { folderSource } from "./folder-source";
 export { githubSource } from "./github-source";
 export { maxKilobytes, type ContentSource, type Snapshot } from "./snapshot";
 export { ContentError, ContentSourceError, type Problem } from "./problems";
+
+// Markdown that did not come from the vault.
+export { readForeignMarkdown, type ForeignMarkdown } from "./foreign-markdown";
+export { codeBlock, escapeMarkdown, quoteBlock, rewriteMarkdown } from "./write-markdown";
 
 // The shape of content. Quizzes and scenes share these schemas.
 export {

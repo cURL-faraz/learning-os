@@ -29,6 +29,48 @@
       "when": 1798063068730,
       "tag": "0003_skipped_exercise",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798114145343,
+      "tag": "0004_attempt_code",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798118587119,
+      "tag": "0005_mark",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798120909358,
+      "tag": "0006_parked_question",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798123071486,
+      "tag": "0007_own_notes",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798131852657,
+      "tag": "0008_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798138066686,
+      "tag": "0009_furthest_step",
+      "breakpoints": true
     }
   ]
 }

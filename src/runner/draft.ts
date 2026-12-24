@@ -11,25 +11,29 @@ interface Exercise {
 /** Far more than an exercise needs, so one paste cannot fill the storage. */
 const DRAFT_LIMIT = 100_000;
 
-const draftSchema = z.object({ starter: z.string(), code: z.string() });
+const replacedSchema = z.object({ code: z.string(), by: z.enum(["reset", "attempt", "new starter"]) });
+const draftSchema = z.object({ starter: z.string(), code: z.string(), replaced: z.optional(replacedSchema) });
+
+/** The learner's code that something else took the place of. It is kept until they write again. */
+export type Replaced = z.infer<typeof replacedSchema>;
 
 const keyOf = ({ id }: Exercise) => `exercise-draft:${id}`;
 
 interface Draft {
   /** What the editor should show. */
   code: string;
-  /** The learner's code from before the starter changed. It stays stored until they write again. */
-  earlier: string | null;
+  replaced: Replaced | null;
 }
 
 export function readDraft(exercise: Exercise): Draft {
   const { starter } = exercise;
   try {
     const { data } = draftSchema.safeParse(JSON.parse(localStorage.getItem(keyOf(exercise)) ?? "null"));
-    if (data?.starter === starter) return { code: data.code, earlier: null };
-    return { code: starter, earlier: data && data.code !== starter ? data.code : null };
+    if (data?.starter === starter) return { code: data.code, replaced: data.replaced ?? null };
+    const theirs = data?.replaced?.code ?? data?.code ?? starter;
+    return { code: starter, replaced: theirs === starter ? null : { code: theirs, by: "new starter" } };
   } catch {
-    return { code: starter, earlier: null };
+    return { code: starter, replaced: null };
   }
 }
 
@@ -52,14 +56,16 @@ export function saveHints(exercise: Exercise, opened: number) {
   }
 }
 
-/** Says whether the code will survive a reload. */
-export function saveDraft(exercise: Exercise, code: string): boolean {
+/** Says whether the code, and what it replaced, will survive a reload. */
+export function saveDraft(exercise: Exercise, code: string, replaced: Replaced | null = null): boolean {
   const { starter } = exercise;
   if (code.length > DRAFT_LIMIT) return false;
   try {
-    if (code === starter) localStorage.removeItem(keyOf(exercise));
-    else localStorage.setItem(keyOf(exercise), JSON.stringify({ starter, code }));
-    return true;
+    const canKeep = replaced === null || replaced.code.length <= DRAFT_LIMIT;
+    const kept = canKeep && replaced ? { replaced } : {};
+    if (code === starter && !kept.replaced) localStorage.removeItem(keyOf(exercise));
+    else localStorage.setItem(keyOf(exercise), JSON.stringify({ starter, code, ...kept }));
+    return canKeep;
   } catch {
     return false;
   }

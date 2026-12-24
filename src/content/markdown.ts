@@ -14,16 +14,17 @@ export interface Markdown {
 const obsidianLink = /!?\[\[[^[\]\n]+\]\]/g;
 /** Inline code up to this length fits one line on a phone, also in a list. */
 const shortCode = 24;
-const htmlTag = /<(?:\/?[a-z][^<>]*>|!--)/i;
+export const htmlTag = /<(?:\/?[a-z][^<>]*>|!--)/i;
 
 /**
  * The parser never lets raw HTML through (`html: false` shows it as text), and a link that does not
  * go to http, https or a mail address is an error, so the output needs no sanitiser.
  */
-export function readMarkdown(text: string, problems: FileProblems): Markdown {
+export function readMarkdown(text: string, problems: FileProblems, { hasLinks = true } = {}): Markdown {
   const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
   // A line of dashes under text is a divider, not a second way to write a step title.
   markdown.disable("lheading");
+  if (!hasLinks) markdown.disable(["link", "image", "autolink", "reference"]);
   // Every address is let through here and judged in `inspectInline`, where its line is known.
   markdown.validateLink = () => true;
 
@@ -137,6 +138,24 @@ export function readMarkdown(text: string, problems: FileProblems): Markdown {
     render: (part) => markdown.renderer.render(part, markdown.options, {}),
     renderInline: (children) => markdown.renderer.renderInline(children, markdown.options, {}),
   };
+}
+
+/** Puts the headings under one of the level `above`, without a gap: the first is one level below it. */
+export function nestHeadings(tokens: Token[], above: number) {
+  /** The levels as they were written, of the headings that the next one may stand under. */
+  let open: number[] = [];
+  let tag = "";
+  tokens.forEach((token, index) => {
+    if (token.type === "heading_open") {
+      const level = Number(token.tag.slice(1));
+      open = [...open.filter((other) => other < level), level];
+      // One without words is no heading for a screen reader.
+      tag = tokens[index + 1]?.content ? `h${Math.min(above + open.length, 6)}` : "p";
+      if (tag === "p") open.pop();
+      token.tag = tag;
+    }
+    if (token.type === "heading_close") token.tag = tag;
+  });
 }
 
 /** What a reader sees, without markup. */

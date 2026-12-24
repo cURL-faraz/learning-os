@@ -1,42 +1,65 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BoardViewer, nextLabel, unknownMoves, type BoardControls, type BoardMoves } from "@/boards";
+import type { Mark } from "@/marks";
+import type { OwnNotes } from "@/notes";
+import type { ParkedQuestion } from "@/questions";
 import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
 import { count } from "@/words";
-import { saveAttempt, saveSkip, saveSolutionOpened } from "./actions";
+import { OwnNotesField } from "../../notes/own-notes-field";
+import { useOwnNotes } from "../../notes/use-own-notes";
+import { saveAttempt, saveSkip, saveSolutionOpened, showAttempts } from "./actions";
 import { LessonEnd } from "./lesson-end";
 import type { LessonView, PartView } from "./lesson-view";
-import { Prose } from "./prose";
+import { entriesOf } from "./marks/entries";
+import { MarkIcon } from "./marks/looks";
+import { MarkList, MarkListButton, MarkMap } from "./marks/mark-map";
+import { MarkMenu } from "./marks/mark-menu";
+import { MarkNews } from "./marks/mark-news";
+import { MarkedText } from "./marks/marked-text";
+import { useMarks } from "./marks/use-marks";
+import { ParkedBox } from "./parked/parked-box";
+import { StepQuestions } from "./parked/step-questions";
+import { useParked } from "./parked/use-parked";
 import { openQuestion, QuestionCard, type QuestionState } from "./question-card";
 import { isPageOutdated, type Standing } from "./standing";
 import { StepContent } from "./step-content";
 import { StepRail } from "./step-rail";
+import { Theory } from "./theory";
 import { usePlace } from "./use-place";
 import { useVisual } from "./use-visual";
 
 interface Props {
   lesson: LessonView;
   initial: number;
+  /** The furthest step that was seen before. */
+  furthest: number;
+  marks: Mark[];
+  parkedQuestions: ParkedQuestion[];
+  ownNotes: OwnNotes;
+  /** Who can be asked, or null when questions are only parked. */
+  askName: string | null;
   sessionEnd: number | null;
   visitUntil: number | null;
   standing: Standing;
 }
 
-/** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map; a board's stages move with the lesson. */
-const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls], pre";
+/** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map. The menu for marks only covers the lesson. A board's stages move with the lesson. */
+const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [role=tabpanel], [data-scrolls], pre, [popover]";
 const quiet =
   "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
 
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, sessionEnd, visitUntil, standing: known }] = useState(props);
+  const [{ lesson, initial, furthest, sessionEnd, visitUntil, standing: known, marks: savedMarks, parkedQuestions, askName }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
-  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, visitUntil, standing: known });
+  const place = usePlace({ lessonId: lesson.id, titles, step: initial, furthest, sessionEnd, visitUntil, standing: known });
   const { step, isSeen, moves, isLast, standing, goTo, goOn, goBack } = place;
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
 
@@ -54,6 +77,14 @@ export function LessonPlayer(props: Props) {
     top.current?.scrollIntoView({ block: "start" });
     start.current?.focus({ preventScroll: true });
   }, [moves]);
+  // After the effect above: going to a mark ends at the mark, not at the top of its step.
+  const marks = useMarks({ lessonId: lesson.id, steps, initial: savedMarks, place, isVisit: visitUntil !== null });
+  const parked = useParked({ lesson, initial: parkedQuestions, place, marks });
+  const entries = entriesOf(marks, parked);
+  const notes = useOwnNotes(lesson.id, props.ownNotes);
+  const { beforeOpenAgain } = place;
+  const { save: saveNotes } = notes;
+  useEffect(() => beforeOpenAgain(saveNotes), [beforeOpenAgain, saveNotes]);
 
   // Runs while Next, which is about to go, still has the focus. That would otherwise be lost.
   const keepFocus = useCallback(
@@ -104,10 +135,10 @@ export function LessonPlayer(props: Props) {
   const { id: lessonId } = lesson;
   const { isVisit } = place;
 
-  const showPart = (part: PartView) => {
+  const showPart = (part: PartView, index: number) => {
     switch (part.kind) {
       case "text":
-        return <Prose html={part.html} />;
+        return <MarkedText blocks={marks.text.core[index] ?? []} marks={marks} parked={parked} />;
       case "board":
         return part.result.ok ? (
           <div ref={visual.watch} className="scroll-mt-4">
@@ -143,6 +174,18 @@ export function LessonPlayer(props: Props) {
               if (attempt.passed) setDoneHere((all) => ({ ...all, [exercise.id]: "passed" }));
               place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, isVisit, ...attempt }));
             }}
+            loadAttempts={async () => {
+              const list = await showAttempts({ lessonId, exerciseId: exercise.id });
+              if (!list) place.noteChange();
+              return list;
+            }}
+            theory={<Theory steps={steps.slice(0, step)} onPick={goTo} />}
+            notes={
+              <div className="grid grid-cols-1 gap-3">
+                <OwnNotesField notes={notes} />
+                <Link href={`/notes/${lessonId}`} className="hover:text-focus inline-flex min-h-11 items-center underline underline-offset-4">See the cheat sheet</Link>
+              </div>
+            }
             onSolutionOpened={() => { place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id, isVisit })); }}
             onSkip={() => {
               setDoneHere((all) => ({ ...all, [exercise.id]: "skipped" }));
@@ -171,19 +214,21 @@ export function LessonPlayer(props: Props) {
     // At least as high as the screen below its scroll margin, and with nothing under the bar: so Next is
     // always at the bottom of the screen, however short the step.
     // On a wide screen it starts higher than other pages, so that a board there shows with its words as the lesson opens.
-    <div ref={top} data-wide className="-mb-10 lg:-mt-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
+    <div ref={top} data-wide className="relative -mb-10 lg:-mt-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 sm:mb-10">
         <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{lesson.title}</h1>
-        {isSeen && <StepRail titles={titles} step={step} isDone={standing.isDone} onPick={goTo} />}
+        {isSeen && <StepRail titles={titles} step={step} furthest={place.furthest} onPick={goTo} />}
+        {isSeen && <MarkListButton marks={marks} entries={entries} />}
+        {isSeen && <MarkList marks={marks} entries={entries} />}
         {!moves && (
-          <p className="text-muted w-full">
+          <p className="text-muted order-1 w-full">
             About {count(lesson.timeBox, "minute")} in all. Your place is saved as you go.
           </p>
         )}
       </div>
 
       {isSeen ? (
-        <StepContent key={step} step={current} heading={start} showPart={showPart} hasMoved={moves > 0} />
+        <StepContent key={step} step={current} heading={start} showPart={showPart} hood={<MarkedText blocks={marks.text.underTheHood} marks={marks} parked={parked} />} hasMoved={moves > 0} />
       ) : (
         <div className="mx-auto max-w-[42rem]">
           <h2 ref={start} tabIndex={-1} className="text-3xl font-semibold tracking-tight outline-none">This session ends here.</h2>
@@ -197,6 +242,8 @@ export function LessonPlayer(props: Props) {
         </div>
       )}
 
+      {isSeen && <StepQuestions parked={parked} />}
+
       {isLast && isSeen && (
         <div ref={end} tabIndex={-1} aria-live="polite" className="mx-auto mt-12 max-w-[42rem] outline-none">
           {!isEndGone && <LessonEnd lesson={lesson} standing={standing} onPick={goTo} />}
@@ -205,14 +252,33 @@ export function LessonPlayer(props: Props) {
 
       <div className="min-h-10 grow" />
       <div data-bar className="bg-paper sticky bottom-0">
+        <MarkNews marks={marks} parked={parked} />
         <Messages place={place} isEndGone={isEndGone} />
         {isSeen && (
           <div className="border-line flex justify-between gap-3 border-t py-3">
             <button type="button" aria-disabled={step === 0 && !boardMoves.canGoBack} onClick={onPrevious} className={quiet}>Previous</button>
+            <button
+              type="button"
+              title="Park a question (P)"
+              aria-label="Park a question"
+              aria-keyshortcuts="p"
+              // Keeps what is selected: the question is about that.
+              onMouseDown={(event) => { event.preventDefault(); }}
+              onClick={({ currentTarget }) => { parked.openHere(currentTarget); }}
+              className="hover:text-focus flex min-h-12 min-w-12 cursor-pointer items-center justify-center gap-2 rounded-lg px-3 transition-colors"
+            >
+              <MarkIcon look="question" />
+              <span className="max-sm:hidden">Park a question</span>
+            </button>
+            {/* Else the button before it would stand where Next was a moment ago. */}
+            {!hasNext && <span className="min-w-28" />}
             {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>{nextText}</PrimaryButton>}
           </div>
         )}
       </div>
+      {isSeen && <MarkMap entries={entries} titles={titles} step={step} />}
+      <MarkMenu marks={marks} parked={parked} />
+      <ParkedBox parked={parked} askName={askName} />
     </div>
   );
 }

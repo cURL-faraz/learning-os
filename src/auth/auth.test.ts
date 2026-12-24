@@ -261,17 +261,21 @@ test("a database failure during login is logged without personal details or toke
 
 test("logging out ends the login session", async () => {
   await logInAs({ id: Number(LEARNER_GITHUB_ID) });
-  const { logOut, requireLearner } = await import("./index");
+  const { hasJustLoggedOut, logOut, requireLearner } = await import("./index");
+  expect(await hasJustLoggedOut()).toBe(false);
   expect(await redirectOf(logOut())).toBe("/login");
+  // The login page then forgets what this browser kept, which it must not do when a login only ran out.
+  expect(await hasJustLoggedOut()).toBe(true);
   expect((await rows()).loginSessions).toEqual([]);
   expect(await redirectOf(requireLearner())).toBe("/login");
 });
 
 test("when the login session cannot be deleted, logging out fails and can be tried again", async () => {
   await logInAs({ id: Number(LEARNER_GITHUB_ID) });
-  const { logOut, requireLearner } = await import("./index");
+  const { hasJustLoggedOut, logOut, requireLearner } = await import("./index");
   const repair = await breakDatabase("delete", "login_session");
   await expect(logOut()).rejects.toThrow("Failed query");
+  expect(await hasJustLoggedOut()).toBe(false);
   expect(hasLoginCookie()).toBe(true);
   await repair();
   expect(await redirectOf(logOut())).toBe("/login");

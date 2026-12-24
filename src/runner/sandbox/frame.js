@@ -7,7 +7,7 @@ const LINE_LIMIT = 64 * 1024;
 const LINES_LIMIT = 2_000;
 
 /** @typedef {Record<"loader" | "runtime" | "wasm" | "library", ArrayBuffer>} Files */
-/** @typedef {{ kind: "stop" } | { kind: "run", code: string, tests: string[], timeLimitMs: number }} ToFrame */
+/** @typedef {{ kind: "stop" } | { kind: "run", timeLimitMs: number, run: unknown }} ToFrame `run` is for the worker */
 
 addEventListener("message", (/** @type {MessageEvent<Files>} */ { source, data, ports }) => {
   const [port] = ports;
@@ -74,7 +74,7 @@ async function open(port, files) {
       isRunning = true;
       startedAt = performance.now();
       timer = setTimeout(() => { end("time-limit"); }, data.timeLimitMs);
-      current.postMessage({ code: data.code, tests: data.tests });
+      current.postMessage(data.run);
     };
     current.postMessage(start);
   }

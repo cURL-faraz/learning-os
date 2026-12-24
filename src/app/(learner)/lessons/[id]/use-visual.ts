@@ -4,7 +4,7 @@ import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import type { BoardControls, BoardPage } from "@/boards";
 
 /** Where the bar with Previous and Next begins. */
-const barTop = () => document.querySelector("[data-bar]")?.getBoundingClientRect().top ?? window.innerHeight;
+export const barTop = () => document.querySelector("[data-bar]")?.getBoundingClientRect().top ?? window.innerHeight;
 
 /** Whether at least half of it shows, or half a screen of something larger. */
 function isInView(element: HTMLElement): boolean {

@@ -1,5 +1,5 @@
 import "server-only";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { getAuth, ownsAllowedAccount } from "./better-auth";
@@ -16,6 +16,13 @@ export const getLearner = cache(async (): Promise<Learner | null> => {
   if (!login || !(await ownsAllowedAccount(login.user.id))) return null;
   return { id: login.user.id, name: login.user.name };
 });
+
+export const LOGGED_OUT_COOKIE = "logged-out";
+
+/** The learner logged out a moment ago. False when their login only ran out, or when the log out failed. */
+export async function hasJustLoggedOut(): Promise<boolean> {
+  return (await cookies()).get(LOGGED_OUT_COOKIE) !== undefined && !(await getLearner());
+}
 
 /** First line of every page, layout and server action: anyone else goes to the login page. */
 export async function requireLearner(): Promise<Learner> {

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
@@ -97,6 +98,8 @@ export const lessonProgress = pgTable(
     lessonId: text("lesson_id").notNull(),
     /** Titles of the steps up to and including the current one. They find the place after an edit. */
     trail: text("trail").array().notNull(),
+    /** The same up to the furthest step that was seen, which going back does not change. Null when the lesson was last open before this was kept. */
+    furthestTrail: text("furthest_trail").array(),
     startedAt: moment("started_at").notNull().defaultNow(),
     touchedAt: moment("touched_at").notNull().defaultNow(),
     /** The trail when the last step was reached. Steps added after it still have to be seen. */
@@ -115,6 +118,10 @@ export const exerciseAttempt = pgTable(
     exerciseId: text("exercise_id").notNull(),
     passed: boolean("passed").notNull(),
     durationMs: integer("duration_ms").notNull(),
+    /** Null when it was too long, and for attempts from before code was saved, which have no results either. */
+    code: text("code"),
+    /** The attempts module owns its shape. */
+    results: jsonb("results").$type<unknown>(),
     attemptedAt: moment("attempted_at").notNull().defaultNow(),
   },
   (table) => [index("exercise_attempt_exercise_idx").on(table.learnerId, table.exerciseId)],
@@ -171,3 +178,110 @@ export const learnerChoice = pgTable("learner_choice", {
   minutesDay: date("minutes_day", { mode: "string" }),
   depth: text("depth", { enum: ["job-ready", "deep"] }),
 });
+
+/**
+ * What the learner put on a lesson's text. It finds its place by quote (ADR 10), so the title and the
+ * texts are as they were when it was made. The marks module owns it. A new kind needs no migration.
+ */
+export const mark = pgTable(
+  "mark",
+  {
+    /** Made by the page. */
+    id: uuid("id").primaryKey(),
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    kind: text("kind", { enum: ["highlight", "stop"] }).notNull(),
+    /** Only a highlight has one. */
+    meaning: text("meaning", { enum: ["key-idea", "example", "confusing"] }),
+    stepTitle: text("step_title").notNull(),
+    quote: text("quote").notNull(),
+    before: text("before").notNull(),
+    after: text("after").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("mark_lesson_idx").on(table.learnerId, table.lessonId),
+    uniqueIndex("mark_one_stop_idx").on(table.learnerId, table.lessonId).where(sql`${table.kind} = 'stop'`),
+  ],
+);
+
+/**
+ * A question the learner parked while reading. Like a mark it finds its place by quote (ADR 10); one
+ * about a whole step has no quote. The questions module owns it.
+ */
+export const parkedQuestion = pgTable(
+  "parked_question",
+  {
+    /** Made by the page. */
+    id: uuid("id").primaryKey(),
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    /** The short code by which an answer from outside names it. */
+    ref: text("ref").notNull(),
+    stepTitle: text("step_title").notNull(),
+    quote: text("quote").notNull(),
+    before: text("before").notNull(),
+    after: text("after").notNull(),
+    question: text("question").notNull(),
+    /** In the learner's own words. */
+    ownAnswer: text("own_answer"),
+    /** From the answer provider, as Markdown. Checked, but still only data (ADR 11). */
+    answer: text("answer"),
+    /** Titles, or https links. */
+    sources: jsonb("sources").$type<string[]>(),
+    answeredAt: moment("answered_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("parked_question_lesson_idx").on(table.learnerId, table.lessonId),
+    uniqueIndex("parked_question_ref_idx").on(table.ref),
+  ],
+);
+
+/**
+ * What the app knows of its files in the two private repositories (ADR 11), so that it asks GitHub only
+ * when something may differ. The sync module owns both tables. Deleting their rows loses nothing: the
+ * files are compared with the repository again.
+ */
+export const syncState = pgTable(
+  "sync_state",
+  {
+    learnerId: learnerId(),
+    kind: text("kind", { enum: ["notes", "due", "answers"] }).notNull(),
+    repository: text("repository").notNull(),
+    /** By path: the hash of a file that was written or what it says, or what became of one that was read. The sync module checks it. */
+    files: jsonb("files").$type<unknown>(),
+    /** The last time everything was as it should be. Null: look again at the next chance. */
+    checkedAt: moment("checked_at"),
+    /** The last commit the app made. */
+    writtenAt: moment("written_at"),
+    /** In plain words. Null after a try that worked. */
+    failure: text("failure"),
+    /** After a failure: not before this moment. */
+    retryAt: moment("retry_at"),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.kind, table.repository] })],
+);
+
+/** Only one server instance syncs at a time. What others ask meanwhile is remembered here. */
+export const syncRun = pgTable("sync_run", {
+  learnerId: learnerId().primaryKey(),
+  askedAt: moment("asked_at").notNull(),
+  holder: uuid("holder"),
+  /** A holder that ended early is not waited for longer than this. */
+  heldUntil: moment("held_until"),
+});
+
+/** What the learner wrote on a lesson's cheat sheet, as Markdown. The notes module owns it. */
+export const ownNotes = pgTable(
+  "own_notes",
+  {
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    text: text("text").notNull(),
+    /** Goes up with each save. A page names the one it started from, so that it never overwrites a later one. */
+    version: integer("version").notNull(),
+    savedAt: moment("saved_at").notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.lessonId] })],
+);

@@ -190,6 +190,8 @@ learnerTest("the draft survives a reload, and a reset can be taken back", async 
   await page.getByRole("button", { name: "Reset to starter" }).click();
   await page.reload();
   await expect(editor(page)).toContainText("return boxes");
+  await page.getByRole("button", { name: "Bring my code back" }).click();
+  await expect(editor(page)).toContainText("return items // size");
 });
 
 learnerTest("a changed starter is shown, and the earlier code can be brought back", async ({ page }) => {
@@ -251,10 +253,10 @@ learnerTest("everything works when the browser refuses storage", async ({ page }
 
 learnerTest("the solution can be opened at any time and is reported once", async ({ page }) => {
   await page.goto(url);
-  await page.getByRole("button", { name: "Show solution" }).click();
-  await expect(page.getByRole("region", { name: "Solution" })).toContainText("return items // size");
-  await page.getByRole("button", { name: "Hide solution" }).click();
-  await page.getByRole("button", { name: "Show solution" }).click();
+  await page.getByRole("tab", { name: "Solution" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Solution" })).toContainText("return items // size");
+  await page.getByRole("tab", { name: "Description" }).click();
+  await page.getByRole("tab", { name: "Solution" }).click();
   await expect(events(page)).toHaveText(["solution opened"]);
 });
 
@@ -402,12 +404,12 @@ learnerTest("the panel fits 375px and passes axe in both themes, before and afte
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.goto(url);
-    await page.getByRole("button", { name: "Show solution" }).click();
+    await page.getByRole("tab", { name: "Solution" }).click();
     await runCode(page, `print("a long line " * 30)\n${"x = 1  # a long line of code ".repeat(8)}\n`);
     await expect(outcome(page)).toContainText("Fix this one first");
     await page.getByText("Python’s full message").click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-    const small = await page.locator("main button, main summary").evaluateAll((elements) =>
+    const small = await page.locator("main button:visible, main summary:visible").evaluateAll((elements) =>
       elements.filter((element) => element.getBoundingClientRect().height < 44).map((element) => element.textContent),
     );
     expect(small).toEqual([]);

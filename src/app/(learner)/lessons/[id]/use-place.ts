@@ -10,6 +10,8 @@ interface Start {
   lessonId: string;
   titles: string[];
   step: number;
+  /** The furthest step that was seen before, on any device. */
+  furthest: number;
   /** The last step of a part session, or null when the session is the rest of the lesson. */
   sessionEnd: number | null;
   /**
@@ -24,12 +26,14 @@ interface Start {
 type Save = () => Promise<Standing | null>;
 
 /** Where the learner is in an open lesson. Saves every move, and keeps what the server says is left. */
-export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUntil, standing: known }: Start) {
+export function usePlace({ lessonId, titles, step: initial, furthest: known, sessionEnd, visitUntil, standing: knownStanding }: Start) {
   // After the last step of a part session, the place is the next step, which is not shown yet.
   // `moves` counts, so that going to the step already shown is a move too.
   const [{ step, isSeen, moves, isVisit }, setPlace] = useState({ step: initial, isSeen: true, moves: 0, isVisit: visitUntil !== null });
+  /** The last step shown so far, as far as this page knows. Going back does not lower it. */
+  const [furthest, setFurthest] = useState(Math.max(initial, known));
   const [isPart, setPart] = useState(sessionEnd !== null);
-  const [standing, setStanding] = useState(known);
+  const [standing, setStanding] = useState(knownStanding);
   const [hasChanged, setChanged] = useState(false);
   /** How the last save of a place went. */
   const [lastSave, setLastSave] = useState<{ step: number; isSeen: boolean; isSaved: boolean } | null>(null);
@@ -42,6 +46,7 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
 
   const move = (next: number, isSeen: boolean) => {
     setPlace({ step: next, isSeen, moves: moves + 1, isVisit: isVisit && next < (visitUntil ?? 0) });
+    if (isSeen) setFurthest(Math.max(furthest, next));
   };
   const goTo = (next: number) => { move(next, true); };
   const goOn = () => {
@@ -120,6 +125,8 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
 
   /** Saves an attempt, a skip or an opened solution. */
   const saveWork = (save: Save) => { void send(save, true); };
+  /** Makes leaving the lesson wait for something that is on its way. */
+  const waitFor = (sent: Promise<unknown>) => { saving.current = Promise.allSettled([saving.current, sent]); };
   /** Saves an answer, which can be the last thing that was left. The question itself says when that fails. */
   const answerQuestion = async (answer: AnswerInput): Promise<Feedback | null> => {
     const sent = saveAnswer({ ...answer, isVisit });
@@ -142,13 +149,25 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
     setTrying(false);
     return place.isSaved && unsavedWork.current.length === 0;
   };
+  /** Each saves what one part of the page keeps itself, and gives false when that fails. */
+  const saveRest = useRef(new Set<() => Promise<boolean>>());
+  /** Gives the way to stop it. */
+  const beforeOpenAgain = useCallback((save: () => Promise<boolean>) => {
+    const all = saveRest.current;
+    all.add(save);
+    return () => { all.delete(save); };
+  }, []);
+  /** Reads the lesson anew, but only when nothing gets lost by it. */
   const openAgain = async () => {
-    if (await tryAgain()) window.location.reload();
+    if (!(await tryAgain())) return;
+    const saved = await Promise.all([...saveRest.current].map((save) => save()));
+    if (saved.every(Boolean)) window.location.reload();
   };
 
   return {
     step,
     isSeen,
+    furthest: standing.isDone || standing.isEndSeen ? titles.length - 1 : furthest,
     moves,
     isVisit,
     isLast,
@@ -161,11 +180,13 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
     isTrying,
     tryAgain,
     openAgain,
+    beforeOpenAgain,
     goTo,
     goOn,
     goBack,
     keepGoing,
     saveWork,
+    waitFor,
     answerQuestion,
   };
 }
