@@ -21,7 +21,7 @@ export function HandoffNote({ handoff, name }: { handoff: Handoff; name: string 
     navigator.clipboard.writeText(handoff.text).then(() => { setCopied(true); }, () => { setCopied(false); });
   };
   return (
-    <div className="border-line grid gap-3 border-t pt-3">
+    <div className="border-line grid grid-cols-1 gap-3 border-t pt-3">
       <p>
         <strong className="font-semibold">Not sent yet.</strong> {name} opens with your question typed in. Press Send there yourself.
       </p>

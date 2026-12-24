@@ -79,6 +79,8 @@ test("p parks a question about the selected text, and the learner is where they 
   await expect(page.locator("[data-from]", { hasText: "A better habit" }).locator("[data-questions]")).toBeVisible();
   await page.getByRole("navigation", { name: "Marks" }).getByRole("button", { name: "Question, step 1: Stop, or keep on?" }).click();
   await expect(box(page)).toContainText("Stop, or keep on?");
+  await press(page, "Close");
+  await asked(page).click();
   await press(page, "Mark this paragraph");
   await expect(box(page).getByRole("button", { name: "I stopped here" })).toBeVisible();
 });
@@ -153,26 +155,32 @@ test("when saving fails the words stay, and leaving the lesson still saves them"
   await expect.poll(saved).toMatchObject([{ question: long }, { question: "Typed and not parked" }]);
 });
 
-test("a changed lesson opens again only after the question in the field is saved", async ({ page }) => {
-  await open(page);
-  await page.keyboard.press("p");
-  await page.keyboard.type("Not parked yet");
-  // As if the lesson was edited: the server no longer knows the exercise.
-  await page.keyboard.press("Escape");
-  const file = "Lessons/short-lived/lesson.md";
-  const text = (end: string) => `---\nid: short-lived\ntitle: Short\nsummary: s\ntimeBox: 5\ndifficulty: 1\noutcome: o\nsources: []\n---\n\n## One\n\nFirst words of it.\n\n\`\`\`los:question\nid: ${end}\nkind: single\nprompt: Which one?\noptions: [a, b]\nanswer: a\nexplanation: Because.\n\`\`\`\n`;
-  await withVaultFiles(page, { [file]: text("old") }, async () => {
-    await open(page, "/lessons/short-lived");
-    await withVaultFiles(await page.context().newPage(), { [file]: text("new") }, async () => {
-      await page.getByLabel("a", { exact: true }).check();
-      await page.getByRole("button", { name: "Check" }).click();
-      await expect(page.getByText("This lesson has changed.")).toBeVisible();
-      await page.locator("main h2").first().click();
+test("a changed lesson opens again only after the question in the field is saved", async ({ page, context }) => {
+  test.slow();
+  const other = await context.newPage();
+  const file = (steps: string) => ({
+    "Lessons/sample-parked/lesson.md": `---\nid: sample-parked\ntitle: A sample\nsummary: S\ntimeBox: 5\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n${steps}`,
+  });
+  const steps = "## First\n\nSome words to keep.\n\n## Last\n\nMore words.\n";
+  await withVaultFiles(other, file(steps), async () => {
+    await open(page, "/lessons/sample-parked");
+    await withVaultFiles(other, file(steps.replace("## Last", "## Renamed")), async () => {
+      const again = page.getByRole("button", { name: "Open it again" });
+      await page.getByRole("button", { name: "Next step" }).click();
+      await expect(again).toBeVisible();
       await page.keyboard.press("p");
       await page.keyboard.type("Still in the field");
-      await page.getByRole("button", { name: "Open it again" }).click();
-      await expect(page.getByText("This lesson has changed.")).toBeHidden();
-      await expect(page.getByRole("region", { name: "Questions about this step" })).toContainText("Still in the field");
+      // Blocked: the page stays, with the words in the field.
+      await page.route("**/lessons/**", (route) => (route.request().postData()?.includes("Still in the field") ? route.abort() : route.fallback()));
+      await again.click();
+      await expect(box(page).getByRole("alert")).toContainText("Your words are still here.");
+      await expect(field(page)).toHaveValue("Still in the field");
+      await page.unroute("**/lessons/**");
+      await again.click();
+      await expect(again).toBeHidden();
+      expect(await saved()).toMatchObject([{ question: "Still in the field", step_title: "Last" }]);
+      // Its step has another name now, so it is listed as changed, and nothing is guessed.
+      await expect(page.getByRole("navigation", { name: "Marks" }).getByRole("button", { name: "Question, its text has changed: Still in the field" })).toBeVisible();
     });
   });
 });
@@ -275,7 +283,9 @@ test("on Review an open question is edited, answered in own words and removed", 
   await open(page);
   await park(page, "Every line looks new", "Frist one");
   await park(page, "read the whole", "Second one");
-  await page.getByRole("link", { name: "Review" }).click();
+  await page.getByRole("link", { name: "Today" }).click();
+  await expect(page.getByText("2 parked questions")).toBeVisible();
+  await page.getByRole("link", { name: "Go to Review" }).click();
   const cards = page.getByRole("article");
   await expect(cards).toHaveCount(2);
   const [first, second] = [cards.nth(0), cards.nth(1)];

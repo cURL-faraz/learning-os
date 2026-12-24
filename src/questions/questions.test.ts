@@ -5,7 +5,7 @@ import { getDb, learner } from "@/db";
 import { quoteAt } from "@/text";
 import { stubEnv } from "../../tests/support/env";
 import {
-  answerInOwnWords, getAllQuestions, getQuestions, parkQuestion, removeQuestion, rewordQuestion, takeAnswer, type QuestionInput,
+  answerInOwnWords, countQuestions, getAllQuestions, getQuestions, parkQuestion, removeQuestion, rewordQuestion, takeAnswer, type QuestionInput,
 } from "./index";
 
 let me = "";
@@ -83,7 +83,9 @@ test("an open question can be reworded and removed, an answered one cannot", asy
   await removeQuestion(stranger, first.id);
   expect(await removeQuestion(me, second.id)).toBe(true);
   expect(await removeQuestion(me, second.id)).toBe(true);
+  expect(await countQuestions(me)).toEqual({ open: 1, answered: 0 });
   expect(await answerInOwnWords(me, first.id, "Like\n<b>this</b>")).toBe(true);
+  expect(await countQuestions(me)).toEqual({ open: 0, answered: 1 });
   expect(await rewordQuestion(me, first.id, "Late")).toBe(false);
   expect(await removeQuestion(me, first.id)).toBe(false);
   expect(await only()).toMatchObject({ question: "How?", ownAnswer: "Like\n<b>this</b>", answer: null });

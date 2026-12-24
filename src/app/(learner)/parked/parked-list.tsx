@@ -67,11 +67,11 @@ export function ParkedList(props: Props) {
     <section aria-labelledby="parked-questions" className="mx-auto mt-14 max-w-[42rem]">
       <h2 ref={heading} id="parked-questions" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">Your parked questions</h2>
       <p role="status" className="text-muted mt-1">{left ? `${count(left, "open question")}.` : "None of them is open."}</p>
-      {open.length > 0 && <ul className="mt-6 grid gap-7">{open.map(show)}</ul>}
+      {open.length > 0 && <ul className="mt-6 grid grid-cols-1 gap-7">{open.map(show)}</ul>}
       {answered.length > 0 && (
         <>
           <h3 className="mt-12 text-xl font-semibold">Answered</h3>
-          <ul className="mt-5 grid gap-7">{answered.map(show)}</ul>
+          <ul className="mt-5 grid grid-cols-1 gap-7">{answered.map(show)}</ul>
         </>
       )}
     </section>

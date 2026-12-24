@@ -101,9 +101,9 @@ export function QuestionField({ label, saved = "", start = saved, longest, saveL
         event.preventDefault();
         void submit(hasFailed && isAsked);
       }}
-      className="grid gap-3"
+      className="grid grid-cols-1 gap-3"
     >
-      <label className="grid gap-2">
+      <label className="grid grid-cols-1 gap-2">
         <span className="font-medium">{label}</span>
         <textarea
           ref={field}

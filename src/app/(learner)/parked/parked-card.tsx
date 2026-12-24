@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { Handoff, ParkedQuestion } from "@/questions";
+import { Prose } from "../lessons/[id]/prose";
 import { answerQuestion, askQuestion, removeQuestion, rewordQuestion } from "./actions";
 import { HandoffNote, openHandoff } from "./handoff-note";
 import { longestAnswer, longestQuestion } from "./limits";
@@ -75,7 +76,7 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
     });
 
   return (
-    <article ref={box} tabIndex={-1} aria-label={isOpen ? "Open question" : "Answered question"} className="grid min-w-0 gap-3 outline-none wrap-anywhere">
+    <article ref={box} tabIndex={-1} aria-label={isOpen ? "Open question" : "Answered question"} className="grid min-w-0 grid-cols-1 gap-3 outline-none wrap-anywhere">
       {mode === "reword" ? (
         <QuestionField
           label="Your question"
@@ -99,9 +100,9 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
       )}
       {quote && <blockquote dir="auto" className="text-muted border-line line-clamp-3 border-s-2 ps-3">{quote}</blockquote>}
       {answer && (
-        <div className="border-line grid gap-2 border-t pt-3">
+        <div className="border-line grid grid-cols-1 gap-2 border-t pt-3">
           <p className="text-muted text-sm">Answer</p>
-          <div className="prose" dangerouslySetInnerHTML={{ __html: answer.html }} />
+          <Prose html={answer.html} />
           {answer.sources.length > 0 && (
             <div>
               <p className="text-muted text-sm">Sources</p>
@@ -140,7 +141,7 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
         />
       ) : (
         ownAnswer !== null && (
-          <div className="border-line grid gap-1 border-t pt-3">
+          <div className="border-line grid grid-cols-1 gap-1 border-t pt-3">
             <p className="text-muted text-sm">Your answer</p>
             <p dir="auto" className="whitespace-pre-wrap">{ownAnswer}</p>
           </div>

@@ -3,6 +3,7 @@ import "server-only";
 // Parked questions: where they stand, their answers, and who can be asked. This module owns their table.
 export {
   answerInOwnWords,
+  countQuestions,
   getAllQuestions,
   getQuestion,
   getQuestions,

@@ -5,6 +5,7 @@ import { requireLearner } from "@/auth";
 import type { Lesson } from "@/content";
 import { planSession, type LessonSession, type NoSession } from "@/planner";
 import { timeChoices, type ReviewItem, type TimeChoice } from "@/progress";
+import { countQuestions } from "@/questions";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
 import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
@@ -15,11 +16,11 @@ export const metadata: Metadata = { title: "Today" };
 
 export default async function TodayPage() {
   const { id } = await requireLearner();
-  const [state, toReview] = [await getLearningState(id), await getToReview(id)];
+  const [state, toReview, parked] = [await getLearningState(id), await getToReview(id), await countQuestions(id)];
   return (
     <>
       <ToDoNow state={state} />
-      <Again toReview={toReview ?? []} done={state.kind === "ready" ? doneLessons(state) : []} />
+      <Again toReview={toReview ?? []} parked={parked} done={state.kind === "ready" ? doneLessons(state) : []} />
     </>
   );
 }
@@ -89,16 +90,18 @@ function doneLessons({ lessons, progress }: LearningState): Lesson[] {
 const DONE_SHOWN = 3;
 
 /** What to come back to. It stays quiet: the next lesson is the main thing on Today. */
-function Again({ toReview, done }: { toReview: ReviewItem[]; done: Lesson[] }) {
-  if (!toReview.length && !done.length) return null;
+function Again({ toReview, parked, done }: { toReview: ReviewItem[]; parked: { open: number; answered: number }; done: Lesson[] }) {
+  const hasReview = toReview.length + parked.open + parked.answered > 0;
+  if (!hasReview && !done.length) return null;
   const amountOf = (kind: ReviewItem["kind"]) => toReview.filter((item) => item.kind === kind).length;
+  const left = [...amounts(amountOf("exercise"), amountOf("question")), ...(parked.open ? [count(parked.open, "parked question")] : [])];
   return (
     <div className="border-line mt-12 grid gap-x-12 gap-y-8 border-t pt-8 md:grid-cols-2">
-      {toReview.length > 0 && (
+      {hasReview && (
         <section aria-labelledby="to-review">
           <h2 id="to-review" className="text-lg font-semibold">To review</h2>
           <div className="mt-1 flex min-h-11 flex-wrap items-center justify-between gap-x-6">
-            <span>{listOf(amounts(amountOf("exercise"), amountOf("question")))}</span>
+            <span>{left.length ? listOf(left) : "Your answered questions"}</span>
             <Link href="/review" className={quietLink}>Go to Review</Link>
           </div>
         </section>

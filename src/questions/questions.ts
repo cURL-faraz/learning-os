@@ -66,6 +66,14 @@ export async function getAllQuestions(learnerId: string, readLessons: ReadLesson
   return readAll(rows, readLessons);
 }
 
+/** How many are open and how many have an answer. */
+export async function countQuestions(learnerId: string): Promise<{ open: number; answered: number }> {
+  const db = await getDb();
+  const all = await db.$count(parkedQuestion, eq(parkedQuestion.learnerId, learnerId));
+  const open = await db.$count(parkedQuestion, and(eq(parkedQuestion.learnerId, learnerId), isOpen));
+  return { open, answered: all - open };
+}
+
 /** One of the learner's questions, or null when it is gone. */
 export async function getQuestion(learnerId: string, id: string, readLessons: ReadLessons): Promise<ParkedQuestion | null> {
   const db = await getDb();
@@ -107,8 +115,9 @@ export async function parkQuestion(learnerId: string, lessonId: string, input: Q
   throw new Error("The question could not be parked.");
 }
 
+const isOpen = and(isNull(parkedQuestion.answer), isNull(parkedQuestion.ownAnswer));
 const mine = (learnerId: string, id: string) => and(eq(parkedQuestion.id, id), eq(parkedQuestion.learnerId, learnerId));
-const mineAndOpen = (learnerId: string, id: string) => and(mine(learnerId, id), isNull(parkedQuestion.answer), isNull(parkedQuestion.ownAnswer));
+const mineAndOpen = (learnerId: string, id: string) => and(mine(learnerId, id), isOpen);
 
 /** Changes the words of an open question. Gives false when it is not open any more, or gone. */
 export async function rewordQuestion(learnerId: string, id: string, words: string): Promise<boolean> {

@@ -60,7 +60,7 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
       className="bg-surface border-edge text-ink fixed inset-auto m-0 max-h-[min(36rem,calc(100dvh-7rem))] w-[min(27rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border p-4 shadow-lg outline-none"
     >
       {isField ? (
-        <div className="grid gap-3">
+        <div className="grid grid-cols-1 gap-3">
           {quote ? (
             <blockquote dir="auto" className="text-muted border-line line-clamp-2 border-s-2 ps-3">{quote}</blockquote>
           ) : (
@@ -78,7 +78,7 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
           />
         </div>
       ) : (
-        <div className="grid gap-5">
+        <div className="grid grid-cols-1 gap-5">
           {cards.map((question) => (
             <ParkedCard
               key={question.id}

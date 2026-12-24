@@ -253,6 +253,8 @@ export function LessonPlayer(props: Props) {
               <MarkIcon look="question" />
               <span className="max-sm:hidden">Park a question</span>
             </button>
+            {/* Else the button before it would stand where Next was a moment ago. */}
+            {!hasNext && <span className="min-w-28" />}
             {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>{nextText}</PrimaryButton>}
           </div>
         )}
