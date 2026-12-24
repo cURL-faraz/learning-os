@@ -322,13 +322,15 @@ test("two tabs that were closed with different words lose neither", async ({ pag
     await open(tab, sheet);
     await press(tab, "Write a note");
   }
+  // For the whole browser: a tab that closes tries once more to save.
+  await context.setOffline(true);
   for (const [tab, words] of [[page, "From the first tab"], [other, "From the second tab"]] as const) {
-    await cutOff(tab);
     await field(tab).fill(words);
     await expect(tab.getByText("Your notes could not be saved.")).toBeVisible();
   }
   await page.close({ runBeforeUnload: false });
   await other.close({ runBeforeUnload: false });
+  await context.setOffline(false);
   const next = await context.newPage();
   await open(next, sheet);
   await expect(next.getByText("You also wrote this earlier, and it was not saved:")).toBeVisible();
