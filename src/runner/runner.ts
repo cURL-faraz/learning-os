@@ -165,9 +165,6 @@ async function openSandbox(onLoading: RunnerOptions["onLoading"], signal: AbortS
   frame.src = "/runner/frame.html";
   frame.title = "Python";
   frame.hidden = true;
-  const loaded = new Promise((resolve) => {
-    frame.addEventListener("load", resolve, { once: true });
-  });
   const { port1: port, port2: framePort } = new MessageChannel();
   let listener: (message: FromFrame) => void = () => undefined;
   const opened = Promise.withResolvers<undefined>();
@@ -199,16 +196,14 @@ async function openSandbox(onLoading: RunnerOptions["onLoading"], signal: AbortS
   const waitUntilReady = async () => {
     await within(START_LIMIT_MS, ready.promise);
   };
-  const handOver = async () => {
-    await loaded;
+  frame.addEventListener("load", () => {
     // The frame's origin is opaque, so "*" is the only address that reaches it. Nothing here is secret.
     frame.contentWindow?.postMessage(files, "*", [framePort, ...Object.values(files)]);
-    await opened.promise;
-  };
+  }, { once: true });
 
   document.body.append(frame);
   try {
-    await within(FRAME_LIMIT_MS, handOver());
+    await within(FRAME_LIMIT_MS, opened.promise);
     await waitUntilReady();
   } catch (error) {
     remove();

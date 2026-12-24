@@ -330,6 +330,47 @@ for (const [name, address, answer] of [
   });
 }
 
+learnerTest("a press before Python is ready again does not stand above an older result", async ({ page }) => {
+  await page.goto(url);
+  await runCode(page, "while True:\n    pass\n");
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  // The sandbox is gone, so the page opens a new one, and that one never comes.
+  await page.route("**/runner/frame.html", () => undefined);
+  await page.evaluate(() => { document.querySelector("iframe[title=Python]")?.remove(); });
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(outcome(page)).toContainText("Stopped");
+  await expect(page.getByText("Starting Python")).toBeVisible();
+  await editor(page).press("ControlOrMeta+Enter");
+  await expect(outcome(page)).toHaveText("Python is not ready yet, so the tests did not run.");
+  await expect(page.getByRole("list", { name: "Tests" })).toHaveCount(0);
+});
+
+learnerTest("leaving while the sandbox opens leaves no timer behind", async ({ page }) => {
+  await page.addInitScript(() => {
+    const waiting = new Set<unknown>();
+    Object.assign(window, { waiting });
+    const [set, clear] = [window.setTimeout.bind(window), window.clearTimeout.bind(window)];
+    window.setTimeout = ((run: () => void, ms?: number) => {
+      const id = set(run, ms);
+      if (ms === 15_000) waiting.add(id);
+      return id;
+    }) as typeof window.setTimeout;
+    window.clearTimeout = (id) => {
+      waiting.delete(id);
+      clear(id);
+    };
+  });
+  const timers = () => page.evaluate(() => (window as unknown as { waiting: Set<unknown> }).waiting.size);
+  await page.route("**/runner/frame.html", () => undefined);
+  await page.goto(url);
+  await expect(page.getByText("Starting Python")).toBeVisible();
+  // Otherwise this proves nothing.
+  await expect.poll(timers).toBe(1);
+  await page.getByRole("link", { name: "Today", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("How much time do you have?");
+  expect(await timers()).toBe(0);
+});
+
 learnerTest("the editor works by keyboard alone, and Escape then Tab leaves it", async ({ page }) => {
   await page.goto(url);
   await expect(runButton(page)).toBeEnabled({ timeout: 30_000 });
