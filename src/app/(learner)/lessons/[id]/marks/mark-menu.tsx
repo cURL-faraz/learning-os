@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef } from "react";
-import { barTop } from "../use-visual";
+import type { Parked } from "../parked/use-parked";
+import { useFloating } from "./floating";
 import { MarkIcon, meaningList, meaningNames } from "./looks";
 import { readSelection } from "./read-selection";
 import { isStopIn, pieceOf, type Marks, type MenuTarget } from "./use-marks";
@@ -10,16 +11,15 @@ const choice =
   "hover:bg-paper aria-pressed:bg-paper aria-pressed:border-focus flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-transparent px-3 transition-colors";
 /** Lets the learner finish: a selection changes with each move of the finger or the mouse. */
 const pause = 200;
-const gap = 8;
 
 /** Offers to mark the selected text, and shows the one menu for a paragraph, a highlight or a lost mark. */
-export function MarkMenu({ marks }: { marks: Marks }) {
+export function MarkMenu({ marks, parked }: { marks: Marks; parked: Parked }) {
   const { menu, text, openMenu, closeMenu } = marks;
 
   const isMousePressed = useRef(false);
   const offer = useEffectEvent(() => {
     // What the learner opened on purpose stays, also when some text is still selected.
-    if (isMousePressed.current || (menu && !menu.isSelection)) return;
+    if (isMousePressed.current || parked.isTyping || (menu && !menu.isSelection)) return;
     const range = readSelection(text.text);
     if (range) {
       const selected = window.getSelection()?.getRangeAt(0);
@@ -50,29 +50,18 @@ export function MarkMenu({ marks }: { marks: Marks }) {
     };
   }, []);
 
-  return menu && <OpenMenu menu={menu} marks={marks} />;
+  return menu && <OpenMenu menu={menu} marks={marks} parked={parked} />;
 }
 
-function OpenMenu({ menu, marks }: { menu: MenuTarget; marks: Marks }) {
+function OpenMenu({ menu, marks, parked }: { menu: MenuTarget; marks: Marks; parked: Parked }) {
   const box = useRef<HTMLDivElement>(null);
   const { range, block, stack = [] } = menu;
   const mark = menu.mark ?? (range ? marks.highlightOn(range) : undefined);
   const isStop = block !== undefined && isStopIn(block, marks.stop);
 
-  // The top layer: nothing on the page can cover it, and it moves nothing.
+  useFloating(box, menu.rect);
   useEffect(() => {
-    const element = box.current;
-    if (!element) return;
-    if (!element.matches(":popover-open")) element.showPopover();
-    const settle = () => { putBeside(element, menu.rect()); };
-    settle();
-    if (menu.isByKeyboard) element.querySelector<HTMLElement>("[data-first] button")?.focus();
-    window.addEventListener("scroll", settle, { passive: true, capture: true });
-    window.addEventListener("resize", settle);
-    return () => {
-      window.removeEventListener("scroll", settle, { capture: true });
-      window.removeEventListener("resize", settle);
-    };
+    if (menu.isByKeyboard) box.current?.querySelector<HTMLElement>("[data-first] button")?.focus();
   }, [menu]);
 
   const close = useEffectEvent(() => {
@@ -170,27 +159,13 @@ function OpenMenu({ menu, marks }: { menu: MenuTarget; marks: Marks }) {
             I stopped here
           </button>
         )}
+        {range !== null && (
+          <button type="button" onClick={() => { parked.open(range, { rect: menu.rect, opener: menu.opener }); }} className={choice}>
+            <MarkIcon look="question" />
+            Park a question
+          </button>
+        )}
       </div>
     </div>
   );
-}
-
-/**
- * Above what it is about, or below when there is no room. On a phone it stands at the bottom instead,
- * away from the system's own menu, which is right at the selection.
- */
-function putBeside(menu: HTMLElement, rect: DOMRect | undefined) {
-  const { width, height } = menu.getBoundingClientRect();
-  const floor = Math.min(barTop(), window.innerHeight) - gap - height;
-  const middle = (window.innerWidth - width) / 2;
-  let [left, top] = [middle, floor];
-  if (window.matchMedia("(pointer: coarse), (width < 40rem)").matches) {
-    if (rect && rect.bottom > floor && rect.top < floor + height) top = Math.min(gap, floor);
-  } else if (rect) {
-    left = rect.left + (rect.width - width) / 2;
-    top = rect.top - height - gap;
-    if (top < gap) top = rect.bottom + gap;
-  }
-  menu.style.left = `${Math.max(Math.min(left, document.documentElement.clientWidth - width - gap), gap)}px`;
-  menu.style.top = `${Math.max(Math.min(top, floor), gap)}px`;
 }

@@ -141,7 +141,7 @@ test("Review gives neither an earlier answer nor its feedback", async () => {
   const { saveAnswer, saveSolutionOpened } = await import("./actions");
   const { default: ReviewPage } = await import("../../review/page");
   const page = async () => JSON.stringify((await ReviewPage()).props);
-  expect(await page()).toBe('{"lessons":[]}');
+  expect(await page()).toContain('"lessons":[]');
 
   await saveAnswer({ lessonId, questionId: "queue-order", response: ["The one who came last"] });
   await saveAnswer({ lessonId, questionId: "queue-examples", response: ["wait", "  go"] });
@@ -153,7 +153,8 @@ test("Review gives neither an earlier answer nor its feedback", async () => {
   for (const secret of ["My own words", "partly", "not-yet", "first in, first out", "Nobody can be overtaken", "joining order", "items[0]"]) {
     expect(props).not.toContain(secret);
   }
-  const { lessons } = (await ReviewPage()).props as { lessons: { questions: { earlier: unknown }[] }[] };
+  const { children } = (await ReviewPage()).props as { children: { props: unknown }[] };
+  const { lessons } = children[0]?.props as { lessons: { questions: { earlier: unknown }[] }[] };
   expect(lessons.flatMap(({ questions }) => questions.map(({ earlier }) => earlier))).toEqual([null, null]);
 });
 
@@ -218,4 +219,45 @@ test("a board that is missing or broken gives its reason, and the rest of the st
     [{ kind: "text", html: expect.stringContaining("Text stays.") as string }, { kind: "board", result: { ok: false, reason: 'The vault has no board "not-there".' } }],
     [{ kind: "text", html: expect.stringContaining("Text stays.") as string }, { kind: "board", result: { ok: false, reason: expect.any(String) as string } }],
   ]);
+});
+
+const parked = { lessonId, id: "3f0c1f0a-6f0e-4d0c-9d59-0a4b1c2d3e4f", stepTitle: "Spaces count", quote: "", before: "", after: "", question: "Why?" };
+
+test("without a chat, nothing offers to ask, and asking still parks the question", async () => {
+  await logIn({ ASK_TELEGRAM_CHAT: "" });
+  const { parkQuestion } = await import("../../parked/actions");
+  expect(await parkQuestion({ ...parked, ask: true })).toEqual({ ref: expect.stringMatching(/^q[a-z\d]{5}$/) as string, handoff: null });
+  const { default: ReviewPage } = await import("../../review/page");
+  expect(JSON.stringify((await ReviewPage()).props)).toContain('"askName":null');
+  const { ParkedCard } = await import("../../parked/parked-card");
+  const question = { ...parked, ref: "q7f3a2", step: 0, range: null, ownAnswer: null, answer: null };
+  const draft = { setDraft: vi.fn(), hasDraft: () => false, saveDraft: () => Promise.resolve(true), clear: vi.fn() };
+  const text = renderToStaticMarkup(<ParkedCard question={question} askName={null} onChange={vi.fn()} onSend={vi.fn()} draft={draft} />);
+  expect(text).toContain("Why?");
+  expect(text).toContain("Answer it myself");
+  expect(text).not.toMatch(/Telegram|Ask/);
+});
+
+test("asking gives the link with the lesson and the step, also when the lesson is gone", async () => {
+  await logIn({ ASK_TELEGRAM_CHAT: "sample_answers_bot" });
+  const { getLesson } = await import("@/content");
+  const lesson = await getLesson(lessonId);
+  const { askQuestion, parkQuestion } = await import("../../parked/actions");
+  const stepTitle = lesson?.steps[1]?.title ?? "";
+  const { ref, handoff } = await parkQuestion({ ...parked, stepTitle, ask: true });
+  expect(handoff?.text).toBe(`Why?\n\nLesson: ${lesson?.title ?? ""} (${lessonId})\nStep 2: ${stepTitle}\nref: ${ref}`);
+  expect(await askQuestion({ id: parked.id })).toEqual(handoff);
+  const gone = await parkQuestion({ ...parked, id: "4f0c1f0a-6f0e-4d0c-9d59-0a4b1c2d3e4f", lessonId: "gone", ask: true });
+  expect(gone.handoff?.text).toContain("Lesson: gone (gone)\nStep: Spaces count");
+});
+
+test("a question that is empty or far too long is refused, and one that is gone gives null", async () => {
+  await logIn({ ASK_TELEGRAM_CHAT: "sample_answers_bot" });
+  const { answerQuestion, askQuestion, parkQuestion, rewordQuestion } = await import("../../parked/actions");
+  await expect(parkQuestion({ ...parked, question: "  ", ask: false })).rejects.toThrow("Too small");
+  await expect(parkQuestion({ ...parked, question: "x".repeat(1001), ask: false })).rejects.toThrow("Too big");
+  await expect(parkQuestion({ ...parked, quote: "x".repeat(20_001), ask: false })).rejects.toThrow("Too big");
+  expect(await askQuestion({ id: parked.id })).toBeNull();
+  expect(await rewordQuestion({ id: parked.id, question: "How?" })).toBe(false);
+  expect(await answerQuestion({ id: parked.id, answer: "So" })).toBe(false);
 });

@@ -72,7 +72,7 @@ test("a selection is highlighted, changed, removed and put back, and it is there
   await open(page);
   const before = await layout(page);
   await select(page, "Every line looks new");
-  await expect(menu(page).getByRole("button")).toHaveText(["Key idea", "Example", "Confusing"]);
+  await expect(menu(page).getByRole("button")).toHaveText(["Key idea", "Example", "Confusing", "Park a question"]);
   await shoot(page, "wide-selection");
   await choose(page, "Key idea");
   await expect(menu(page)).toHaveCount(0);

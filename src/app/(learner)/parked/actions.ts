@@ -1,0 +1,93 @@
+"use server";
+
+import { z } from "zod";
+import { requireLearner } from "@/auth";
+import {
+  answerInOwnWords,
+  getAnswerProvider,
+  getQuestion,
+  parkQuestion as park,
+  removeQuestion as remove,
+  rewordQuestion as reword,
+  type Handoff,
+} from "@/questions";
+import { readLessonsIfPossible } from "../learning-state";
+import { longestAnswer, longestQuestion } from "./limits";
+
+// Each action checks who asks first. A question that is gone, or answered meanwhile on another screen,
+// gives false or null: the page then says so.
+
+const id = z.uuid();
+const questionText = z.string().trim().min(1).max(longestQuestion);
+
+const parkSchema = z.object({
+  lessonId: z.string().max(300),
+  id,
+  stepTitle: z.string().max(2000),
+  /** Empty when the question is about the whole step. */
+  quote: z.string().max(20_000),
+  before: z.string().max(200),
+  after: z.string().max(200),
+  question: questionText,
+  /** Hand it to the answer provider as well. */
+  ask: z.boolean(),
+});
+
+/** Saves the question first, whatever comes after. The lesson may have been edited since: it keeps its own words. */
+export async function parkQuestion(parked: z.input<typeof parkSchema>): Promise<{ ref: string; handoff: Handoff | null }> {
+  const learner = await requireLearner();
+  const { lessonId, ask, ...question } = parkSchema.parse(parked);
+  const ref = await park(learner.id, lessonId, question);
+  return { ref, handoff: ask ? await handOff(learner.id, question.id) : null };
+}
+
+const askSchema = z.object({ id });
+
+/** For a question that is parked already. */
+export async function askQuestion(asked: z.input<typeof askSchema>): Promise<Handoff | null> {
+  const learner = await requireLearner();
+  return handOff(learner.id, askSchema.parse(asked).id);
+}
+
+async function handOff(learnerId: string, id: string): Promise<Handoff | null> {
+  const provider = getAnswerProvider();
+  let title: string | undefined;
+  const question = await getQuestion(learnerId, id, async (ids) => {
+    const lessons = await readLessonsIfPossible(ids);
+    title = [...lessons.values()][0]?.title;
+    return lessons;
+  });
+  if (!provider || !question) return null;
+  const { ref, quote, lessonId, step, stepTitle } = question;
+  return provider.ask({
+    ref,
+    question: question.question,
+    quote,
+    lesson: { id: lessonId, title: title ?? lessonId },
+    step: { number: step === null ? null : step + 1, title: stepTitle },
+  });
+}
+
+const rewordSchema = z.object({ id, question: questionText });
+
+export async function rewordQuestion(changed: z.input<typeof rewordSchema>): Promise<boolean> {
+  const learner = await requireLearner();
+  const { id, question } = rewordSchema.parse(changed);
+  return reword(learner.id, id, question);
+}
+
+const removeSchema = z.object({ id });
+
+export async function removeQuestion(removed: z.input<typeof removeSchema>): Promise<boolean> {
+  const learner = await requireLearner();
+  return remove(learner.id, removeSchema.parse(removed).id);
+}
+
+const answerSchema = z.object({ id, answer: z.string().trim().min(1).max(longestAnswer) });
+
+/** The learner answers a question in their own words. */
+export async function answerQuestion(answered: z.input<typeof answerSchema>): Promise<boolean> {
+  const learner = await requireLearner();
+  const { id, answer } = answerSchema.parse(answered);
+  return answerInOwnWords(learner.id, id, answer);
+}

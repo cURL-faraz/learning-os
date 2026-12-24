@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BoardViewer, nextLabel, unknownMoves, type BoardControls, type BoardMoves } from "@/boards";
 import type { Mark } from "@/marks";
+import type { ParkedQuestion } from "@/questions";
 import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
@@ -10,11 +11,16 @@ import { count } from "@/words";
 import { saveAttempt, saveSkip, saveSolutionOpened, showAttempts } from "./actions";
 import { LessonEnd } from "./lesson-end";
 import type { LessonView, PartView } from "./lesson-view";
+import { entriesOf } from "./marks/entries";
+import { MarkIcon } from "./marks/looks";
 import { MarkList, MarkListButton, MarkMap } from "./marks/mark-map";
 import { MarkMenu } from "./marks/mark-menu";
 import { MarkNews } from "./marks/mark-news";
 import { MarkedText } from "./marks/marked-text";
 import { useMarks } from "./marks/use-marks";
+import { ParkedBox } from "./parked/parked-box";
+import { StepQuestions } from "./parked/step-questions";
+import { useParked } from "./parked/use-parked";
 import { openQuestion, QuestionCard, type QuestionState } from "./question-card";
 import { isPageOutdated, type Standing } from "./standing";
 import { StepContent } from "./step-content";
@@ -27,6 +33,9 @@ interface Props {
   lesson: LessonView;
   initial: number;
   marks: Mark[];
+  parkedQuestions: ParkedQuestion[];
+  /** Who can be asked, or null when questions are only parked. */
+  askName: string | null;
   sessionEnd: number | null;
   visitUntil: number | null;
   standing: Standing;
@@ -40,7 +49,7 @@ const quiet =
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, sessionEnd, visitUntil, standing: known, marks: savedMarks }] = useState(props);
+  const [{ lesson, initial, sessionEnd, visitUntil, standing: known, marks: savedMarks, parkedQuestions, askName }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
   const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, visitUntil, standing: known });
@@ -63,6 +72,8 @@ export function LessonPlayer(props: Props) {
   }, [moves]);
   // After the effect above: going to a mark ends at the mark, not at the top of its step.
   const marks = useMarks({ lessonId: lesson.id, steps, initial: savedMarks, place, isVisit: visitUntil !== null });
+  const parked = useParked({ lessonId: lesson.id, initial: parkedQuestions, title: titles[step] ?? "", place, marks });
+  const entries = entriesOf(marks, parked);
 
   // Runs while Next, which is about to go, still has the focus. That would otherwise be lost.
   const keepFocus = useCallback(
@@ -116,7 +127,7 @@ export function LessonPlayer(props: Props) {
   const showPart = (part: PartView, index: number) => {
     switch (part.kind) {
       case "text":
-        return <MarkedText blocks={marks.text.core[index] ?? []} marks={marks} />;
+        return <MarkedText blocks={marks.text.core[index] ?? []} marks={marks} parked={parked} />;
       case "board":
         return part.result.ok ? (
           <div ref={visual.watch} className="scroll-mt-4">
@@ -190,8 +201,8 @@ export function LessonPlayer(props: Props) {
       <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 sm:mb-10">
         <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{lesson.title}</h1>
         {isSeen && <StepRail titles={titles} step={step} furthest={place.furthest} onPick={goTo} />}
-        {isSeen && <MarkListButton marks={marks} />}
-        {isSeen && <MarkList marks={marks} />}
+        {isSeen && <MarkListButton marks={marks} entries={entries} />}
+        {isSeen && <MarkList marks={marks} entries={entries} />}
         {!moves && (
           <p className="text-muted order-1 w-full">
             About {count(lesson.timeBox, "minute")} in all. Your place is saved as you go.
@@ -200,7 +211,7 @@ export function LessonPlayer(props: Props) {
       </div>
 
       {isSeen ? (
-        <StepContent key={step} step={current} heading={start} showPart={showPart} hood={<MarkedText blocks={marks.text.underTheHood} marks={marks} />} hasMoved={moves > 0} />
+        <StepContent key={step} step={current} heading={start} showPart={showPart} hood={<MarkedText blocks={marks.text.underTheHood} marks={marks} parked={parked} />} hasMoved={moves > 0} />
       ) : (
         <div className="mx-auto max-w-[42rem]">
           <h2 ref={start} tabIndex={-1} className="text-3xl font-semibold tracking-tight outline-none">This session ends here.</h2>
@@ -214,6 +225,8 @@ export function LessonPlayer(props: Props) {
         </div>
       )}
 
+      {isSeen && <StepQuestions parked={parked} />}
+
       {isLast && isSeen && (
         <div ref={end} tabIndex={-1} aria-live="polite" className="mx-auto mt-12 max-w-[42rem] outline-none">
           {!isEndGone && <LessonEnd lesson={lesson} standing={standing} onPick={goTo} />}
@@ -222,17 +235,31 @@ export function LessonPlayer(props: Props) {
 
       <div className="min-h-10 grow" />
       <div data-bar className="bg-paper sticky bottom-0">
-        <MarkNews marks={marks} />
+        <MarkNews marks={marks} parked={parked} />
         <Messages place={place} isEndGone={isEndGone} />
         {isSeen && (
           <div className="border-line flex justify-between gap-3 border-t py-3">
             <button type="button" aria-disabled={step === 0 && !boardMoves.canGoBack} onClick={onPrevious} className={quiet}>Previous</button>
+            <button
+              type="button"
+              title="Park a question (P)"
+              aria-label="Park a question"
+              aria-keyshortcuts="p"
+              // Keeps what is selected: the question is about that.
+              onMouseDown={(event) => { event.preventDefault(); }}
+              onClick={({ currentTarget }) => { parked.openHere(currentTarget); }}
+              className="hover:text-focus flex min-h-12 min-w-12 cursor-pointer items-center justify-center gap-2 rounded-lg px-3 transition-colors"
+            >
+              <MarkIcon look="question" />
+              <span className="max-sm:hidden">Park a question</span>
+            </button>
             {hasNext && <PrimaryButton ref={keepFocus} isQuiet={isLast || hasExerciseToDo} onClick={onNext}>{nextText}</PrimaryButton>}
           </div>
         )}
       </div>
-      {isSeen && <MarkMap marks={marks} titles={titles} step={step} />}
-      <MarkMenu marks={marks} />
+      {isSeen && <MarkMap entries={entries} titles={titles} step={step} />}
+      <MarkMenu marks={marks} parked={parked} />
+      <ParkedBox parked={parked} askName={askName} />
     </div>
   );
 }

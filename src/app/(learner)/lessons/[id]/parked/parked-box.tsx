@@ -1,0 +1,118 @@
+"use client";
+
+import { useEffect, useEffectEvent, useRef } from "react";
+import { longestQuestion } from "../../../parked/limits";
+import { ParkedCard } from "../../../parked/parked-card";
+import { QuestionField } from "../../../parked/question-field";
+import { useFloating } from "../marks/floating";
+import type { CardsBox, FieldBox, Parked } from "./use-parked";
+
+interface Props {
+  parked: Parked;
+  askName: string | null;
+}
+
+/** The small box over the lesson: a field to park a question, or the questions that are parked there. */
+export function ParkedBox({ parked, askName }: Props) {
+  const { box } = parked;
+  return box && <OpenBox key={box.kind === "field" ? box.id : box.ids[0]} box={box} parked={parked} askName={askName} />;
+}
+
+function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox }) {
+  const element = useRef<HTMLDivElement>(null);
+  useFloating(element, box.rect);
+  const isField = box.kind === "field";
+  // The field takes the focus itself.
+  useEffect(() => {
+    if (!isField) element.current?.focus({ preventScroll: true });
+  }, [isField]);
+
+  const { close, draft } = parked;
+  const onKey = useEffectEvent((event: KeyboardEvent) => {
+    // The field says itself what was typed in. This is for when the focus is elsewhere.
+    if (event.key === "Escape" && !event.defaultPrevented && !draft.hasDraft()) close();
+  });
+  // What is typed in keeps the box open.
+  const onOutside = useEffectEvent((target: EventTarget | null) => {
+    if (target instanceof Node && !element.current?.contains(target) && !box.back?.contains(target) && !draft.hasDraft()) close(false);
+  });
+  useEffect(() => {
+    const keys = (event: KeyboardEvent) => { onKey(event); };
+    const presses = ({ target }: PointerEvent) => { onOutside(target); };
+    window.addEventListener("keydown", keys);
+    window.addEventListener("pointerdown", presses);
+    return () => {
+      window.removeEventListener("keydown", keys);
+      window.removeEventListener("pointerdown", presses);
+    };
+  }, []);
+
+  const cards = isField ? [] : box.ids.flatMap((id) => parked.questions.find((question) => question.id === id) ?? []);
+  const { quote } = isField ? box.quote : { quote: "" };
+  return (
+    <div
+      ref={element}
+      popover="manual"
+      role="dialog"
+      tabIndex={-1}
+      aria-label={isField ? "Park a question" : cards.length > 1 ? "Your questions" : "Your question"}
+      onBlur={({ relatedTarget }) => { if (relatedTarget) onLeaving(relatedTarget); }}
+      className="bg-surface border-edge text-ink fixed inset-auto m-0 max-h-[min(36rem,calc(100dvh-7rem))] w-[min(27rem,calc(100vw-1rem))] overflow-y-auto rounded-xl border p-4 shadow-lg outline-none"
+    >
+      {isField ? (
+        <div className="grid gap-3">
+          {quote ? (
+            <blockquote dir="auto" className="text-muted border-line line-clamp-2 border-s-2 ps-3">{quote}</blockquote>
+          ) : (
+            <p className="text-muted">About this step</p>
+          )}
+          <QuestionField
+            label="Your question"
+            start={box.start}
+            longest={longestQuestion}
+            saveLabel="Park it"
+            askName={askName}
+            draft={draft}
+            onSave={parked.park}
+            onLeave={parked.leaveField}
+          />
+        </div>
+      ) : (
+        <div className="grid gap-5">
+          {cards.map((question) => (
+            <ParkedCard
+              key={question.id}
+              question={question}
+              askName={askName}
+              handoff={box.handoff}
+              onChange={(next) => { parked.change(question.id, next); }}
+              onSend={parked.waitFor}
+              draft={draft}
+            />
+          ))}
+          <div className="border-line flex flex-wrap justify-between gap-2 border-t pt-2">
+            {box.more ? (
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  box.more?.();
+                }}
+                className="hover:text-focus min-h-11 cursor-pointer rounded px-1 transition-colors"
+              >
+                Mark this paragraph
+              </button>
+            ) : (
+              <span />
+            )}
+            <button type="button" onClick={() => { close(); }} className="hover:text-focus min-h-11 min-w-11 cursor-pointer rounded px-1 transition-colors">Close</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  function onLeaving(to: EventTarget) {
+    if (to instanceof Node && !element.current?.contains(to) && !draft.hasDraft()) close(false);
+  }
+}

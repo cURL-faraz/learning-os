@@ -1,32 +1,26 @@
 "use client";
 
-import type { Mark } from "@/marks";
-import { MarkIcon, lookOf, nameOf } from "./looks";
+import type { Entry } from "./entries";
+import { MarkIcon } from "./looks";
 import type { Marks } from "./use-marks";
 
-const shorten = (quote: string) => (quote.length > 90 ? `${quote.slice(0, 90)}…` : quote);
-const labelOf = (mark: Mark) =>
-  mark.place ? `${nameOf(mark)}, step ${mark.place.step + 1}: ${shorten(mark.quote)}` : `${nameOf(mark)}, its text has changed: ${shorten(mark.quote)}`;
-
-function pick(marks: Marks, mark: Mark, button: HTMLElement, isByKeyboard: boolean) {
-  if (mark.place) marks.goToMark(mark, isByKeyboard);
-  else marks.openMenu({ range: null, mark, rect: () => button.getBoundingClientRect(), opener: button, isByKeyboard });
-}
+const shorten = (words: string) => (words.length > 90 ? `${words.slice(0, 90)}…` : words);
+const labelOf = ({ name, step, words }: Entry) => `${name}, ${step === null ? "its text has changed" : `step ${step + 1}`}: ${shorten(words)}`;
 
 /** Beside the lesson, for a mouse: the steps from top to bottom in the margin, with the marks that are in each. */
-export function MarkMap({ marks, titles, step }: { marks: Marks; titles: string[]; step: number }) {
-  if (!marks.marks.length) return null;
-  const lost = marks.marks.filter(({ place }) => !place);
-  const show = (mark: Mark) => (
+export function MarkMap({ entries, titles, step }: { entries: Entry[]; titles: string[]; step: number }) {
+  if (!entries.length) return null;
+  const lost = entries.filter((entry) => entry.step === null);
+  const show = (entry: Entry) => (
     <button
-      key={mark.id}
+      key={entry.id}
       type="button"
-      aria-label={labelOf(mark)}
-      title={labelOf(mark)}
-      onClick={({ currentTarget, detail }) => { pick(marks, mark, currentTarget, detail === 0); }}
-      className={`hover:bg-surface grid size-7 cursor-pointer place-items-center rounded transition-colors ${mark.place ? "" : "border-edge border border-dashed"}`}
+      aria-label={labelOf(entry)}
+      title={labelOf(entry)}
+      onClick={({ currentTarget, detail }) => { entry.pick(currentTarget, detail === 0); }}
+      className={`hover:bg-surface grid size-7 cursor-pointer place-items-center rounded transition-colors ${entry.step === null ? "border-edge border border-dashed" : ""}`}
     >
-      <MarkIcon look={lookOf(mark)} />
+      <MarkIcon look={entry.look} />
     </button>
   );
   return (
@@ -35,7 +29,7 @@ export function MarkMap({ marks, titles, step }: { marks: Marks; titles: string[
       <nav aria-label="Marks" className="pointer-events-auto sticky top-4 max-h-[calc(100dvh-8rem)] overflow-y-auto [scrollbar-width:none]">
         <ol className="grid justify-items-center gap-0.5 py-1">
           {titles.map((title, index) => {
-            const own = marks.marks.filter(({ place }) => place?.step === index);
+            const own = entries.filter((entry) => entry.step === index);
             const isHere = index === step;
             return (
               <li key={title} className="grid justify-items-center">
@@ -58,7 +52,7 @@ export function MarkMap({ marks, titles, step }: { marks: Marks; titles: string[
 const listId = "marks-list";
 
 /** On a phone and on every touch screen, in place of the map: the margin has no room for a finger. It is there without marks too, so the first one moves nothing. */
-export function MarkListButton({ marks }: { marks: Marks }) {
+export function MarkListButton({ marks, entries }: { marks: Marks; entries: Entry[] }) {
   return (
     <button
       type="button"
@@ -67,29 +61,29 @@ export function MarkListButton({ marks }: { marks: Marks }) {
       onClick={() => { marks.setListOpen(!marks.isListOpen); }}
       className="hover:text-focus min-h-11 min-w-19 shrink-0 text-end cursor-pointer rounded transition-colors sm:pointer-fine:hidden"
     >
-      Marks{marks.marks.length > 0 && ` ${marks.marks.length}`}
+      Marks{entries.length > 0 && ` ${entries.length}`}
     </button>
   );
 }
 
-export function MarkList({ marks }: { marks: Marks }) {
+export function MarkList({ marks, entries }: { marks: Marks; entries: Entry[] }) {
   return (
     <div id={listId} hidden={!marks.isListOpen} className="bg-surface border-line order-1 w-full rounded-xl border p-2 sm:pointer-fine:hidden">
-      {marks.isListOpen && marks.marks.length === 0 && <p className="text-muted px-3 py-2">No marks yet. Select some text, or press the dots beside a paragraph.</p>}
+      {marks.isListOpen && entries.length === 0 && <p className="text-muted px-3 py-2">No marks yet. Select some text, or press the dots beside a paragraph.</p>}
       <ul>
-        {(marks.isListOpen ? marks.marks : []).map((mark) => (
-          <li key={mark.id}>
+        {(marks.isListOpen ? entries : []).map(({ id, look, name, step, words, pick }) => (
+          <li key={id}>
             <button
               type="button"
-              onClick={({ currentTarget, detail }) => { pick(marks, mark, currentTarget, detail === 0); }}
+              onClick={({ currentTarget, detail }) => { pick(currentTarget, detail === 0); }}
               className="hover:bg-paper flex min-h-11 w-full cursor-pointer items-start gap-3 rounded-lg px-3 py-2 text-left"
             >
-              <span className="mt-1"><MarkIcon look={lookOf(mark)} /></span>
+              <span className="mt-1"><MarkIcon look={look} /></span>
               <span className="min-w-0">
                 <span className="text-muted block text-sm">
-                  {nameOf(mark)}, {mark.place ? `step ${mark.place.step + 1}` : "its text has changed"}
+                  {name}, {step === null ? "its text has changed" : `step ${step + 1}`}
                 </span>
-                <span dir="auto" className="line-clamp-2">{mark.quote}</span>
+                <span dir="auto" className="line-clamp-2">{words}</span>
               </span>
             </button>
           </li>

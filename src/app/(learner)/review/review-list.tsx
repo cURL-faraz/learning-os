@@ -19,7 +19,7 @@ export interface ReviewLesson {
 }
 
 /** A question answered here stays to be read, but no longer counts once it is right. */
-export function ReviewList(props: { lessons: ReviewLesson[] }) {
+export function ReviewList(props: { lessons: ReviewLesson[]; hasParked: boolean }) {
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
   const [{ lessons, from }, setShown] = useState({ lessons: props.lessons, from: props.lessons });
   // Newer data comes when something the learner did just before was still being saved.
@@ -47,6 +47,14 @@ export function ReviewList(props: { lessons: ReviewLesson[] }) {
 
   const questionsLeft = lessons.flatMap((lesson) => lesson.questions).filter(({ id }) => results[id] !== "got-it").length;
   const left = amounts(lessons.flatMap(({ exercises }) => exercises).length, questionsLeft);
+  if (!lessons.length && props.hasParked) {
+    return (
+      <div className="mx-auto max-w-[42rem]">
+        <h1>Review</h1>
+        <p className="text-muted mt-4 text-xl">No answers or exercises to go back to. Your parked questions are here.</p>
+      </div>
+    );
+  }
   if (!lessons.length) {
     return (
       <>

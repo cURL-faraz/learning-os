@@ -55,6 +55,16 @@ export async function getToReview(learnerId: string): Promise<ReviewItem[] | nul
   }
 }
 
+/** For questions, which are shown and asked also when their lesson cannot be read now. */
+export async function readLessonsIfPossible(ids: string[]): Promise<Map<string, Lesson>> {
+  try {
+    return await readLessons(ids);
+  } catch (error) {
+    if (error instanceof ContentSourceError) return new Map();
+    throw error;
+  }
+}
+
 /** Those that can be opened, by id. */
 async function readLessons(ids: Iterable<string>): Promise<Map<string, Lesson>> {
   const lessons = new Map<string, Lesson>();

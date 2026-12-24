@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
 import { requireLearner } from "@/auth";
 import type { ReviewItem } from "@/progress";
+import { getAllQuestions, getAnswerProvider } from "@/questions";
 import { PrimaryLink } from "@/ui";
-import { getToReview } from "../learning-state";
+import { getToReview, readLessonsIfPossible } from "../learning-state";
 import { viewQuestion } from "../lessons/[id]/lesson-view";
+import { ParkedList } from "../parked/parked-list";
 import { ReviewList, type ReviewLesson } from "./review-list";
 
 export const metadata: Metadata = { title: "Review" };
 
-/** Questions to answer again and exercises to go back to. It never says how an earlier answer went. */
+/** Questions to answer again, exercises to go back to and parked questions. It never says how an earlier answer went. */
 export default async function ReviewPage() {
   const { id } = await requireLearner();
   const items = await getToReview(id);
@@ -21,7 +23,18 @@ export default async function ReviewPage() {
       </>
     );
   }
-  return <ReviewList lessons={byLesson(items)} />;
+  const titles = new Map<string, string>();
+  const questions = await getAllQuestions(id, async (ids) => {
+    const lessons = await readLessonsIfPossible(ids);
+    for (const [lessonId, { title }] of lessons) titles.set(lessonId, title);
+    return lessons;
+  });
+  return (
+    <>
+      <ReviewList lessons={byLesson(items)} hasParked={questions.length > 0} />
+      <ParkedList questions={questions} titles={Object.fromEntries(titles)} askName={getAnswerProvider()?.name ?? null} />
+    </>
+  );
 }
 
 function byLesson(items: ReviewItem[]): ReviewLesson[] {
