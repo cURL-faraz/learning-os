@@ -1,9 +1,11 @@
 // Signs that a reader cannot see. The exchange's own check refuses the same ones, but for the joiner and
-// the look sign inside an emoji, which are allowed here.
+// the look sign inside an emoji, which are allowed here. This file needs no other one, so the rule and its
+// tests can be copied as they are.
 
 const hidden = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\ufffd]/u;
-const arabic = /\p{Script=Arabic}/u;
-const arabicOrMark = /[\p{Script=Arabic}\p{Mn}]/u;
+/** Not the hidden signs that count as Arabic too, such as its direction mark. */
+const arabic = /(?!\p{Cf})\p{Script=Arabic}/u;
+const arabicOrMark = /(?!\p{Cf})[\p{Script=Arabic}\p{Mn}]/u;
 const picture = /[\p{Extended_Pictographic}\p{Emoji_Modifier}\ufe0f]/u;
 /** Those that may be turned into a picture by the look sign, with the digits of a keycap. */
 const canLookLikePicture = /[\p{Extended_Pictographic}\d#*]/u;
@@ -19,8 +21,12 @@ export function withoutHidden(text: string): string {
         .filter((sign, index) => {
           if (!hidden.test(sign) || sign === "\t") return true;
           const [before = "", after = ""] = [signs[index - 1], signs[index + 1]];
-          // The zero-width non-joiner stands inside most Persian verbs.
-          if (sign === "\u200c") return hasArabic && arabicOrMark.test(before);
+          // The zero-width non-joiner stands inside most Persian verbs, and before the ending of an English
+          // term, a number or a quote. One is writing. Several in a row can hide a message.
+          if (sign === "\u200c") {
+            const isAlone = !hidden.test(before) && (!hidden.test(after) || after === "\t");
+            return isAlone && ((hasArabic && arabicOrMark.test(before)) || arabic.test(after));
+          }
           if (sign === "\u200d") return (hasArabic && arabicOrMark.test(before)) || (picture.test(before) && picture.test(after));
           if (sign === "\ufe0f") return canLookLikePicture.test(before);
           // Marks for one place. Those that turn a whole stretch of text round are never let through.
