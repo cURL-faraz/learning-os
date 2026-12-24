@@ -146,10 +146,11 @@ const syncSchema = z
     if (!NOTES_WRITE_TOKEN) {
       return EXCHANGE_REPOSITORY ? refuse("NOTES_WRITE_TOKEN", "is missing. EXCHANGE_REPOSITORY cannot be used without it") : null;
     }
-    if (!VAULT_REPOSITORY && !EXCHANGE_REPOSITORY) {
-      return refuse("NOTES_WRITE_TOKEN", "is set, but neither VAULT_REPOSITORY nor EXCHANGE_REPOSITORY is");
+    // The exchange needs one as well: its webhook is signed with the vault's secret.
+    if (!VAULT_REPOSITORY) {
+      return refuse("NOTES_WRITE_TOKEN", "needs a vault on GitHub (VAULT_REPOSITORY). On a laptop with VAULT_FOLDER, leave it and EXCHANGE_REPOSITORY out");
     }
-    if (EXCHANGE_REPOSITORY && EXCHANGE_REPOSITORY.toLowerCase() === VAULT_REPOSITORY?.toLowerCase()) {
+    if (EXCHANGE_REPOSITORY?.toLowerCase() === VAULT_REPOSITORY.toLowerCase()) {
       return refuse("EXCHANGE_REPOSITORY", "must be another repository than VAULT_REPOSITORY");
     }
     return { token: NOTES_WRITE_TOKEN, exchange: EXCHANGE_REPOSITORY ?? null };

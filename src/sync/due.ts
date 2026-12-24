@@ -10,6 +10,10 @@ export interface DueInput {
   doneLessons: ReadonlySet<string>;
   review: readonly ReviewItem[];
   questions: readonly ParkedQuestion[];
+  /** Lessons with a mistake in them, which can't be read for now. They keep what was said of them. */
+  broken: ReadonlySet<string>;
+  /** What was written last, if that is known. */
+  previous: Due | null;
 }
 
 /** What `due.json` says, but for `updatedAt`. */
@@ -42,20 +46,24 @@ const unique = (items: readonly string[]) => [...new Set(items)].sort();
 const weakNodes = (review: readonly ReviewItem[], nodesOf: (lesson: string) => string[]) =>
   unique(review.flatMap((item) => (item.kind === "question" ? item.question.nodes : nodesOf(item.lesson.id))));
 
-export function makeDue({ roadmaps, lessons, doneLessons, review, questions }: DueInput): Due {
+export function makeDue({ roadmaps, lessons, doneLessons, review, questions, broken, previous }: DueInput): Due {
   const nodes = roadmaps.flatMap(({ layers }) => layers.flatMap((layer) => layer.nodes));
   const nodesOf = (lesson: string) => unique(nodes.filter((node) => node.lesson === lesson).map(({ id }) => id));
   const open = questions.filter(({ ownAnswer, answer }) => ownAnswer === null && answer === null);
   // The exchange takes an answer only for a lesson under "taught", so one with an open question is there too.
-  const taught = unique([...[...doneLessons].filter((id) => lessons.has(id)), ...open.map(({ lessonId }) => lessonId)]);
+  const kept = new Map(previous?.taught.filter(({ lesson }) => broken.has(lesson)).map((entry) => [entry.lesson, entry]));
+  const keptNodes = new Set([...broken].flatMap((id) => [...nodesOf(id), ...(kept.get(id)?.nodes ?? [])]));
+  const taught = unique([...[...doneLessons].filter((id) => lessons.has(id) || kept.has(id)), ...open.map(({ lessonId }) => lessonId)]);
   return {
     version: 1,
     taught: taught.map((id) => {
+      const before = kept.get(id);
+      if (before) return before;
       const lesson = lessons.get(id);
       const keyPoints = lesson?.keyPoints ?? (lesson ? [lesson.outcome] : []);
       return { lesson: id, title: visibleText(lesson?.title ?? id), nodes: nodesOf(id), keyPoints: keyPoints.map(visibleText) };
     }),
-    weak: weakNodes(review, nodesOf),
+    weak: unique([...weakNodes(review, nodesOf), ...(previous?.weak.filter((node) => keptNodes.has(node)) ?? [])]),
     parked: open.map(({ ref, lessonId, question }) => ({ ref, lesson: lessonId, question: visibleText(question) })).sort((a, b) => (a.ref < b.ref ? -1 : 1)),
   };
 }
@@ -63,14 +71,22 @@ export function makeDue({ roadmaps, lessons, doneLessons, review, questions }: D
 /** In the order in which it is written. */
 export const dueText = ({ version, ...lists }: Due, updatedAt: Date) => `${JSON.stringify({ version, updatedAt: updatedAt.toISOString(), ...lists }, null, 2)}\n`;
 
-const storedSchema = z.object({ version: z.literal(1), taught: z.unknown(), weak: z.unknown(), parked: z.unknown() });
+const strings = z.array(z.string());
+const dueSchema = z.object({
+  version: z.literal(1),
+  taught: z.array(z.object({ lesson: z.string(), title: z.string(), nodes: strings, keyPoints: strings })),
+  weak: strings,
+  parked: z.array(z.object({ ref: z.string(), lesson: z.string(), question: z.string() })),
+});
 
-/** Says whether a `due.json` differs in nothing but its moment. */
-export function saysTheSame(due: Due, text: string): boolean {
+/** Null when the text is not a `due.json`. */
+export function readDue(text: string): Due | null {
   try {
-    const { version, taught, weak, parked } = storedSchema.parse(JSON.parse(text));
-    return JSON.stringify({ version, taught, weak, parked }) === JSON.stringify(due);
+    return dueSchema.parse(JSON.parse(text));
   } catch {
-    return false;
+    return null;
   }
 }
+
+/** Says whether a `due.json` differs in nothing but its moment. */
+export const saysTheSame = (due: Due, text: string) => JSON.stringify(readDue(text)) === JSON.stringify(due);

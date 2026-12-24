@@ -2,11 +2,13 @@ import { createHmac, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
+import { getLesson, refreshContent } from "@/content";
 import type * as Env from "@/env";
 import { getDb, learner, loginAccount, questionAnswer, syncRun, syncState, vaultSnapshot } from "@/db";
 import { saveOwnNotes } from "@/notes";
 import { recordStep } from "@/progress";
 import { answerInOwnWords, getAllQuestions, parkQuestion } from "@/questions";
+import type * as Questions from "@/questions";
 import { stubEnv } from "../../tests/support/env";
 import { FakeGitHubApi, FakeRepository, type Files } from "../../tests/support/fake-github-api";
 import { getSyncStatus, sync } from "./index";
@@ -43,6 +45,14 @@ const settings = (overrides: Record<string, string> = {}) => {
     NOTES_WRITE_TOKEN: github.token, EXCHANGE_REPOSITORY: "someone/exchange", ...overrides,
   });
 };
+/** Set to make taking in one answer fail, as when the database refuses it. */
+let failOn: string | undefined;
+vi.mock("@/questions", async (load) => {
+  const real = await load<typeof Questions>();
+  const takeAnswer: typeof real.takeAnswer = (learnerId, file) =>
+    failOn && (file as { ref: string }).ref === failOn ? Promise.reject(new Error("secret-words")) : real.takeAnswer(learnerId, file);
+  return { ...real, takeAnswer };
+});
 /** The settings are read once per process. */
 vi.mock("@/env", async (load) => {
   const real = await load<typeof Env>();
@@ -57,6 +67,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", github.fetchFrom(realFetch));
   log = vi.spyOn(console, "error").mockImplementation(() => undefined);
   background.length = 0;
+  failOn = undefined;
   settings();
   await freshEnv();
   delete (globalThis as { learningOsVault?: unknown }).learningOsVault;
@@ -80,13 +91,16 @@ async function freshEnv() {
 }
 
 async function lesson() {
-  const { getLesson } = await import("@/content");
   const found = await getLesson(lessonId);
   if (!found) throw new Error("no lesson");
   return found;
 }
 const start = async () => recordStep(me, await lesson(), { index: 0, title: (await lesson()).steps[0]?.title ?? "", isSeen: true });
-const park = (question: string) => parkQuestion(me, lessonId, { id: randomUUID(), stepTitle: "x", quote: "", before: "", after: "", question });
+const park = async (question: string) => {
+  const ref = await parkQuestion(me, lessonId, { id: randomUUID(), stepTitle: "x", quote: "", before: "", after: "", question });
+  if (ref === null) throw new Error("not parked");
+  return ref;
+};
 const run = () => sync(me, atOnce);
 /** So that what failed is tried again, and what was checked is checked again. */
 async function later() {
@@ -201,11 +215,50 @@ describe("writing", () => {
     await run();
     const text = vault.files[noteFile];
     vault.push({ [`Lessons/${lessonId}/lesson.md`]: "broken" });
-    const { refreshContent } = await import("@/content");
     await refreshContent();
     await saveOwnNotes(me, lessonId, { text: "More", version: 0 });
     await run();
     expect(vault.files[noteFile]).toBe(text);
+    expect(await getSyncStatus(me)).toMatchObject({ notes: { failure: null }, exchange: { failure: null } });
+  });
+
+  test("a lesson with a mistake in it keeps its place in due.json", async () => {
+    await start();
+    await park("Why?");
+    await (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId, questionId: "queue-order", nodeIds: ["queues"], response: ["x"], result: "not-yet" });
+    await run();
+    const { taught, weak } = due();
+    expect(weak).toEqual(["queues"]);
+    vault.push({ [`Lessons/${lessonId}/lesson.md`]: "broken" });
+    await refreshContent();
+    await park("How?");
+    await run();
+    expect(due()).toMatchObject({ taught, weak });
+    expect(due().parked).toHaveLength(2);
+  });
+
+  test("when no roadmap can be read, due.json stays and Notes says why", async () => {
+    await start();
+    await run();
+    const before = exchange.files["due.json"];
+    vault.push(Object.fromEntries(Object.keys(vault.files).filter((path) => path.startsWith("Roadmaps/")).map((path) => [path, "broken"])));
+    await refreshContent();
+    await park("How?");
+    await run();
+    expect(exchange.files["due.json"]).toBe(before);
+    expect((await getSyncStatus(me)).exchange?.failure).toContain("No roadmap in the vault can be read");
+  });
+
+  test("an old run that lost its hold writes nothing any more", async () => {
+    await start();
+    github.before = (request) => {
+      if (request === "POST /repos/someone/vault/git/commits") void getDb().then((db) => db.update(syncRun).set({ holder: randomUUID(), heldUntil: new Date(Date.now() + 60_000) }));
+      return undefined;
+    };
+    await run();
+    expect(vault.history).toEqual(["Someone else"]);
+    expect(exchange.history).toEqual(["Someone else"]);
+    expect((await getSyncStatus(me)).notes?.failure).toBeNull();
   });
 
   test("a vault that cannot be read changes no file", async () => {
@@ -263,11 +316,11 @@ describe("never lost, never twice", () => {
 
 describe("when GitHub does not help", () => {
   const answers = {
-    down: { status: 503 }, expired: { status: 401 }, forbidden: { status: 403 }, gone: { status: 404 }, moved: { status: 301, headers: { location: "https://example.test/" } },
+    down: { status: 503 }, expired: { status: 401 }, forbidden: { status: 403 }, gone: { status: 404 }, secondary: { status: 403, body: { message: "You have exceeded a secondary rate limit." } }, moved: { status: 301, headers: { location: "https://example.test/" } },
     limited: { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + 1800) } }, slower: { status: 429, headers: { "retry-after": "900" } }, odd: { status: 200, body: "?" },
   };
   test.each([
-    ["down", "status 503"], ["expired", "wrong or has expired"], ["forbidden", "no access"], ["gone", "no access"], ["moved", "new name"], ["limited", "tries again later"], ["slower", "tries again later"], ["odd", "unexpected answer"],
+    ["down", "status 503"], ["expired", "wrong or has expired"], ["forbidden", "no access"], ["gone", "no access"], ["secondary", "tries again later"], ["moved", "new name"], ["limited", "tries again later"], ["slower", "tries again later"], ["odd", "unexpected answer"],
   ] as const)("%s: the app says so, waits, and goes on when it can", async (kind, words) => {
     await start();
     github.before = () => answers[kind];
@@ -321,6 +374,63 @@ describe("answers from the exchange", () => {
     await run();
     expect(await answers()).toEqual(["Better."]);
     expect(github.requests.filter((request) => request.includes("exchange/git/blobs/")).length).toBeLessThanOrEqual(2);
+  });
+
+  test.each(['sources: ["a\\ud800b"]\nanswer: a', 'answer: "a\\ud800b"', 'answer: "a\\0b"'])("text that is not well formed is refused: %s", async (more) => {
+    await start();
+    const [bad, good] = [await park("Why?"), await park("How?")];
+    exchange.push({ [`questions/2027-01-05-${bad}.yaml`]: answerFile(bad, more), [`questions/2027-01-06-${good}.yaml`]: answerFile(good) });
+    await run();
+    expect((await answers()).filter(Boolean)).toEqual(["First come, first served."]);
+    expect((await getSyncStatus(me)).exchange).toMatchObject({ failure: null, refused: [{ file: `questions/2027-01-05-${bad}.yaml` }] });
+  });
+
+  test("a lesson the database cannot look up is refused as well", async () => {
+    await start();
+    const ref = await park("Why?");
+    exchange.push({ [`questions/2027-01-05-${ref}.yaml`]: `version: 1\nref: ${ref}\nlesson: "a\\0\\ud800"\nquestion: Why?\nanswer: a\n` });
+    await run();
+    expect((await getSyncStatus(me)).exchange?.refused[0]?.reason).toMatch(/^lesson: /);
+  });
+
+  test("whatever goes wrong with one file, it is named, tried again, and the others are taken in", async () => {
+    await start();
+    const [bad, good] = [await park("Why?"), await park("How?")];
+    exchange.push({ [`questions/2027-01-05-${bad}.yaml`]: answerFile(bad), [`questions/2027-01-06-${good}.yaml`]: answerFile(good) });
+    failOn = bad;
+    await run();
+    expect(await answers()).toEqual([null, "First come, first served."]);
+    expect((await getSyncStatus(me)).exchange).toMatchObject({ failure: null, refused: [{ file: `questions/2027-01-05-${bad}.yaml`, reason: "The app could not take it in. It tries again" }] });
+    expect(JSON.stringify(log.mock.calls)).not.toContain("secret-words");
+    failOn = undefined;
+    await later();
+    await run();
+    expect(await answers()).toEqual(["First come, first served.", "First come, first served."]);
+    expect((await getSyncStatus(me)).exchange?.refused).toEqual([]);
+  });
+
+  test("when GitHub stops halfway, what was taken in is known", async () => {
+    await start();
+    const [one, two] = [await park("Why?"), await park("How?")];
+    exchange.push({ [`questions/2027-01-05-${one}.yaml`]: answerFile(one), [`questions/2027-01-06-${two}.yaml`]: answerFile(two, "answer: b") });
+    let downloads = 0;
+    github.before = (request) => (request.includes("exchange/git/blobs/") && ++downloads === 2 ? { status: 503 } : undefined);
+    await run();
+    const files = async () => (await (await getDb()).select().from(syncState)).find(({ kind }) => kind === "answers")?.files as string[][];
+    expect((await files()).map(([path]) => path)).toEqual([`questions/2027-01-05-${one}.yaml`]);
+    expect((await getSyncStatus(me)).exchange?.failure).toContain("503");
+  });
+
+  test("the newest date wins, also when an older file is corrected later", async () => {
+    await start();
+    const ref = await park("Why?");
+    exchange.push({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: Old."), [`questions/2027-01-09-${ref}.yaml`]: answerFile(ref, "answer: New.") });
+    await run();
+    exchange.push({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: Old and corrected.") });
+    await later();
+    await run();
+    expect(await answers()).toEqual(["New."]);
+    expect((await getSyncStatus(me)).exchange?.refused).toEqual([]);
   });
 
   const hostile: [string, (ref: string) => Files][] = [

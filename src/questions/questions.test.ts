@@ -241,7 +241,7 @@ test("hidden signs and a huge table that got saved anyway are not shown", async 
   const { eq } = await import("drizzle-orm");
   const save = async (answer: string) => (await getDb()).update(parkedQuestion).set({ answer, sources: ["A\u202ebook"] }).where(eq(parkedQuestion.ref, ref));
   await save("a&#x202e;b&#8203;c\u3164d");
-  expect((await only()).answer).toEqual({ html: '<p dir="auto">abcd</p>\n', sources: [{ title: "Abook", url: null }] });
+  expect((await only()).answer).toEqual({ html: '<p dir="auto">abcd</p>\n', markdown: "a&#x202e;b&#8203;cd", sources: [{ title: "Abook", url: null }] });
   await save(`|${"a|".repeat(600)}\n|${"-|".repeat(600)}\n${"|\n".repeat(700)}`);
   const { html = "" } = (await only()).answer ?? {};
   expect(html.length).toBeLessThan(10_000);

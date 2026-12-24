@@ -49,7 +49,7 @@ function describe({ notes, exchange }: Status, timeZone?: string): { line: strin
     const since = notes.writtenAt ? `The files there are from ${shownMoment(notes.writtenAt, timeZone)}.` : "";
     return { line: "Your notes could not be written to Obsidian", details: [notes.failure, `${since} ${isSafe}`.trim(), ...(passedOn && exchange?.failure !== notes.failure ? [passedOn] : [])], needsAttention: true };
   }
-  if (passedOn) return { line: "The exchange could not be reached", details: [passedOn, isSafe], needsAttention: true };
+  if (passedOn) return { line: "The exchange could not be updated", details: [passedOn, isSafe], needsAttention: true };
   if (!notes) {
     return { line: "Your notes are not in Obsidian yet", details: ["They are safe in the app. To have them in Obsidian too, the app needs a token of its own: docs/deploy.md has the steps."], needsAttention: false };
   }

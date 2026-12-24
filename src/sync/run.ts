@@ -6,8 +6,8 @@ import { getNoteFiles } from "@/notes";
 import { getProgress, getReview } from "@/progress";
 import { getAllQuestions, takeAnswer } from "@/questions";
 import { maxAnswerBytes, readAnswerFile, refOf, taken } from "./answer-file";
-import { dueText, makeDue, saysTheSame } from "./due";
-import { blobHash, openRepository, SyncError, type FileToWrite } from "./repository";
+import { dueText, makeDue, readDue, saysTheSame } from "./due";
+import { blobHash, LostHoldError, openRepository, SyncError, type Entry, type FileToWrite } from "./repository";
 import { askForRun, becomeHolder, beginCheck, endCheck, getState, saveState, stayHolder, stopHolding, type Kind } from "./state";
 
 /** Even when nothing seems to have changed, the repositories are looked at again after this time. */
@@ -16,6 +16,8 @@ const RETRY_MS = 60_000;
 /** More than this in one go is left for the next. */
 const MAX_NEW_ANSWERS = 50;
 const EXCHANGE_BRANCH = "main";
+/** In the place of the hash of a file that has to be tried again. */
+const unknownHash = "?";
 
 const isRecent = (moment: Date | null | undefined) => Boolean(moment && Date.now() - moment.getTime() < LOOK_AGAIN_MS);
 
@@ -27,6 +29,7 @@ async function attempt(learnerId: string, kind: Kind, repository: string, work: 
     await work();
     if (state?.failure) await saveState(learnerId, kind, repository, { failure: null, retryAt: null });
   } catch (error) {
+    if (error instanceof LostHoldError) throw error;
     const isKnown = error instanceof SyncError || error instanceof ContentSourceError;
     // Anything else may quote what the learner wrote, so only its kind is told.
     const failure = isKnown ? error.message : "Something went wrong in the app.";
@@ -36,14 +39,18 @@ async function attempt(learnerId: string, kind: Kind, repository: string, work: 
   }
 }
 
+/** `known` tells one content from another: a hash, or all it says. */
+type Written = FileToWrite & { known: string };
+const messages = { notes: "Update the cheat sheets", due: "Update what is due" };
+
 /** Writes what differs from what was written last. Without a difference GitHub is not asked, unless that was long ago. */
-async function writeFiles(learnerId: string, kind: "notes" | "due", options: Parameters<typeof openRepository>[0], message: string, files: (FileToWrite & { hash: string })[]) {
+async function writeFiles(learnerId: string, kind: "notes" | "due", options: Parameters<typeof openRepository>[0], files: Written[], holder: string) {
   const { repository } = options;
   const state = await getState(learnerId, kind, repository);
-  if (isRecent(state?.checkedAt) && files.every(({ path, hash }) => state?.files?.get(path) === hash)) return;
+  if (isRecent(state?.checkedAt) && files.every(({ path, known }) => state?.files?.get(path) === known)) return;
   const checkedAt = new Date();
-  const { hasWritten } = await openRepository(options).write(files, message);
-  await saveState(learnerId, kind, repository, { files: new Map(files.map(({ path, hash }) => [path, hash])), checkedAt, ...(hasWritten && { writtenAt: new Date() }) });
+  const { hasWritten } = await openRepository(options).write(files, messages[kind], async () => (await stayHolder(learnerId, holder)) !== null);
+  await saveState(learnerId, kind, repository, { files: new Map(files.map(({ path, known }) => [path, known])), checkedAt, ...(hasWritten && { writtenAt: new Date() }) });
 }
 
 /** Takes in every answer that is new or was corrected. */
@@ -55,34 +62,56 @@ async function readAnswers(learnerId: string, repository: string, token: string)
   const exchange = openRepository({ target: "exchange", repository, branch: EXCHANGE_BRANCH, token });
   const { tree } = await exchange.head();
   const entries = (await exchange.list(tree)).filter(({ path, isFolder }) => path.startsWith("questions/") && !isFolder && !/(^|\/)\.[^/]*$/.test(path));
-  // By path the hash, a space, and "taken" or why not.
+  // By path the hash, a space, and "taken" or why not. What went wrong in the app has no hash: it is tried again.
   const known = new Map<string, string>();
-  let left = MAX_NEW_ANSWERS;
-  // The names start with the day, so that a later answer to the same question comes last.
-  for (const { path, sha, size, isFile } of entries.sort((a, b) => (a.path < b.path ? -1 : 1))) {
-    const before = state?.files?.get(path);
-    if (before?.startsWith(`${sha} `)) {
-      known.set(path, before);
-      continue;
-    }
-    if (left-- <= 0) continue;
+  const isKnown = (path: string, sha: string) => state?.files?.get(path)?.startsWith(`${sha} `);
+  for (const { path, sha } of entries) if (isKnown(path, sha)) known.set(path, state?.files?.get(path) ?? "");
+  const wasTaken = (path: string) => known.get(path)?.endsWith(` ${taken}`);
+  // New ones first, so that those which keep going wrong are never in their way.
+  const rank = ({ path }: { path: string }) => (state?.files?.get(path)?.startsWith(`${unknownHash} `) ? 1 : 0);
+  const waiting = entries.filter(({ path, sha }) => !isKnown(path, sha)).sort((a, b) => rank(a) - rank(b) || (a.path < b.path ? -1 : 1));
+
+  const takeIn = async ({ path, sha, size, isFile }: Entry): Promise<string> => {
     const ref = isFile ? refOf(path) : null;
-    let result: string = taken;
-    if (!ref) result = "It is not named questions/YYYY-MM-DD-<ref>.yaml";
-    else if (size > maxAnswerBytes) result = "It is larger than 16 KB";
-    else {
-      const file = readAnswerFile(ref, await exchange.download(sha));
-      const outcome = file.ok ? await takeAnswer(learnerId, file.content) : file;
-      if (!outcome.ok) result = outcome.reason;
+    if (!ref) return "It is not named questions/YYYY-MM-DD-<ref>.yaml";
+    if (size > maxAnswerBytes) return "It is larger than 16 KB";
+    const file = readAnswerFile(ref, await exchange.download(sha));
+    if (!file.ok) return file.reason;
+    // The names start with the day. An older answer that is corrected later never replaces a newer one.
+    if (entries.some((other) => other.path > path && refOf(other.path) === ref && wasTaken(other.path))) return taken;
+    const outcome = await takeAnswer(learnerId, file.content);
+    return outcome.ok ? taken : outcome.reason;
+  };
+  try {
+    for (const entry of waiting.slice(0, MAX_NEW_ANSWERS)) {
+      try {
+        known.set(entry.path, `${entry.sha} ${await takeIn(entry)}`);
+      } catch (error) {
+        // GitHub's failures are not about this file.
+        if (error instanceof SyncError) throw error;
+        console.error("Taking in an answer failed:", error instanceof Error ? error.name : "unknown error");
+        known.set(entry.path, `${unknownHash} The app could not take it in. It tries again`);
+      }
     }
-    known.set(path, `${sha} ${result}`);
+  } finally {
+    await saveState(learnerId, "answers", repository, { files: known });
   }
-  await saveState(learnerId, "answers", repository, { files: known });
-  if (left >= 0) await endCheck(learnerId, "answers", repository, checkedAt);
+  // What is left over is for the next chance.
+  if (waiting.length <= MAX_NEW_ANSWERS) await endCheck(learnerId, "answers", repository, checkedAt);
+}
+
+/** Without any roadmap every lesson would lose its nodes, so then nothing is said at all. */
+function readRoadmaps(vault: Awaited<ReturnType<typeof getLatestVault>>) {
+  try {
+    return vault?.roadmaps() ?? [];
+  } catch (error) {
+    if (!(error instanceof ContentError)) throw error;
+    throw new SyncError("No roadmap in the vault can be read. The Roadmap screen says what to correct.");
+  }
 }
 
 /** Everything once. What there is to write follows from what is stored, never from who asked. */
-async function runOnce(learnerId: string): Promise<void> {
+async function runOnce(learnerId: string, holder: string): Promise<void> {
   const { sync, vault: source, BETTER_AUTH_URL } = getEnv();
   if (!sync) return;
   const { exchange, token } = sync;
@@ -113,8 +142,8 @@ async function runOnce(learnerId: string): Promise<void> {
     await attempt(learnerId, "notes", repository, async () => {
       const sheets = await getNoteFiles(learnerId, readLessons, BETTER_AUTH_URL);
       // A lesson with a mistake in it can't be read for now. Its file stays as it was.
-      const files = sheets.filter(({ name }) => !broken.has(name.replace(/\.md$/, ""))).map(({ name, text }) => ({ path: `Notes/Auto/${name}`, text, hash: blobHash(text) }));
-      await writeFiles(learnerId, "notes", { target: "vault", repository, branch, token }, "Update the cheat sheets", files);
+      const files = sheets.filter(({ name }) => !broken.has(name.replace(/\.md$/, ""))).map(({ name, text }) => ({ path: `Notes/Auto/${name}`, text, known: blobHash(text) }));
+      await writeFiles(learnerId, "notes", { target: "vault", repository, branch, token }, files, holder);
     });
   }
   if (exchange) {
@@ -124,9 +153,10 @@ async function runOnce(learnerId: string): Promise<void> {
       const lessons = await readLessons([...progress.keys(), ...questions.map(({ lessonId }) => lessonId)]);
       const doneLessons = new Set([...progress].flatMap(([id, { status }]) => (status === "done" ? id : [])));
       const review = await getReview(learnerId, [...lessons.values()]);
-      const due = makeDue({ roadmaps: (await openVault())?.roadmaps() ?? [], lessons, doneLessons, review, questions });
-      const file = { path: "due.json", text: dueText(due, new Date()), hash: blobHash(JSON.stringify(due)), isSame: (current: string) => saysTheSame(due, current) };
-      await writeFiles(learnerId, "due", { target: "exchange", repository: exchange, branch: EXCHANGE_BRANCH, token }, "Update what is due", [file]);
+      const said = (await getState(learnerId, "due", exchange))?.files?.get("due.json");
+      const due = makeDue({ roadmaps: readRoadmaps(await openVault()), lessons, doneLessons, review, questions, broken, previous: said === undefined ? null : readDue(said) });
+      const file = { path: "due.json", text: dueText(due, new Date()), known: JSON.stringify(due), isSame: (current: string) => saysTheSame(due, current) };
+      await writeFiles(learnerId, "due", { target: "exchange", repository: exchange, branch: EXCHANGE_BRANCH, token }, [file], holder);
     });
   }
 }
@@ -160,10 +190,12 @@ export async function sync(learnerId: string, pace: Partial<Pace> = {}): Promise
         asked = await stayHolder(learnerId, holder);
       }
       if (!asked) return;
-      await runOnce(learnerId);
+      await runOnce(learnerId, holder);
       if (await stopHolding(learnerId, holder, asked.askedAt)) return;
       if (Date.now() - begun > stopMs) return;
     }
+  } catch (error) {
+    if (!(error instanceof LostHoldError)) throw error;
   } finally {
     await stopHolding(learnerId, holder);
   }

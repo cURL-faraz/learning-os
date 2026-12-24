@@ -32,7 +32,7 @@ test("a failure says why, what is there, and that nothing is lost", () => {
   expect(isOpen).toBe(true);
   expect(text).toContain("Your notes could not be written to Obsidian The token has expired. The files there are from 5 Jan, 10:00. Nothing is lost");
   expect(text.split("The token has expired.")).toHaveLength(2);
-  expect(show({ notes: good, exchange: { failure: "No access.", refused: [] } }).text).toContain("The exchange could not be reached");
+  expect(show({ notes: good, exchange: { failure: "No access.", refused: [] } }).text).toContain("The exchange could not be updated");
 });
 
 test("answers and files that were left out are named, as text", () => {

@@ -247,7 +247,7 @@ export const syncState = pgTable(
     learnerId: learnerId(),
     kind: text("kind", { enum: ["notes", "due", "answers"] }).notNull(),
     repository: text("repository").notNull(),
-    /** By path: the hash of a file that was written, or what became of one that was read. The sync module checks it. */
+    /** By path: the hash of a file that was written or what it says, or what became of one that was read. The sync module checks it. */
     files: jsonb("files").$type<unknown>(),
     /** The last time everything was as it should be. Null: look again at the next chance. */
     checkedAt: moment("checked_at"),

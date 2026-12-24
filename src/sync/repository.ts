@@ -18,6 +18,9 @@ export class SyncError extends Error {
   }
 }
 
+/** Another instance took over. It does the rest, so this is no failure to tell. */
+export class LostHoldError extends Error {}
+
 export interface FileToWrite {
   path: string;
   text: string;
@@ -38,8 +41,11 @@ export interface Repository {
   head: () => Promise<{ commit: string; tree: string }>;
   list: (tree: string) => Promise<Entry[]>;
   download: (sha: string) => Promise<Uint8Array>;
-  /** Makes the files what they should be, in one commit on top of the latest. Without a difference there is no commit. */
-  write: (files: readonly FileToWrite[], message: string) => Promise<{ hasWritten: boolean }>;
+  /**
+   * Makes the files what they should be, in one commit on top of the latest. Without a difference there is no
+   * commit. `stillMayWrite` is asked just before each try to add it, so that an old run never undoes a newer one.
+   */
+  write: (files: readonly FileToWrite[], message: string, stillMayWrite?: () => Promise<boolean>) => Promise<{ hasWritten: boolean }>;
 }
 
 const shaSchema = z.string().regex(/^[\da-f]{40,64}$/);
@@ -91,7 +97,9 @@ export function openRepository(options: { target: Target; repository: string; br
     }
     const { status, headers } = response;
     if (response.ok || accept.includes(status)) return response;
-    if (status === 429 || (status === 403 && (headers.has("retry-after") || headers.get("x-ratelimit-remaining") === "0"))) {
+    // One of the limits is only named in the text of the answer.
+    const isLimit = async () => headers.has("retry-after") || headers.get("x-ratelimit-remaining") === "0" || /rate limit/i.test(await response.text().catch(() => ""));
+    if (status === 429 || (status === 403 && (await isLimit()))) {
       throw new SyncError("GitHub takes no more requests for now. The app tries again later.", comeBackAt(headers));
     }
     if (status === 401) throw new SyncError("The token for writing notes is wrong or has expired (NOTES_WRITE_TOKEN).");
@@ -150,7 +158,7 @@ export function openRepository(options: { target: Target; repository: string; br
     head,
     list,
     download,
-    async write(files, message) {
+    async write(files, message, stillMayWrite = () => Promise.resolve(true)) {
       for (const { path } of files) if (!mayWrite(target, path)) throw new Error("The app may not write this file.");
       if (!files.length) return { hasWritten: false };
       let latest = await head();
@@ -169,6 +177,7 @@ export function openRepository(options: { target: Target; repository: string; br
         // On top of the latest tree: every file that is not named stays as it is.
         const tree = await read(await ask("POST", "git/trees", { body: { base_tree: latest.tree, tree: made } }), madeSchema);
         const commit = await read(await ask("POST", "git/commits", { body: { message, tree: tree.sha, parents: [latest.commit] } }), madeSchema);
+        if (!(await stillMayWrite())) throw new LostHoldError();
         const moved = await ask("PATCH", `git/refs/heads/${encodeURIComponent(branch)}`, { body: { sha: commit.sha, force: false }, accept: [409, 422] });
         if (moved.ok) return { hasWritten: true };
         // Someone else pushed in between: begin again from what they made.

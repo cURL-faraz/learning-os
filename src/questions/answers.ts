@@ -42,7 +42,8 @@ const source = line(500)
 const answerSchema = z.strictObject({
   version: z.literal(1),
   ref: z.string().regex(/^[a-z\d]{2,16}$/),
-  lesson: z.string().max(300),
+  // Goes into a query, and the database refuses signs that are not text.
+  lesson: z.string().max(300).regex(/^[a-z\d]+(-[a-z\d]+)*$/, "is not the id of a lesson"),
   question: z.string().max(5000),
   answer: line(4000)
     .refine((text) => text.trim() !== "", "is empty")

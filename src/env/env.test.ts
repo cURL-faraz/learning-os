@@ -130,7 +130,8 @@ test.each([
   [{ NOTES_WRITE_TOKEN: "to ken" }, "NOTES_WRITE_TOKEN: must be one GitHub token"],
   [{ NOTES_WRITE_TOKEN: "token_2", EXCHANGE_REPOSITORY: "exchange" }, "EXCHANGE_REPOSITORY: must look like owner/name"],
   [{ NOTES_WRITE_TOKEN: "token_2", EXCHANGE_REPOSITORY: "Someone/Vault" }, "EXCHANGE_REPOSITORY: must be another repository"],
-  [{ NOTES_WRITE_TOKEN: "token_2", VAULT_REPOSITORY: "", VAULT_READ_TOKEN: "", VAULT_WEBHOOK_SECRET: "" }, "NOTES_WRITE_TOKEN: is set, but neither"],
+  [{ NOTES_WRITE_TOKEN: "token_2", EXCHANGE_REPOSITORY: "someone/exchange", VAULT_FOLDER: "fixtures/vault", VAULT_REPOSITORY: "", VAULT_READ_TOKEN: "", VAULT_WEBHOOK_SECRET: "" }, "NOTES_WRITE_TOKEN: needs a vault on GitHub"],
+  [{ NOTES_WRITE_TOKEN: "token_2", VAULT_REPOSITORY: "", VAULT_READ_TOKEN: "", VAULT_WEBHOOK_SECRET: "" }, "NOTES_WRITE_TOKEN: needs a vault on GitHub"],
 ])("%j is refused with the fix, and without the token", async (values, fix) => {
   const error = await load({ ...github, ...values }).catch((caught: unknown) => String(caught));
   expect(error).toContain(fix);
