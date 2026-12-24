@@ -58,6 +58,8 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
   const { step, moves } = place;
   const [marks, setMarks] = useState(initial);
   const [menuAt, setMenu] = useState<{ target: MenuTarget; moves: number } | null>(null);
+  /** Text that was selected again for the learner. The menu does not come up for it. */
+  const [quietRange, setQuietRange] = useState<Range | null>(null);
   const movesNow = useRef(moves);
   useEffect(() => { movesNow.current = moves; }, [moves]);
   const [news, setNews] = useState<{ text: string; before: Mark[] | null; about?: Range | undefined; moves: number } | null>(null);
@@ -183,6 +185,8 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     menu: menuAt?.moves === moves ? menuAt.target : null,
     openMenu,
     closeMenu,
+    quietRange,
+    setQuietRange,
     highlightOn,
     highlight,
     stopAfter,
