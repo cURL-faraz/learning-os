@@ -81,4 +81,5 @@ export async function passStopMark(learnerId: string, lesson: Lesson, shown: { i
   await saveMarks(learnerId, lesson.id, { save: [], remove: [stop.id] });
 }
 
-const finderFor = ({ steps }: Lesson) => quoteFinder(steps.map((step) => ({ title: step.title, text: readText(step).text })));
+/** Finds quotes in the text of a lesson, as a learner sees it. */
+export const finderFor = ({ steps }: Lesson) => quoteFinder(steps.map((step) => ({ title: step.title, text: readText(step).text })));

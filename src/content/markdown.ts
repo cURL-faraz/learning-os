@@ -14,16 +14,17 @@ export interface Markdown {
 const obsidianLink = /!?\[\[[^[\]\n]+\]\]/g;
 /** Inline code up to this length fits one line on a phone, also in a list. */
 const shortCode = 24;
-const htmlTag = /<(?:\/?[a-z][^<>]*>|!--)/i;
+export const htmlTag = /<(?:\/?[a-z][^<>]*>|!--)/i;
 
 /**
  * The parser never lets raw HTML through (`html: false` shows it as text), and a link that does not
  * go to http, https or a mail address is an error, so the output needs no sanitiser.
  */
-export function readMarkdown(text: string, problems: FileProblems): Markdown {
+export function readMarkdown(text: string, problems: FileProblems, { hasLinks = true } = {}): Markdown {
   const markdown = new MarkdownIt({ html: false, linkify: false, typographer: false });
   // A line of dashes under text is a divider, not a second way to write a step title.
   markdown.disable("lheading");
+  if (!hasLinks) markdown.disable(["link", "image", "autolink", "reference"]);
   // Every address is let through here and judged in `inspectInline`, where its line is known.
   markdown.validateLink = () => true;
 

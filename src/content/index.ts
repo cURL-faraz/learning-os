@@ -24,6 +24,9 @@ export { githubSource } from "./github-source";
 export { maxKilobytes, type ContentSource, type Snapshot } from "./snapshot";
 export { ContentError, ContentSourceError, type Problem } from "./problems";
 
+// Markdown that did not come from the vault.
+export { readForeignMarkdown, type ForeignMarkdown } from "./foreign-markdown";
+
 // The shape of content. Quizzes and scenes share these schemas.
 export {
   boardReferenceSchema,
