@@ -28,7 +28,7 @@ async function expectAxe(page: Page) {
       do {
         await frame();
         await frame();
-      } while (document.getAnimations().length);
+      } while (document.getAnimations().some(({ playState }) => playState === "running")); // Closed details keep their finished ones.
     });
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations.flatMap(({ id, nodes }) => nodes.map(({ html, failureSummary }) => `${id}: ${html} ${failureSummary}`)), colorScheme).toEqual([]);
