@@ -53,7 +53,7 @@ export async function getQuestions(learnerId: string, lesson: Lesson): Promise<P
     .select()
     .from(parkedQuestion)
     .where(and(eq(parkedQuestion.learnerId, learnerId), eq(parkedQuestion.lessonId, lesson.id)))
-    .orderBy(parkedQuestion.createdAt);
+    .orderBy(parkedQuestion.createdAt, parkedQuestion.id);
   if (!rows.length) return [];
   const find = findIn(lesson);
   return rows.map((row) => read(row, find));
@@ -62,7 +62,7 @@ export async function getQuestions(learnerId: string, lesson: Lesson): Promise<P
 /** Every parked question, oldest first, also those of lessons that cannot be read. */
 export async function getAllQuestions(learnerId: string, readLessons: ReadLessons): Promise<ParkedQuestion[]> {
   const db = await getDb();
-  const rows = await db.select().from(parkedQuestion).where(eq(parkedQuestion.learnerId, learnerId)).orderBy(parkedQuestion.createdAt);
+  const rows = await db.select().from(parkedQuestion).where(eq(parkedQuestion.learnerId, learnerId)).orderBy(parkedQuestion.createdAt, parkedQuestion.id);
   return readAll(rows, readLessons);
 }
 

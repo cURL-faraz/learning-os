@@ -38,6 +38,8 @@ const about = (words: string, question = "Why?"): QuestionInput => {
   return { id: randomUUID(), question, ...quoteAt("One", text, from, from + words.length) };
 };
 const aboutStep = (stepTitle: string, question = "Why?"): QuestionInput => ({ id: randomUUID(), question, stepTitle, quote: "", before: "", after: "" });
+/** The oldest comes first, and the clock counts in milliseconds. */
+const nextMoment = () => new Promise((resolve) => setTimeout(resolve, 3));
 const only = async (lesson = now) => {
   const [question, ...others] = await getQuestions(me, lesson);
   if (!question || others.length) throw new Error("There is not exactly one question.");
@@ -47,6 +49,7 @@ const file = (ref: string, change: object = {}) => ({ version: 1, ref, lesson: "
 
 test("a question comes back at its words or at its step, and is not lost when they change", async () => {
   await parkQuestion(me, "l", about("whoever came first"));
+  await nextMoment();
   await parkQuestion(me, "l", aboutStep("Two"));
   expect(await getQuestions(me, now)).toMatchObject([
     { question: "Why?", quote: "whoever came first", step: 0, range: { from: 15, to: 33 }, ownAnswer: null, answer: null },
@@ -109,6 +112,7 @@ test("what another tab saved since is not overwritten, and the same words twice 
 
 test("all questions come with those of lessons that cannot be read", async () => {
   await parkQuestion(me, "l", about("queue"));
+  await nextMoment();
   await parkQuestion(me, "gone", aboutStep("One"));
   const asked: string[][] = [];
   const all = await getAllQuestions(me, (ids) => {
