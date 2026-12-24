@@ -54,7 +54,7 @@ const quiet =
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, sessionEnd, visitUntil, standing: known, marks: savedMarks, parkedQuestions, ownNotes, askName }] = useState(props);
+  const [{ lesson, initial, sessionEnd, visitUntil, standing: known, marks: savedMarks, parkedQuestions, askName }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
   const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, visitUntil, standing: known });
@@ -79,7 +79,7 @@ export function LessonPlayer(props: Props) {
   const marks = useMarks({ lessonId: lesson.id, steps, initial: savedMarks, place, isVisit: visitUntil !== null });
   const parked = useParked({ lesson, initial: parkedQuestions, place, marks });
   const entries = entriesOf(marks, parked);
-  const notes = useOwnNotes(lesson.id, ownNotes);
+  const notes = useOwnNotes(lesson.id, props.ownNotes);
   const { beforeOpenAgain } = place;
   const { save: saveNotes } = notes;
   useEffect(() => beforeOpenAgain(saveNotes), [beforeOpenAgain, saveNotes]);

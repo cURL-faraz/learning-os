@@ -9,6 +9,7 @@ keyPoints:
   - Read the whole paragraph first, and only then choose the few words that say what it said.
   - An example is worth a mark when you could tell it to a friend without the page in front of you.
   - More than three marks on a page is a sign that you have not chosen yet, so take the weaker ones away.
+  - In a plain text file, `==two signs==` around the words do the same as a marker on paper.
 sources:
   - id: sample-handbook
     title: The Sample Handbook

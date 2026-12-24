@@ -38,3 +38,12 @@ test("a long text shows each word with the words around it", () => {
   for (const word of text.split(" ")) expect(`${filler}the QUEUE is fair and stack not …`).toContain(word);
   expect(showWords(prepare("Short."), ["none"])).toEqual([{ text: "Short.", isMatch: false }]);
 });
+
+test("other ways to write a word are the same word", () => {
+  for (const [text, query] of [["می شود", "می\u200cشود"], ["می\u200cشود", "می شود"], ["میشود", "می\u200cشود"], ["خانۀ من", "خانه"], ["خانه", "خانۀ"], ["مسئله", "مساله"], ["مساله", "مسئله"], ["مسأله", "مسئله"], ["رئیس", "رییس"], ["رییس", "رئیس"], ["مسئول", "مسؤول"], ["Straße", "strasse"], ["strasse", "Straße"]] as const) {
+    expect(has(text, query), `${query} in ${text}`).toBe(true);
+  }
+  expect(marked("این می شود.", "می\u200cشود")).toEqual(["می شود"]);
+  expect(marked("Die Straße", "strasse")).toEqual(["Straße"]);
+  expect(has("(a+b) [c]", "(a+ [c")).toBe(true);
+});

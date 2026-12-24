@@ -30,7 +30,7 @@ export async function getCheatSheets(learnerId: string, readLessons: ReadLessons
   const answers = await getAnswers(learnerId, lessons.values());
   const touchedAt = (id: string) => started.get(id)?.touchedAt.getTime() ?? 0;
   return ids
-    .sort((a, b) => touchedAt(b) - touchedAt(a))
+    .sort((a, b) => touchedAt(b) - touchedAt(a) || (a < b ? -1 : 1))
     .map((lessonId) =>
       makeCheatSheet({
         lessonId,

@@ -58,7 +58,7 @@ summary: One sentence a learner reads before starting.
 timeBox: 25            # minutes
 difficulty: 1          # 1 to 3
 outcome: What the learner can do afterwards.
-keyPoints:             # optional: 3 to 7 sentences, up to 200 characters each, for the cheat sheet
+keyPoints:             # optional: 3 to 7 sentences, up to 200 characters each, for the cheat sheet. `code` and **bold** may be used
   - One thing to remember.
   - Another thing to remember.
   - A third thing to remember.

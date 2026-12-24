@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { readForeignMarkdown } from "@/content";
 import { getDb, parkedQuestion } from "@/db";
-import { withoutHidden } from "./hidden";
+import { withoutHidden } from "@/text";
 
 /** An answer from the provider, ready to show. */
 export interface Answer {
@@ -46,6 +46,8 @@ const answerSchema = z.strictObject({
   question: z.string().max(5000),
   answer: line(4000)
     .refine((text) => text.trim() !== "", "is empty")
+    // The Templater plugin runs what stands in it, also in code.
+    .refine((text) => !text.includes("<%"), "has a template command")
     .superRefine((text, context) => {
       const { html, words, hasLink, hasHtml } = readForeignMarkdown(text);
       if (html.length > longestHtml) context.addIssue({ code: "custom", message: "has a table that is too large" });

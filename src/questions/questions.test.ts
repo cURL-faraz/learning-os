@@ -247,3 +247,9 @@ test("hidden signs and a huge table that got saved anyway are not shown", async 
   expect(html.length).toBeLessThan(10_000);
   expect(html).not.toContain("<table");
 });
+
+test("an answer with a Templater command is refused", async () => {
+  const ref = await parkNew(me, "l", about("queue"));
+  for (const answer of ["Run <%* x %>", "`<% x %>`"]) expect(await takeAnswer(me, file(ref, { answer })), answer).toMatchObject({ ok: false });
+  expect((await only()).answer).toBeNull();
+});

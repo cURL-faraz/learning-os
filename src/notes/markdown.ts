@@ -1,11 +1,12 @@
 import { codeBlock, escapeMarkdown, quoteBlock, rewriteMarkdown } from "@/content";
-import { meaningNames, resultNames } from "@/words";
+import { count, meaningNames, resultNames } from "@/words";
 import type { CheatSheet } from "./sheet";
 
 const oneLine = (text: string) => escapeMarkdown(text.replace(/\s+/g, " ").trim());
 /** A quote or an answer in plain words. */
 const lines = (text: string) => escapeMarkdown(text.trim());
-const bullets = (items: readonly string[]) => items.map((item) => `- ${lines(item).replaceAll("\n", "\n  ")}`).join("\n");
+const list = (items: readonly string[]) => items.map((item) => `- ${item.replaceAll("\n", "\n  ")}`).join("\n");
+const bullets = (items: readonly string[]) => list(items.map(lines));
 
 /**
  * The cheat sheet as a Markdown file for Obsidian. The same sheet always gives the same text, so a file
@@ -26,7 +27,7 @@ export function cheatSheetMarkdown(sheet: CheatSheet, appUrl: string): string {
     links.filter(Boolean).join(" · "),
     ...(hasLesson ? [] : ["This lesson can’t be opened now. Your own part is all here."]),
     ...(outcome === null ? [] : [lines(outcome)]),
-    ...part("Key points", keyPoints.length ? [bullets(keyPoints)] : []),
+    ...part("Key points", keyPoints.length ? [list(keyPoints.map((point) => rewriteMarkdown(point)))] : []),
     ...part(
       "Highlights",
       highlights.flatMap(({ meaning, entries }) => [
@@ -34,7 +35,7 @@ export function cheatSheetMarkdown(sheet: CheatSheet, appUrl: string): string {
         ...entries.flatMap(({ quote, step }) => [quoteBlock(lines(quote)), place(step)]),
       ]),
     ),
-    ...part("Own notes", ownNotes.trim() ? [rewriteMarkdown(ownNotes)] : []),
+    ...part("Own notes", ownNotes.trim() ? [rewriteMarkdown(ownNotes, 2)] : []),
     ...part("Questions", [
       ...questions.flatMap(({ question, quote, ownAnswer, answer, step }) => [
         `### ${oneLine(question)}`,
@@ -44,7 +45,7 @@ export function cheatSheetMarkdown(sheet: CheatSheet, appUrl: string): string {
         answer?.sources.length ? `**Sources**\n\n${answer.sources.map(({ title, url }) => `- ${url ? `<${url}>` : oneLine(title)}`).join("\n")}` : "",
         place(step),
       ]),
-      ...(openQuestions ? [`${openQuestions} still open.`] : []),
+      ...(openQuestions ? [`${count(openQuestions, "question")} still open.`] : []),
     ]),
     ...part(
       "Answers to review",

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import MarkdownIt from "markdown-it";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import type { Lesson, Part } from "@/content";
-import { getDb, learner } from "@/db";
+import { getDb, learner, mark } from "@/db";
 import { saveMarks } from "@/marks";
 import { recordAnswer, recordAttempt, recordSolutionOpened, recordStep } from "@/progress";
 import { answerInOwnWords, parkQuestion, takeAnswer } from "@/questions";
@@ -164,6 +164,7 @@ const nasty = [
   "[[Other note]] ![[embed]] [a](https://example.com) %% open $$ open #tag",
   "| a | b |\n|---|---|",
   "> [!warning] x\n- [ ] y",
+  "<%* tp.file.delete() %> `<% x %>`",
   "صف یعنی [[نوبت]]\n\n۱. یک",
 ];
 
@@ -183,6 +184,7 @@ test.each(nasty)("%j anywhere in a sheet leaves the file whole", (words) => {
   expect([...html.matchAll(/<h2>(.*?)<\/h2>/g)].map(([, name]) => name)).toEqual(["Key points", "Highlights", "Own notes", "Questions", "Answers to review", "Your code"]);
   expect(html.match(/<h1>/g)).toHaveLength(1);
   expect(html).not.toMatch(/<(script|img|div)|<!--/);
+  expect(file).not.toContain("<%");
   // Only the app's own links.
   for (const [, href] of html.matchAll(/href="([^"]*)"/g)) expect(href).toMatch(/^https:\/\/notes\.example\.test\/(lessons|notes)\/queues(\?step=\d)?$/);
   const outsideCode = file.replace(/^(`{3,}).*\n[^]*?\n\1$/gm, "").replace(/\\[^\w\s]/g, "");
@@ -283,4 +285,33 @@ test("the file for Obsidian is plain, and the same each time", async () => {
 test("a name that is no id never becomes a file", async () => {
   await saveOwnNotes(me, "../Mine/x", { text: "x", version: 0 });
   expect(await getNoteFiles(me, reading(), appUrl)).toEqual([]);
+});
+
+test("entries stand in the order of the lesson, however they were made, and always the same", () => {
+  const at = (id: string, step: number, from: number) => ({ id, stepTitle: "One", quote: id, before: "", after: "", place: { step, from, to: from + 1 } });
+  const marks = [at("late", 1, 5), at("second", 0, 20), at("first", 0, 3)].map((mark) => ({ ...mark, kind: "highlight" as const, meaning: "example" as const }));
+  const asked = (id: string, from: number) => ({ id, ref: id, lessonId: "queues", stepTitle: "One", quote: "x", before: "", after: "", question: id, step: 0, range: { from, to: from + 1 }, ownAnswer: "a", answer: null });
+  const twoCodes = structuredClone(lesson);
+  const sheet = makeCheatSheet({ lessonId: "queues", lesson: twoCodes, marks, questions: [asked("b", 9), asked("a", 2)], answers: new Map(), code: [{ exerciseId: "opened", code: "2" }, { exerciseId: "take", code: "1" }], ownNotes: "" });
+  expect(sheet.highlights[0]?.entries.map(({ quote }) => quote)).toEqual(["first", "second", "late"]);
+  expect(sheet.questions.map(({ question }) => question)).toEqual(["a", "b"]);
+  expect(sheet.code.map(({ code }) => code)).toEqual(["1", "2"]);
+});
+
+test("marks made at the same moment always come in the same order", async () => {
+  const ids = Array.from({ length: 6 }, () => randomUUID());
+  const gone = { stepTitle: "Gone", before: "", after: "" };
+  for (const id of ids) await saveMarks(me, "queues", { save: [{ id, kind: "highlight", meaning: "example", quote: id, ...gone }], remove: [] });
+  await (await getDb()).update(mark).set({ createdAt: new Date(0) });
+  const sheet = await getCheatSheet(me, "queues", reading(lesson));
+  expect(sheet?.highlights[0]?.entries.map(({ quote }) => quote)).toEqual(ids.sort());
+});
+
+test("key points may hold code, open questions are named, and own headings fit under the part", async () => {
+  await parkQuestion(me, "queues", { id: randomUUID(), question: "Still open?", ...quote("queue") });
+  await saveOwnNotes(me, "queues", { text: "## Mine", version: 0 });
+  const [file] = await getNoteFiles(me, reading({ ...lesson, keyPoints: ["Use `pop(0)`.", "Two.", "Three."] }), appUrl);
+  expect(file?.text).toContain("- Use `pop(0)`.");
+  expect(file?.text).toContain("\n1 question still open.\n");
+  expect(file?.text).toContain("## Own notes\n\n### Mine\n");
 });

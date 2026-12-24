@@ -19,11 +19,25 @@ function server(start: OwnNotes = { text: "", version: 0 }) {
   };
   return { state, send };
 }
+/** Stands in for `parked/drafts.ts`, which has its own test. */
 function memory() {
-  let kept: OwnNotes | null = null;
-  return { read: () => kept, write: (notes: OwnNotes | null) => { kept = notes; } };
+  const all: OwnNotes[] = [];
+  const remove = (notes: OwnNotes | null) => { if (notes && all.includes(notes)) all.splice(all.indexOf(notes), 1); };
+  /** What one page sees of it. */
+  const page = () => {
+    let own: OwnNotes | null = null;
+    return {
+      write: (notes: OwnNotes | null) => {
+        remove(own);
+        own = notes;
+        if (notes) all.unshift(notes);
+      },
+      find: () => all.filter((one) => one !== own).map((one) => ({ ...one, take: () => { own = one; }, drop: () => { remove(one); } })),
+    };
+  };
+  return { all, page };
 }
-const open = ({ state, send }: ReturnType<typeof server>, draft = memory()) => createKeeper({ saved: state.saved, send, draft });
+const open = ({ state, send }: ReturnType<typeof server>, store = memory()) => createKeeper({ saved: state.saved, send, draft: store.page() });
 
 test("it saves once the learner stops writing, and says so", async () => {
   const there = server();
@@ -58,7 +72,7 @@ test("a failed save loses nothing, also over a reload, and one that did arrive i
     keeper.write("new");
     expect(await keeper.save()).toBe(false);
     expect(keeper.read()).toMatchObject({ text: "new", state: "failed" });
-    expect(draft.read()).toEqual({ text: "new", version: 3 });
+    expect(draft.all).toEqual([{ text: "new", version: 3 }]);
     there.state.fails = "";
 
     const reloaded = open(there, draft);
@@ -69,7 +83,7 @@ test("a failed save loses nothing, also over a reload, and one that did arrive i
     keeper.write("newer");
     expect(await keeper.save()).toBe(true);
     expect(there.state.saved.text).toBe("newer");
-    expect(draft.read()).toBeNull();
+    expect(draft.all).toEqual([]);
   }
 });
 
@@ -128,4 +142,52 @@ test("a text that is too long is not sent, and saves once it is shorter", async 
   expect(there.state.sent).toBe(0);
   keeper.write("x");
   expect(await keeper.save()).toBe(true);
+});
+
+test("a draft that is already saved goes, and makes no conflict later", async () => {
+  const there = server({ text: "same", version: 2 });
+  const store = memory();
+  store.all.push({ text: "same", version: 1 });
+  const keeper = open(there, store);
+  keeper.restore();
+  expect(store.all).toEqual([]);
+  keeper.write("same, and more");
+  expect(await keeper.save()).toBe(true);
+});
+
+test("words that an older page still had on their way are no one else's", async () => {
+  const there = server();
+  const store = memory();
+  store.all.push({ text: "one", version: 0 });
+  const next = open(there, store);
+  // The older page's save arrives only now.
+  there.state.saved = { text: "one", version: 1 };
+  next.restore();
+  next.write("one two");
+  expect(await next.save()).toBe(true);
+  expect(there.state.saved.text).toBe("one two");
+  expect(store.all).toEqual([]);
+});
+
+test.each([["both", "late\n\nearly"], ["mine", "late"], ["other", "early"]] as const)("two drafts: the later goes on, and the earlier one is offered (%s)", async (choice, text) => {
+  const there = server();
+  const store = memory();
+  store.all.push({ text: "late", version: 0 }, { text: "early", version: 0 });
+  const keeper = open(there, store);
+  keeper.restore();
+  await vi.runAllTimersAsync();
+  expect(there.state.saved.text).toBe("late");
+  expect(keeper.read()).toMatchObject({ state: "saved", other: "early", origin: "earlier" });
+  expect(store.all.map(({ text }) => text)).toEqual(["early"]);
+  keeper.settle(choice);
+  await vi.runAllTimersAsync();
+  expect(there.state.saved.text).toBe(text);
+  expect(keeper.read()).toMatchObject({ state: "saved", other: null });
+  expect(store.all).toEqual([]);
+});
+
+test("what the server made of the same version is taken over", () => {
+  const keeper = open(server({ text: "a\u0007", version: 1 }));
+  keeper.takeOver({ text: "a", version: 1 });
+  expect(keeper.read().text).toBe("a");
 });

@@ -1,4 +1,5 @@
-import { readMarkdown, type Token } from "./markdown";
+import { withoutHidden } from "@/text";
+import { nestHeadings, readMarkdown, type Token } from "./markdown";
 import { FileProblems } from "./problems";
 
 // Markdown for a file that is opened in Obsidian. Whatever a text holds, it stays text there: no link,
@@ -7,10 +8,10 @@ import { FileProblems } from "./problems";
 /** Those that only colour the code. Plugins run others, such as `dataviewjs`. */
 const languages = new Set(["python", "py", "javascript", "js", "typescript", "ts", "json", "yaml", "bash", "sh", "sql", "html", "css", "text"]);
 
-/** Obsidian's signs count too: `[[link]]`, `==marked==`, `%%comment%%`, `$formula$`, `#tag` and `^block`. */
+/** Obsidian's signs count too: `[[link]]`, `==marked==`, `%%comment%%`, `$formula$`, `#tag` and `^block`. The Templater plugin runs `<%`. */
 const escapeSigns = (text: string) =>
   text
-    .replace(/[\\`*[\]<|~$^]|={2,}|%{2,}/g, (signs) => signs.replace(/./g, "\\$&"))
+    .replace(/[\\`*[\]<|~$^]|={2,}|%{2,}|(?<=<)%/g, (signs) => signs.replace(/./g, "\\$&"))
     .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\_")
     .replace(/(?<![\p{L}\p{N}/])#/gu, "\\#")
     .replace(/&(?=#?\w+;)/g, "\\&");
@@ -18,19 +19,26 @@ const escapeLineStarts = (text: string) => text.replace(/^[-+>=]/gm, "\\$&").rep
 
 /** Plain text, line by line as it was written. */
 export function escapeMarkdown(text: string): string {
-  const indented = text.replace(/\r\n?/g, "\n").replace(/^[ \t]+/gm, (space) => "\u00a0".repeat(space.replaceAll("\t", "    ").length));
+  const indented = withoutHidden(text.replace(/\r\n?/g, "\n")).replace(/^[ \t]+/gm, (space) => "\u00a0".repeat(space.replaceAll("\t", "    ").length));
   return escapeLineStarts(escapeSigns(indented));
 }
 
 const ticksFor = (code: string, least: number) => "`".repeat(Math.max(least, ...Array.from(code.matchAll(/`+/g), ([ticks]) => ticks.length + 1)));
 
+/** Nothing can be escaped in code, and Templater runs `<%` there too, so a space parts it. */
+const cleanCode = (code: string) => withoutHidden(code.replace(/\r\n?/g, "\n")).replace(/<(?=%)/g, "< ");
+
 /** Longer fences than any in the code, so that it cannot end its block. */
-export function codeBlock(code: string, language = ""): string {
+export function codeBlock(written: string, language = ""): string {
+  const code = cleanCode(written);
   const fence = ticksFor(code, 3);
-  return `${fence}${languages.has(language) ? language : ""}\n${code.replace(/\r\n?/g, "\n").replace(/\n+$/, "")}\n${fence}`;
+  return `${fence}${languages.has(language) ? language : ""}\n${code.replace(/\n+$/, "")}\n${fence}`;
 }
 
-function inlineCode(code: string): string {
+function inlineCode(written: string): string {
+  const code = cleanCode(written);
+  // Two ticks with nothing between them would open code.
+  if (!code) return "";
   // The Dataview plugin runs inline code that starts like this.
   if (/^\s*\$?=/.test(code)) return escapeSigns(code);
   const ticks = ticksFor(code, 1);
@@ -47,7 +55,7 @@ function writeInline(tokens: readonly Token[], isCell = false): string {
       if (type.startsWith("em_")) return "*";
       if (type.startsWith("s_")) return "~~";
       if (type === "code_inline") return isCell ? inlineCode(content).replace(/(?<!\\)\|/g, "\\|") : inlineCode(content);
-      return escapeSigns(content);
+      return escapeSigns(withoutHidden(content));
     })
     .join("");
   return escapeLineStarts(text);
@@ -79,8 +87,7 @@ function writeBlock(token: Token, inner: readonly Token[]): string {
     case "paragraph_open":
       return text();
     case "heading_open":
-      // Below the headings of the file around it.
-      return inner[0]?.content ? `${"#".repeat(Math.min(Number(token.tag.slice(1)) + 3, 6))} ${text()}` : "";
+      return text() && `${"#".repeat(Number(token.tag.slice(1)))} ${text()}`;
     case "blockquote_open":
       return quoteBlock(writeBlocks(inner));
     case "bullet_list_open":
@@ -113,7 +120,12 @@ function writeBlock(token: Token, inner: readonly Token[]): string {
   }
 }
 
-/** Markdown that someone wrote, to stand inside a file. It reads there as `readForeignMarkdown` shows it. */
-export function rewriteMarkdown(text: string): string {
-  return writeBlocks(readMarkdown(text, new FileProblems(""), { hasLinks: false }).tokens);
+/**
+ * Markdown that someone wrote, to stand inside a file under a heading of the level `above`. It reads there
+ * as `readForeignMarkdown` shows it.
+ */
+export function rewriteMarkdown(text: string, above = 3): string {
+  const { tokens } = readMarkdown(text, new FileProblems(""), { hasLinks: false });
+  nestHeadings(tokens, above);
+  return writeBlocks(tokens);
 }

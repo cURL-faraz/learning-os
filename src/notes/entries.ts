@@ -19,7 +19,7 @@ export function textsOf({ outcome, keyPoints, highlights, ownNotes, questions, t
   const join = (...texts: (string | null | undefined)[]) => texts.filter(Boolean).join("\n");
   return [
     ...(outcome === null ? [] : [{ id: "outcome", part: "Outcome" as const, text: outcome }]),
-    ...keyPoints.map((text) => ({ id: "key-points", part: "Key point" as const, text })),
+    ...keyPoints.map((point) => ({ id: "key-points", part: "Key point" as const, text: plain(readForeignMarkdown(point).html) })),
     ...highlights.flatMap(({ entries }) => entries.map(({ id, quote }) => ({ id, part: "Highlight" as const, text: quote }))),
     ...(ownNotes.trim() ? [{ id: "own-notes", part: "Own notes" as const, text: plain(readForeignMarkdown(ownNotes).html) }] : []),
     ...questions.map(({ id, question, quote, ownAnswer, answer }) => ({
