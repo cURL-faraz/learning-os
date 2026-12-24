@@ -2,7 +2,7 @@ import { readForeignMarkdown } from "@/content";
 import { readText } from "@/text";
 import type { CheatSheet } from "./sheet";
 
-export type PartName = "Outcome" | "Key point" | "Highlight" | "Own notes" | "Question" | "Answer to review" | "Code";
+export type PartName = "Outcome" | "Key point" | "Highlight" | "Own notes" | "Question" | "Answer to review" | "Code" | "Your note";
 
 /** One piece of a cheat sheet's text, with its place on the page. */
 export interface NoteText {
@@ -12,7 +12,7 @@ export interface NoteText {
 }
 
 /** As it is shown, without the signs of Markdown. */
-const plain = (html: string) => readText({ core: [{ kind: "text", html }], underTheHood: null }).text;
+export const plain = (html: string) => readText({ core: [{ kind: "text", html }], underTheHood: null }).text;
 
 /** Everything on a cheat sheet that can be searched, in its order. */
 export function textsOf({ outcome, keyPoints, highlights, ownNotes, questions, toReview, code }: CheatSheet): NoteText[] {

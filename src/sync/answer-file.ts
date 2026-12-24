@@ -37,8 +37,8 @@ export function readAnswerFile(ref: string, bytes: Uint8Array): AnswerFile {
       if (isOdd || (isMap(node) && node.items.some(({ key }) => !isScalar(key) || typeof key.value !== "string"))) odd.push(node);
     });
     if (odd.length) return refuse("It uses anchors, aliases, tags or odd field names, which are not allowed");
-    const content: unknown = document.toJS();
-    const named = typeof content === "object" && content !== null && Object.hasOwn(content, "ref") ? Reflect.get(content, "ref") : undefined;
+    const content = document.toJS() as unknown;
+    const named = typeof content === "object" && content !== null && Object.hasOwn(content, "ref") ? (content as { ref: unknown }).ref : undefined;
     return named === ref ? { ok: true, content } : refuse("Its ref is not the one in its name");
   } catch {
     return refuse("It cannot be read, for example because it is nested too deeply");

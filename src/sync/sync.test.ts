@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
+import type * as Env from "@/env";
 import { getDb, learner, loginAccount, questionAnswer, syncRun, syncState, vaultSnapshot } from "@/db";
 import { saveOwnNotes } from "@/notes";
 import { recordStep } from "@/progress";
@@ -44,7 +45,7 @@ const settings = (overrides: Record<string, string> = {}) => {
 };
 /** The settings are read once per process. */
 vi.mock("@/env", async (load) => {
-  const real = await load<typeof import("@/env")>();
+  const real = await load<typeof Env>();
   return { ...real, getEnv: () => (globalThis as { testEnv?: () => unknown }).testEnv?.() ?? real.getEnv() };
 });
 
@@ -74,7 +75,7 @@ afterEach(async () => {
 /** Reads the settings as they are stubbed now. */
 async function freshEnv() {
   vi.resetModules();
-  const { getEnv } = await vi.importActual<typeof import("@/env")>("@/env");
+  const { getEnv } = await vi.importActual<typeof Env>("@/env");
   (globalThis as { testEnv?: () => unknown }).testEnv = getEnv;
 }
 
@@ -369,7 +370,7 @@ describe("answers from the exchange", () => {
 
 describe("the webhook", () => {
   const push = async (repository: string, paths: string[], { key = secret, ref = "refs/heads/main" } = {}) => {
-    const { POST } = await import("@/app/api/content/webhook/route" as string) as { POST: (request: Request) => Promise<Response> };
+    const { POST } = await import("../../tests/support/webhook");
     const after = (repository === "someone/vault" ? vault : exchange).head;
     const body = JSON.stringify({ ref, after, repository: { full_name: repository }, commits: [{ added: paths, modified: [], removed: [] }] });
     const response = await POST(new Request("http://localhost/api/content/webhook", {

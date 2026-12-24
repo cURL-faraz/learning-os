@@ -14,7 +14,7 @@ const pushSchema = z.object({
   ref: z.string(),
   after: z.string().optional(),
   repository: z.object({ full_name: z.string() }).optional(),
-  commits: z.array(z.object({ added: paths, modified: paths, removed: paths })).default([]),
+  commits: z.array(z.object({ added: paths, modified: paths, removed: paths })).catch([]),
 });
 
 /** A signed push to a repository that is not the vault. */

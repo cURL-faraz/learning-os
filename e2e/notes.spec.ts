@@ -230,3 +230,33 @@ test("on paper it is black on white, without what is only for the screen", async
   await open(page, "/notes/marking-what-you-read");
   await page.pdf({ path: `${shots}/marking.pdf`, format: "A4", preferCSSPageSize: true });
 });
+
+test("a note from Obsidian is in Notes and in its search, and cannot be changed here", async ({ page }) => {
+  const persian = "Notes/Mine/هفته ۱/یادداشت من.md";
+  const files = {
+    "Notes/Mine/Queue rules.md": "---\ntags: [a]\n---\n# Rules\n\nThe **turnstile** counts who enters.\n\n[[Other]] <script>window.broken = true</script>\n",
+    [persian]: "صف یعنی هر که زودتر آمد.\n",
+  };
+  await withVaultFiles(page, files, async () => {
+    await open(page, "/notes");
+    await expect(page.getByText("Your notes are not in Obsidian yet")).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search your notes" }).fill("turnstile");
+    await expect(page.getByRole("status")).toHaveText("Found in 1 note.");
+    await page.getByRole("link", { name: "Queue rules" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Queue rules");
+    await expect(page.getByText("[[Other]] <script>")).toBeVisible();
+    await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(0);
+    expect(await page.evaluate(() => "broken" in window)).toBe(false);
+    await expectAxe(page);
+    await page.goBack();
+    await page.getByRole("searchbox").fill("");
+    await shoot(page, "notes-with-own-files");
+    await page.getByRole("link", { name: "یادداشت من" }).click();
+    await expect(page.getByText("صف یعنی")).toBeVisible();
+    await page.setViewportSize(phone);
+    expect(await fits(page)).toBe(true);
+    await shoot(page, "own-file-phone");
+    expect((await page.goto("/notes/mine/nothing.md"))?.status()).toBe(404);
+    expect((await page.goto("/notes/mine/%2e%2e%2f%2e%2e%2fRoadmaps%2fx.yaml"))?.status()).toBe(404);
+  });
+});

@@ -1,5 +1,6 @@
 import { ContentSourceError, getContentStatus, type Problem } from "@/content";
 import { count } from "@/words";
+import { shownMoment } from "../time-zone";
 import { refreshVault } from "./actions";
 
 const MAX_SHOWN = 100;
@@ -86,7 +87,7 @@ async function describe(timeZone?: string): Promise<Description> {
       };
     }
     const { refreshedAt, failure, problems } = status;
-    const time = format(refreshedAt, timeZone);
+    const time = shownMoment(refreshedAt, timeZone);
     const errors = problems.filter(({ severity }) => severity === "error");
     const warnings = problems.length - errors.length;
     const found = [
@@ -119,15 +120,4 @@ async function describe(timeZone?: string): Promise<Description> {
       needsAttention: true,
     };
   }
-}
-
-/** In the learner's own time, or UTC and saying so. */
-function format(moment: Date, timeZone?: string): string {
-  const options = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;
-  try {
-    if (timeZone) return moment.toLocaleString("en-GB", { ...options, timeZone });
-  } catch {
-    // Not a time zone this server knows.
-  }
-  return `${moment.toLocaleString("en-GB", { ...options, timeZone: "UTC" })} UTC`;
 }

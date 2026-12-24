@@ -1,0 +1,202 @@
+#!/bin/bash
+# Keeps the vault on this Mac and on GitHub the same, for Obsidian. Run it without a command for help.
+# It commits, merges and pushes. It never forces, resets, stashes or throws anything away. When the two
+# sides changed the same lines it stops, and says so in a file in the vault.
+# It uses the git login that is already on this Mac, asks for no password and stores no secret.
+# Works with the bash 3.2 that comes with macOS.
+
+set -u
+label="learning-os.vault-sync"
+notice="Vault sync stopped.md"
+notice_mark="# Vault sync stopped"
+every_seconds=120
+quiet_seconds="${VAULT_SYNC_QUIET_SECONDS:-10}"
+
+# Nothing may ask a question: nobody would see it.
+export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false SSH_ASKPASS_REQUIRE=never GIT_MERGE_AUTOEDIT=no LC_ALL=C
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
+say() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+g() { git -C "$vault" -c core.quotePath=false "$@"; }
+
+help() {
+  cat <<EOF
+vault-sync install <folder>    Sync this vault every two minutes, also after a restart
+vault-sync uninstall           Stop doing that. The vault stays as it is
+vault-sync once <folder>       Sync this vault one time
+EOF
+}
+
+# Sets vault, branch, remote and remote_branch, or says in $problem why that cannot be.
+open_vault() {
+  problem=""
+  vault="$(cd -P -- "$1" 2>/dev/null && pwd)" || { problem="There is no folder $1."; return 1; }
+  [ "$(g rev-parse --show-toplevel 2>/dev/null)" = "$vault" ] || { problem="$vault is not the top folder of a git repository."; return 1; }
+  # Everything in the folder is pushed, so a wrong folder would be bad.
+  [ -d "$vault/.obsidian" ] || [ -d "$vault/Roadmaps" ] || { problem="$vault does not look like the vault: it has no .obsidian and no Roadmaps folder."; return 1; }
+  g merge-tree --write-tree HEAD HEAD >/dev/null 2>&1 || { problem="This version of git is too old, or the vault has no commit yet. Git 2.38 or later is needed."; return 1; }
+  branch="$(g symbolic-ref --quiet --short HEAD)" || { problem="No branch is checked out in the vault."; return 1; }
+  remote="$(g config "branch.$branch.remote")" && remote_branch="$(g config "branch.$branch.merge")" && [ "$remote" != "." ] ||
+    { problem="The branch $branch is not connected to GitHub. Run once in the vault: git push -u origin $branch"; return 1; }
+}
+
+is_ours() { [ -f "$1" ] && [ ! -L "$1" ] && [ "$(head -n 1 "$1")" = "$notice_mark" ]; }
+
+# Writes the file the learner sees. Git leaves it out through the vault's own list of ignored files.
+stop() {
+  say "Stopped: $1"
+  local file="$vault/$notice" exclude text
+  if [ -e "$file" ] || [ -L "$file" ]; then is_ours "$file" || exit 1; fi
+  exclude="$(g rev-parse --path-format=absolute --git-path info/exclude)"
+  mkdir -p "$(dirname "$exclude")"
+  grep -qxF "/$notice" "$exclude" 2>/dev/null || printf '\n/%s\n' "$notice" >>"$exclude"
+  text="$(printf '%s\n\n%s\n\nNothing is lost. What you wrote is on this Mac, and what is on GitHub is still there. Until this is solved, new notes do not travel between the two.\n\n%s\n\nThis file goes away by itself when syncing works again.' "$notice_mark" "$1" "$2")"
+  # Only when it says something new, so that Obsidian does not reload it every time.
+  [ "$(cat "$file" 2>/dev/null)" = "$text" ] || printf '%s\n' "$text" >"$file"
+  exit 1
+}
+
+# Git's own words, without a login that could be in an address.
+clean() { sed -E 's#://[^/@[:space:]]*@#://#g' | tail -n 5; }
+
+is_offline() { grep -qiE 'could not resolve host|failed to connect|couldn.t connect|timed out|network is (unreachable|down)|connection (refused|reset|closed)' <<<"$1"; }
+
+# After a failed fetch or push. Without a connection there is nothing to tell: the next run tries again.
+no_contact() {
+  if is_offline "$1"; then say "No connection. Trying again later."; exit 0; fi
+  say "$(clean <<<"$1")"
+  stop "GitHub did not accept the login that git uses on this Mac, or the repository is gone." "In Terminal, open the vault folder and run \`git push\`. Its answer says what is wrong."
+}
+
+check_nothing_open() {
+  local name path
+  for name in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply BISECT_LOG; do
+    path="$(g rev-parse --path-format=absolute --git-path "$name")"
+    [ -e "$path" ] && stop "A merge or another git task is still open in the vault." "Finish it in Terminal. Syncing goes on after that."
+  done
+  [ -z "$(g ls-files --unmerged)" ] || stop "Some files in the vault still have a conflict." "Solve it in Terminal, then commit. Syncing goes on after that."
+}
+
+# Prints "busy" when a changed file was written just now, or the name of one that GitHub would refuse.
+look_at_changes() {
+  g ls-files -z --modified --others --exclude-standard | (cd "$vault" && QUIET="$quiet_seconds" perl -0 -ne '
+    chomp; my @s = lstat($_) or next;
+    if ($s[7] > 95_000_000) { $large = $_ }
+    $busy = 1 if time - $s[9] < $ENV{QUIET};
+    END { print defined $large ? "large $large" : $busy ? "busy" : "" }')
+}
+
+commit_changes() {
+  local seen words
+  seen="$(look_at_changes)"
+  case "$seen" in
+    large*) stop "A file is too large for GitHub: ${seen#large }" "Move it out of the vault, or make it smaller than 95 MB." ;;
+    busy*) say "Something is being written. Trying again later."; exit 0 ;;
+  esac
+  [ -n "$(g status --porcelain)" ] || return 0
+  # Obsidian can remove a file while git looks at it. Then the next run has it.
+  g add --all >/dev/null 2>&1 || { say "The vault changed meanwhile. Trying again later."; exit 0; }
+  g diff --cached --quiet && return 0
+  words="$(g commit --quiet --no-gpg-sign -m "Notes from the Mac" 2>&1)" || {
+    say "$(clean <<<"$words")"
+    stop "Git could not commit your changes." "In Terminal, open the vault folder and run \`git commit\`. Its answer says what is wrong."
+  }
+  say "Committed the changes on this Mac."
+}
+
+# Tries the merge without touching any file, and only then does it.
+merge_theirs() {
+  local theirs tried status files
+  theirs="$(g rev-parse --verify --quiet FETCH_HEAD)" || { say "GitHub sent nothing."; exit 1; }
+  g merge-base --is-ancestor "$theirs" HEAD && return 0
+  tried="$(g merge-tree --write-tree --name-only --no-messages HEAD "$theirs" 2>&1)"
+  status=$?
+  if [ $status -eq 1 ]; then
+    files="$(tail -n +2 <<<"$tried" | sort -u | sed 's/^/- /')"
+    stop "$(printf 'These files were changed on this Mac and on GitHub, in the same place:\n\n%s' "$files")" "In Terminal, open the vault folder and run \`git pull --no-rebase\`. Git marks both versions in the files. Keep what you want, then run \`git add -A\` and \`git commit --no-edit\`."
+  elif [ $status -ne 0 ]; then
+    say "$(clean <<<"$tried")"
+    stop "What is on GitHub does not fit with this vault." "Ask for help with this before you change anything: the two have no common history, or the vault is damaged."
+  fi
+  # Git refuses this when it would overwrite something that was written meanwhile.
+  g merge --quiet --ff --no-edit --no-autostash --no-gpg-sign "$theirs" >/dev/null 2>&1 || { say "The vault changed meanwhile. Trying again later."; exit 0; }
+  say "Took over the changes from GitHub."
+}
+
+let_go() { rm -f "${lock:?}/pid"; rmdir "$lock" 2>/dev/null; }
+
+once() {
+  if ! open_vault "$1"; then
+    # Only in a folder that is known to be the vault.
+    [ -n "${branch+known}" ] && stop "$problem" "Syncing goes on after that."
+    fail "$problem"
+  fi
+  local words tries
+  lock="$(g rev-parse --path-format=absolute --git-path learning-os-sync.lock)"
+  if ! mkdir "$lock" 2>/dev/null; then
+    words="$(cat "$lock/pid" 2>/dev/null)"
+    [ -n "$words" ] && kill -0 "$words" 2>/dev/null && { say "Another sync is running."; exit 0; }
+    # It belongs to one that was stopped halfway, such as by a restart.
+    let_go
+    mkdir "$lock" 2>/dev/null || exit 0
+  fi
+  echo $$ >"$lock/pid"
+  trap let_go EXIT
+  [ -n "$(g config core.sshCommand)" ] || export GIT_SSH_COMMAND="ssh -o BatchMode=yes"
+
+  check_nothing_open
+  commit_changes
+  for tries in 1 2 3; do
+    words="$(g fetch --quiet --no-tags "$remote" "$remote_branch" 2>&1)" || no_contact "$words"
+    merge_theirs
+    if [ "$(g rev-parse HEAD)" = "$(g rev-parse FETCH_HEAD)" ]; then break; fi
+    # No + and no force: GitHub refuses it when someone pushed in between, and then it starts again.
+    if words="$(g push --quiet "$remote" "HEAD:$remote_branch" 2>&1)"; then say "Sent the changes to GitHub."; break; fi
+    grep -qE 'fetch first|non-fast-forward|cannot lock ref' <<<"$words" || no_contact "$words"
+    [ "$tries" = 3 ] && { say "GitHub keeps changing. Trying again later."; exit 0; }
+  done
+  if is_ours "$vault/$notice"; then rm -f "${vault:?}/${notice:?}"; say "Syncing works again."; fi
+}
+
+install() {
+  [ "$(uname)" = Darwin ] || fail "Installing works on macOS only."
+  open_vault "$1" || fail "$problem"
+  local folder="$HOME/Library/Application Support/Learning OS" plist="$HOME/Library/LaunchAgents/$label.plist" log="$HOME/Library/Logs/$label.log" made
+  mkdir -p "$folder" "$HOME/Library/LaunchAgents" "$HOME/Library/Logs" || exit 1
+  # A copy, so that moving or changing the app's repository does not change what runs here.
+  cp -f "$0" "$folder/vault-sync" && chmod 700 "$folder/vault-sync" || fail "The script could not be copied to $folder."
+  made="$(mktemp)" || exit 1
+  plutil -create xml1 "$made" &&
+    plutil -insert Label -string "$label" "$made" &&
+    plutil -insert ProgramArguments -array "$made" &&
+    plutil -insert ProgramArguments.0 -string /bin/bash "$made" &&
+    plutil -insert ProgramArguments.1 -string "$folder/vault-sync" "$made" &&
+    plutil -insert ProgramArguments.2 -string once "$made" &&
+    plutil -insert ProgramArguments.3 -string "$vault" "$made" &&
+    plutil -insert EnvironmentVariables -dictionary "$made" &&
+    plutil -insert EnvironmentVariables.PATH -string "$(dirname "$(command -v git)"):/usr/bin:/bin:/usr/sbin:/sbin" "$made" &&
+    plutil -insert StartInterval -integer "$every_seconds" "$made" &&
+    plutil -insert RunAtLoad -bool true "$made" &&
+    plutil -insert ProcessType -string Background "$made" &&
+    plutil -insert StandardOutPath -string "$log" "$made" &&
+    plutil -insert StandardErrorPath -string "$log" "$made" || fail "The job could not be described."
+  chmod 600 "$made" && mv -f "$made" "$plist" || fail "The job could not be saved."
+  launchctl bootout "gui/$UID/$label" 2>/dev/null
+  launchctl bootstrap "gui/$UID" "$plist" || fail "macOS did not start the job. Try again after logging out and in."
+  printf 'Installed. The vault %s is synced every two minutes.\nIts log: %s\nIf it stops, you find the file "%s" in the vault.\n' "$vault" "$log" "$notice"
+}
+
+uninstall() {
+  launchctl bootout "gui/$UID/$label" 2>/dev/null
+  rm -f "${HOME:?}/Library/LaunchAgents/${label:?}.plist" "${HOME:?}/Library/Application Support/Learning OS/vault-sync"
+  rmdir "$HOME/Library/Application Support/Learning OS" 2>/dev/null
+  echo "Uninstalled. The vault stays as it is, and is no longer synced by this Mac."
+}
+
+case "${1:-}:$#" in
+  install:2) install "$2" ;;
+  uninstall:1) uninstall ;;
+  once:2) once "$2" ;;
+  *) help; [ $# -eq 0 ] || exit 1 ;;
+esac

@@ -12,3 +12,14 @@ export function localDay(moment: Date, timeZone = "UTC"): string {
     return moment.toISOString().slice(0, 10);
   }
 }
+
+/** In the learner's own time, or UTC and saying so. */
+export function shownMoment(moment: Date, timeZone?: string): string {
+  const options = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;
+  try {
+    if (timeZone) return moment.toLocaleString("en-GB", { ...options, timeZone });
+  } catch {
+    // Not a time zone this server knows.
+  }
+  return `${moment.toLocaleString("en-GB", { ...options, timeZone: "UTC" })} UTC`;
+}
