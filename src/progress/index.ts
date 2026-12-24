@@ -16,6 +16,7 @@ export {
   type LessonRecord,
   type LessonStatus,
 } from "./lessons";
+export { getAttempts } from "./attempts";
 export { getReview, type ReviewItem } from "./review";
 export { LessonChangedError, type Answer } from "./answers";
 export type { Place, ShownStep } from "./place";

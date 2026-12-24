@@ -115,6 +115,10 @@ export const exerciseAttempt = pgTable(
     exerciseId: text("exercise_id").notNull(),
     passed: boolean("passed").notNull(),
     durationMs: integer("duration_ms").notNull(),
+    /** Null when it was too long, and for attempts from before code was saved, which have no results either. */
+    code: text("code"),
+    /** The attempts module owns its shape. */
+    results: jsonb("results").$type<unknown>(),
     attemptedAt: moment("attempted_at").notNull().defaultNow(),
   },
   (table) => [index("exercise_attempt_exercise_idx").on(table.learnerId, table.exerciseId)],

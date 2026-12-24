@@ -83,7 +83,7 @@ async function migrationsUntil(last: number): Promise<string> {
   return folder;
 }
 
-test("the table for skipped exercises comes to a database with progress, and changes no row", async () => {
+test("later migrations come to a database with progress, change no row, and the version from before still writes", async () => {
   const client = await PGlite.create();
   const db = drizzle(client);
   const before = await migrationsUntil(2);
@@ -102,7 +102,9 @@ test("the table for skipped exercises comes to a database with progress, and cha
   expect(rows.map(({ length }) => length)).toEqual([1, 2, 1, 1, 1, 1]);
 
   await migrate(db, { migrationsFolder: "drizzle" });
-  expect(await read()).toEqual(rows);
+  // New columns may have come; what was there is the same.
+  expect(await read()).toMatchObject(rows);
+  await client.exec("insert into exercise_attempt (learner_id, lesson_id, exercise_id, passed, duration_ms) values ('l1', 'old', 'x', true, 5)");
   await client.exec("insert into skipped_exercise (learner_id, lesson_id, exercise_id) values ('l1', 'old', 'x')");
   await client.close();
   await rm(before, { recursive: true });
