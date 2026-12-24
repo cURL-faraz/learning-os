@@ -50,8 +50,8 @@ export function OwnNotesField({ notes, ref }: { notes: OwnNotesState; ref?: Ref<
             </blockquote>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => { settle("both"); goBack(); }} className={action}>Keep both</button>
-              <button type="button" onClick={() => { settle("mine"); goBack(); }} className={action}>Keep only mine</button>
-              <button type="button" onClick={() => { settle("other"); goBack(); }} className={action}>Keep only the other</button>
+              <button type="button" onClick={() => { settle("mine"); goBack(); }} className={action}>{origin === "earlier" ? "Keep only the latest" : "Keep only mine"}</button>
+              <button type="button" onClick={() => { settle("other"); goBack(); }} className={action}>{origin === "earlier" ? "Keep only the earlier" : "Keep only the other"}</button>
             </div>
           </>
         )}

@@ -334,6 +334,8 @@ test("two tabs that were closed with different words lose neither", async ({ pag
   await expect(next.getByText("You also wrote this earlier, and it was not saved:")).toBeVisible();
   await expectAxe(next);
   await shoot(next, "own-notes-earlier-wide");
+  await expect(next.getByRole("button", { name: "Keep only the latest" })).toBeVisible();
+  await expect(next.getByRole("button", { name: "Done" })).toHaveCount(0);
   await press(next, "Keep both");
   await expect(field(next)).toBeFocused();
   await expect.poll(savedNotes).toEqual(["From the second tab\n\nFrom the first tab"]);

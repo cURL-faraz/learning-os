@@ -37,7 +37,7 @@ export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: S
   }, [isWriting]);
 
   const close = async () => {
-    if (isClosing || notes.other !== null || !(await notes.save())) return;
+    if (isClosing || !(await notes.save())) return;
     // Both at once, so that the old text never shows in between.
     startClosing(() => {
       router.refresh();
@@ -59,9 +59,12 @@ export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: S
     <>
       <div className="grid grid-cols-1 gap-4 print:hidden">
         <OwnNotesField notes={notes} ref={field} />
-        <div>
-          <button type="button" aria-disabled={isClosing} onClick={() => void close()} className={action}>Done</button>
-        </div>
+        {/* First the choice between two texts. */}
+        {notes.other === null && (
+          <div>
+            <button type="button" aria-disabled={isClosing} onClick={() => void close()} className={action}>Done</button>
+          </div>
+        )}
       </div>
       {/* A field would cut a long text on paper. */}
       <p dir="auto" className="hidden whitespace-pre-wrap wrap-anywhere print:block">{notes.text}</p>
