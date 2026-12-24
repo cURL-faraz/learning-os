@@ -235,3 +235,17 @@ export const parkedQuestion = pgTable(
     uniqueIndex("parked_question_ref_idx").on(table.ref),
   ],
 );
+
+/** What the learner wrote on a lesson's cheat sheet, as Markdown. The notes module owns it. */
+export const ownNotes = pgTable(
+  "own_notes",
+  {
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    text: text("text").notNull(),
+    /** Goes up with each save. A page names the one it started from, so that it never overwrites a later one. */
+    version: integer("version").notNull(),
+    savedAt: moment("saved_at").notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.lessonId] })],
+);

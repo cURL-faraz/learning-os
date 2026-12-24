@@ -114,6 +114,7 @@ test("an answer is taken in, corrected, and stands beside the learner's own", as
     ownAnswer: "My words",
     answer: {
       html: '<p dir="auto">Because of <strong>order</strong>.</p>\n',
+      markdown: "Because of **order**.",
       sources: [{ title: "The Sample Handbook", url: null }, { title: sources[1], url: sources[1] }],
     },
   });

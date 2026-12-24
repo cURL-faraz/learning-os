@@ -7,6 +7,8 @@ import { getDb, parkedQuestion } from "@/db";
 export interface Answer {
   /** Safe HTML without links. */
   html: string;
+  /** As it was sent. It is data from outside: only `rewriteMarkdown` may put it in a file. */
+  markdown: string;
   sources: { title: string; url: string | null }[];
 }
 
@@ -74,5 +76,6 @@ export async function takeAnswer(learnerId: string, file: unknown): Promise<Take
 /** Checked once more on its way out: only this decides what becomes a link. */
 export const showAnswer = (answer: string, sources: readonly string[]): Answer => ({
   html: readForeignMarkdown(answer).html,
+  markdown: answer,
   sources: sources.map((source) => ({ title: source, url: httpsUrl(source) })),
 });

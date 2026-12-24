@@ -243,6 +243,11 @@ async function read(tx: Tx, learnerId: string, lesson: Lesson): Promise<LessonPr
   };
 }
 
+/** The learner's latest answer to every question of these lessons, by question id. */
+export async function getAnswers(learnerId: string, lessons: Iterable<Lesson>): Promise<ReadonlyMap<string, QuestionProgress>> {
+  return readQuestions(await getDb(), learnerId, [...lessons]);
+}
+
 /** The one place that says what is left and what is to review (ADR 9). */
 export async function readWork(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work> {
   return {
