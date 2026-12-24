@@ -10,8 +10,8 @@ import { isStopIn, type Marks } from "./use-marks";
 /** The lesson's own text, with the learner's marks on it and a control beside each paragraph. */
 export function MarkedText({ blocks, marks }: { blocks: Block[]; marks: Marks }) {
   return (
-    // On a phone the controls need a little room beside the text. It is always there, so nothing moves.
-    <div className="prose max-sm:pe-6">
+    // On a phone or a tablet the controls need a little room beside the text. It is always there, so nothing moves.
+    <div className="prose max-sm:pe-6 pointer-coarse:pe-6">
       {blocks.map((block) => (
         <Paragraph key={block.from} block={block} marks={marks} />
       ))}
@@ -26,8 +26,9 @@ function Paragraph({ block, marks }: { block: Block; marks: Marks }) {
 
   const openHighlight = (piece: HTMLElement, isByKeyboard: boolean) => {
     // The first name is the one of the highlight that shows.
-    const mark = marks.here.find(({ id }) => id === piece.dataset["marks"]?.split(" ")[0]);
-    if (mark?.place) marks.openMenu({ range: mark.place, mark, rect: () => piece.getBoundingClientRect(), opener: piece, isByKeyboard });
+    const stack = (piece.dataset["marks"] ?? "").split(" ").flatMap((name) => marks.here.find(({ id }) => id === name) ?? []);
+    const [mark] = stack;
+    if (mark?.place) marks.openMenu({ range: mark.place, mark, stack, rect: () => piece.getBoundingClientRect(), opener: piece, isByKeyboard });
   };
   const onClick = ({ target, detail }: MouseEvent) => {
     // The second press of a double click selects a word. That has a menu of its own.
@@ -69,7 +70,7 @@ function Paragraph({ block, marks }: { block: Block; marks: Marks }) {
             if (isOpen) marks.closeMenu();
             else marks.openMenu({ range: whole, block, rect: () => currentTarget.getBoundingClientRect(), opener: currentTarget, isByKeyboard: detail === 0 });
           }}
-          className="text-edge hover:text-focus aria-expanded:text-focus absolute -top-2 -right-11 grid size-11 cursor-pointer place-items-center rounded-lg transition-colors select-none sm:-top-0.5 sm:-right-8 sm:size-8"
+          className="text-edge hover:text-focus aria-expanded:text-focus absolute -top-2 -right-11 grid size-11 cursor-pointer place-items-center rounded-lg transition-colors select-none sm:pointer-fine:-top-0.5 sm:pointer-fine:-right-8 sm:pointer-fine:size-8"
         >
           <svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 fill-current">
             <circle cx="8" cy="3" r="1.4" />

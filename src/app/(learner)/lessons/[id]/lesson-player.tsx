@@ -32,8 +32,8 @@ interface Props {
   standing: Standing;
 }
 
-/** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map; a board's stages move with the lesson. */
-const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [role=tabpanel], [data-scrolls], pre";
+/** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map. The menu for marks only covers the lesson. A board's stages move with the lesson. */
+const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [role=tabpanel], [data-scrolls], pre, [popover]";
 const quiet =
   "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
 

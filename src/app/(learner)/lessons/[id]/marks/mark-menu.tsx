@@ -18,12 +18,13 @@ export function MarkMenu({ marks }: { marks: Marks }) {
 
   const isMousePressed = useRef(false);
   const offer = useEffectEvent(() => {
-    if (isMousePressed.current) return;
+    // What the learner opened on purpose stays, also when some text is still selected.
+    if (isMousePressed.current || (menu && !menu.isSelection)) return;
     const range = readSelection(text.text);
     if (range) {
       const selected = window.getSelection()?.getRangeAt(0);
       openMenu({ range, isSelection: true, rect: () => selected?.getBoundingClientRect() });
-    } else if (menu?.isSelection) closeMenu();
+    } else if (menu) closeMenu();
   });
   useEffect(() => {
     let timer = 0;
@@ -54,7 +55,7 @@ export function MarkMenu({ marks }: { marks: Marks }) {
 
 function OpenMenu({ menu, marks }: { menu: MenuTarget; marks: Marks }) {
   const box = useRef<HTMLDivElement>(null);
-  const { range, block } = menu;
+  const { range, block, stack = [] } = menu;
   const mark = menu.mark ?? (range ? marks.highlightOn(range) : undefined);
   const isStop = block !== undefined && isStopIn(block, marks.stop);
 
@@ -65,7 +66,7 @@ function OpenMenu({ menu, marks }: { menu: MenuTarget; marks: Marks }) {
     if (!element.matches(":popover-open")) element.showPopover();
     const settle = () => { putBeside(element, menu.rect()); };
     settle();
-    if (menu.isByKeyboard) element.querySelector("button")?.focus();
+    if (menu.isByKeyboard) element.querySelector<HTMLElement>("[data-first] button")?.focus();
     window.addEventListener("scroll", settle, { passive: true, capture: true });
     window.addEventListener("resize", settle);
     return () => {
@@ -98,14 +99,19 @@ function OpenMenu({ menu, marks }: { menu: MenuTarget; marks: Marks }) {
   const choose = (action: () => void) => {
     const hadFocus = box.current?.contains(document.activeElement);
     const paragraph = menu.opener?.closest("[data-from]");
-    if (menu.isSelection) window.getSelection()?.removeAllRanges();
+    window.getSelection()?.removeAllRanges();
     action();
     if (!hadFocus) return;
     requestAnimationFrame(() => {
-      const piece = mark && !block ? pieceOf(mark.id) : null;
+      const piece = mark && !block ? pieceOf(mark.id) : undefined;
       const opener = menu.opener?.isConnected ? menu.opener : paragraph?.querySelector<HTMLElement>("button");
       (piece ?? opener)?.focus({ preventScroll: true });
     });
+  };
+
+  const showNext = () => {
+    const next = stack[(stack.findIndex(({ id }) => id === mark?.id) + 1) % stack.length];
+    if (next?.place) marks.openMenu({ ...menu, mark: next, range: next.place, isByKeyboard: box.current?.contains(document.activeElement) ?? false });
   };
 
   const what = range === null ? "Mark whose text has changed" : block ? "Mark this paragraph" : mark ? "Change this highlight" : "Highlight the selected text";
@@ -128,7 +134,13 @@ function OpenMenu({ menu, marks }: { menu: MenuTarget; marks: Marks }) {
           <blockquote dir="auto" className="text-muted mt-1 line-clamp-4">{mark.quote}</blockquote>
         </div>
       )}
-      <div className="flex flex-wrap items-center">
+      {stack.length > 1 && mark && (
+        <div className="flex max-w-[26rem] flex-wrap items-center">
+          <blockquote dir="auto" className="text-muted line-clamp-2 min-w-0 flex-1 basis-40 px-3">{mark.quote}</blockquote>
+          <button type="button" onClick={showNext} className={choice}>Other highlight here</button>
+        </div>
+      )}
+      <div data-first className="flex flex-wrap items-center">
         {range !== null &&
           meaningList.map((meaning) => (
             <button

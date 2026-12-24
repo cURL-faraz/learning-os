@@ -351,6 +351,125 @@ test("a mark that cannot be saved stays on the screen and says so, and goes in w
   await expect.poll(async () => (await saved()).length).toBe(1);
 });
 
+test("a lesson that has changed opens again only once the marks are saved", async ({ page, context }) => {
+  test.slow();
+  const other = await context.newPage();
+  const file = (steps: string) => ({
+    "Lessons/sample-marks/lesson.md": `---\nid: sample-marks\ntitle: A sample\nsummary: S\ntimeBox: 5\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n${steps}`,
+  });
+  const steps = "## First\n\nSome words to keep.\n\n## Last\n\nMore words.\n";
+  await withVaultFiles(other, file(steps), async () => {
+    await open(page, "/lessons/sample-marks");
+    const isAboutMarks = "\"remove\"";
+    await page.route("**/lessons/**", (route) => (route.request().postData()?.includes(isAboutMarks) ? route.abort() : route.fallback()));
+    await select(page, "words to keep");
+    await choose(page, "Key idea");
+    await expect(page.getByText("Your marks could not be saved.")).toBeVisible();
+    await withVaultFiles(other, file(`${steps}\n## Added\n\nEven more.\n`), async () => {
+      await page.getByRole("button", { name: "Next step" }).click();
+      const again = page.getByRole("button", { name: "Open it again" });
+      // Still blocked: the page stays, with the mark on it.
+      const failed = page.waitForEvent("requestfailed");
+      await again.click();
+      await failed;
+      await expect(again).toBeEnabled();
+      await expect(page.getByText("Step 2 of 2")).toBeVisible();
+      expect(await saved()).toEqual([]);
+      await page.unroute("**/lessons/**");
+      await again.click();
+      await expect(page.getByText("Step 2 of 3")).toBeVisible();
+      await goToStep(page, 1);
+      expect(await looks(page)).toEqual(["key-idea: words to keep"]);
+      expect(await saved()).toHaveLength(1);
+    });
+  });
+});
+
+test("Today and the lesson both go on at the stop mark", async ({ page }) => {
+  await open(page, "/lessons/how-queues-work");
+  await goToStep(page, 3);
+  await page.getByRole("button", { name: /^Mark the paragraph/ }).first().click();
+  await choose(page, "I stopped here");
+  await expect.poll(saved).toHaveLength(1);
+  await goToStep(page, 2);
+  await page.getByRole("link", { name: "Today" }).click();
+  await page.getByRole("button", { name: "10 minutes" }).click();
+  await expect(page.getByText("6 minutes, steps 3 to 5 of 5")).toBeVisible();
+  // The address of a part that ends before the stop mark is an old one: the session is the rest.
+  await open(page, "/lessons/how-queues-work?until=2");
+  await expect(page.getByText("Step 3 of 5")).toBeVisible();
+});
+
+test("the dots win over the menu of a selection", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await open(page);
+  await select(page, "Every line looks new");
+  await expect(menu(page)).toHaveAccessibleName("Highlight the selected text");
+  await control(page, "A better habit").click();
+  await expect(menu(page)).toHaveAccessibleName("Mark this paragraph");
+  // Longer than the wait before a selection is offered.
+  await page.waitForTimeout(600);
+  await expect(menu(page)).toHaveAccessibleName("Mark this paragraph");
+  await choose(page, "I stopped here");
+  await expect.poll(saved).toMatchObject([{ kind: "stop" }]);
+  await page.waitForTimeout(600);
+  await expect(menu(page)).toHaveCount(0);
+});
+
+for (const way of ["mouse", "keyboard"])
+  test(`every highlight under others can be changed: ${way}`, async ({ page }) => {
+    await page.setViewportSize(wide);
+    await open(page);
+    // The first one is under the two others from end to end, and starts where the second does.
+    for (const [first, last, look] of [["Every line looks new", "Every line looks new", "Key idea"], ["Every line looks", "Every line looks", "Example"], ["line looks", " new", "Confusing"]] as const) {
+      await select(page, first, last);
+      await choose(page, look);
+    }
+    const press = async (name: string) => {
+      const button = menu(page).getByRole("button", { name });
+      if (way === "mouse") await button.click();
+      else {
+        await button.focus();
+        await page.keyboard.press("Enter");
+      }
+    };
+    if (way === "mouse") await pressMark(page);
+    else {
+      await page.locator("mark").first().focus();
+      await page.keyboard.press("Enter");
+    }
+    await expect(menu(page).getByRole("button", { name: "Example" })).toHaveAttribute("aria-pressed", "true");
+    await shoot(page, `wide-stack-${way}`);
+    await press("Other highlight here");
+    await expect(menu(page).getByRole("button", { name: "Key idea" })).toHaveAttribute("aria-pressed", "true");
+    if (way === "keyboard") {
+      await expect(menu(page).getByRole("button", { name: "Key idea" })).toBeFocused();
+      // The arrows do not turn the step from in here.
+      await page.keyboard.press("ArrowRight");
+      await expect(menu(page)).toBeVisible();
+      await expect(page.getByText("Step 1 of 4")).toBeVisible();
+    }
+    await press("Remove");
+    await expect.poll(async () => (await saved()).length).toBe(2);
+    expect(await saved()).not.toContainEqual(expect.objectContaining({ meaning: "key-idea" }));
+  });
+
+test("a highlight inside a link is changed from the map", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await open(page);
+  await select(page, "rest of the page");
+  await choose(page, "Key idea");
+  await map(page).getByRole("button").click();
+  await expect(menu(page)).toHaveAccessibleName("Change this highlight");
+  await choose(page, "Confusing");
+  expect(await looks(page)).toEqual(["confusing: rest of the page"]);
+  await expect(page.getByRole("link", { name: "rest of the page" })).toHaveAttribute("href", "https://example.com/rest");
+  await goToStep(page, 2);
+  await map(page).getByRole("button").click();
+  await choose(page, "Remove");
+  await expect(page.locator("mark")).toHaveCount(0);
+});
+
 test("leaving and coming back with the browser's Back button shows the new mark", async ({ page }) => {
   await open(page);
   await select(page, "Every line looks new");
@@ -426,3 +545,25 @@ test.describe("on a touch screen", () => {
     await shoot(page, "touch-highlight");
   });
 });
+
+for (const [width, height] of [[640, 900], [768, 1024], [1180, 820]] as const)
+  test.describe(`on a touch screen ${width} px wide`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+
+    test("dots and marks are big enough for a finger, and nothing sticks out", async ({ page }) => {
+      await putMarks();
+      await open(page, `${lesson}?step=2`);
+      await expect(map(page)).toBeHidden();
+      await page.getByRole("button", { name: /^Marks/ }).tap();
+      const marks = page.locator("#marks-list");
+      await expect(marks.getByRole("button")).toHaveCount(4);
+      await shoot(page, `touch-${width}`);
+      for (const button of [...(await marks.getByRole("button").all()), ...(await page.getByRole("button", { name: /^Mark the paragraph/ }).all())]) {
+        const { x = -1, width: across = 0, height: down = 0 } = (await button.boundingBox()) ?? {};
+        expect(Math.min(across, down)).toBeGreaterThanOrEqual(44);
+        expect(x).toBeGreaterThanOrEqual(0);
+        expect(x + across).toBeLessThanOrEqual(width);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    });
+  });

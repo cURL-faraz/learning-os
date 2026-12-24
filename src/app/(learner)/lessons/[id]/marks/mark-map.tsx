@@ -9,11 +9,11 @@ const labelOf = (mark: Mark) =>
   mark.place ? `${nameOf(mark)}, step ${mark.place.step + 1}: ${shorten(mark.quote)}` : `${nameOf(mark)}, its text has changed: ${shorten(mark.quote)}`;
 
 function pick(marks: Marks, mark: Mark, button: HTMLElement, isByKeyboard: boolean) {
-  if (mark.place) marks.goToMark(mark);
+  if (mark.place) marks.goToMark(mark, isByKeyboard);
   else marks.openMenu({ range: null, mark, rect: () => button.getBoundingClientRect(), opener: button, isByKeyboard });
 }
 
-/** On a wide screen: the steps from top to bottom in the margin, with the marks that are in each. */
+/** Beside the lesson, for a mouse: the steps from top to bottom in the margin, with the marks that are in each. */
 export function MarkMap({ marks, titles, step }: { marks: Marks; titles: string[]; step: number }) {
   if (!marks.marks.length) return null;
   const lost = marks.marks.filter(({ place }) => !place);
@@ -31,7 +31,7 @@ export function MarkMap({ marks, titles, step }: { marks: Marks; titles: string[
   );
   return (
     // Beside the lesson, in the page's own margin, so it takes no room.
-    <div className="pointer-events-none absolute inset-y-0 -left-8 w-8 max-sm:hidden">
+    <div className="pointer-events-none absolute inset-y-0 -left-8 w-8 hidden sm:pointer-fine:block">
       <nav aria-label="Marks" className="pointer-events-auto sticky top-4 max-h-[calc(100dvh-8rem)] overflow-y-auto [scrollbar-width:none]">
         <ol className="grid justify-items-center gap-0.5 py-1">
           {titles.map((title, index) => {
@@ -57,7 +57,7 @@ export function MarkMap({ marks, titles, step }: { marks: Marks; titles: string[
 
 const listId = "marks-list";
 
-/** On a phone, in place of the map. It is there without marks too, so the first one moves nothing. */
+/** On a phone and on every touch screen, in place of the map: the margin has no room for a finger. It is there without marks too, so the first one moves nothing. */
 export function MarkListButton({ marks }: { marks: Marks }) {
   return (
     <button
@@ -65,7 +65,7 @@ export function MarkListButton({ marks }: { marks: Marks }) {
       aria-expanded={marks.isListOpen}
       aria-controls={listId}
       onClick={() => { marks.setListOpen(!marks.isListOpen); }}
-      className="hover:text-focus min-h-11 min-w-19 shrink-0 text-end cursor-pointer rounded transition-colors sm:hidden"
+      className="hover:text-focus min-h-11 min-w-19 shrink-0 text-end cursor-pointer rounded transition-colors sm:pointer-fine:hidden"
     >
       Marks{marks.marks.length > 0 && ` ${marks.marks.length}`}
     </button>
@@ -74,7 +74,7 @@ export function MarkListButton({ marks }: { marks: Marks }) {
 
 export function MarkList({ marks }: { marks: Marks }) {
   return (
-    <div id={listId} hidden={!marks.isListOpen} className="bg-surface border-line order-1 w-full rounded-xl border p-2 sm:hidden">
+    <div id={listId} hidden={!marks.isListOpen} className="bg-surface border-line order-1 w-full rounded-xl border p-2 sm:pointer-fine:hidden">
       {marks.isListOpen && marks.marks.length === 0 && <p className="text-muted px-3 py-2">No marks yet. Select some text, or press the dots beside a paragraph.</p>}
       <ul>
         {(marks.isListOpen ? marks.marks : []).map((mark) => (

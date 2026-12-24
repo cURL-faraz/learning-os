@@ -1,9 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Mark, MarkInput, Meaning } from "@/marks";
-import { quoteAt, readText, type Block } from "@/text";
+import { lastWords, quoteAt, readText, type Block } from "@/text";
 import { saveMarks } from "../actions";
 import type { StepView } from "../lesson-view";
 import type { usePlace } from "../use-place";
@@ -17,6 +17,8 @@ export interface MenuTarget {
   /** The paragraph whose own control was pressed. */
   block?: Block;
   mark?: Mark;
+  /** All highlights on the piece that was pressed, also those under the one that shows. */
+  stack?: Mark[];
   isSelection?: boolean;
   /** Where it is on the screen now. */
   rect: () => DOMRect | undefined;
@@ -71,7 +73,7 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
   const unsaved = useRef(new Map<string, symbol>());
   const latest = useRef(marks);
   useEffect(() => { latest.current = marks; }, [marks]);
-  const { waitFor } = place;
+  const { waitFor, beforeOpenAgain } = place;
 
   const send = (all: Mark[]): Promise<boolean> => {
     const sent = new Map(unsaved.current);
@@ -102,6 +104,9 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     void send(next);
   };
 
+  const closeMenu = useCallback(() => { setMenu(null); }, []);
+  const openMenu = useCallback((target: MenuTarget) => { setMenu({ target, moves }); }, [moves]);
+
   /** The highlight on exactly this text. */
   const highlightOn = ({ from, to }: Range) =>
     marks.find(({ kind, place }) => kind === "highlight" && place?.step === step && place.from === from && place.to === to);
@@ -115,10 +120,7 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
   const stopAfter = (block: Block) => {
     const whole = trimRange(text.text, block);
     if (!whole) return;
-    const cut = Math.max(whole.from, whole.to - stopLength);
-    // Not in the middle of a word.
-    const space = cut > whole.from ? text.text.slice(cut, whole.to).search(/\s/) : -1;
-    const range = { from: cut + space + 1, to: whole.to };
+    const range = { from: lastWords(text.text, whole, stopLength), to: whole.to };
     const mark: Mark = { id: crypto.randomUUID(), kind: "stop", ...quoteAt(title, text.text, range.from, range.to), place: { step, ...range } };
     change([...marks.filter(({ kind }) => kind !== "stop"), mark], "The lesson opens here next time.");
   };
@@ -126,21 +128,28 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     change(marks.filter((mark) => mark !== gone), gone.kind === "stop" ? "Stop mark removed." : "Highlight removed.");
   };
 
+  /** Goes to a mark on this step. In a link a press follows the link, so there its menu opens at once. */
+  const showMark = (mark: Mark, isByKeyboard: boolean) => {
+    const element = reveal(mark);
+    if (!element || !mark.place || mark.kind === "stop" || !piecesOf(mark.id).every((piece) => piece.closest("a"))) return;
+    openMenu({ range: mark.place, mark, rect: () => element.getBoundingClientRect(), opener: element, isByKeyboard });
+  };
   /** The mark to show once its step is there. An opened lesson starts at its stop mark. */
-  const goingTo = useRef(isVisit ? undefined : stop);
+  const goingTo = useRef(isVisit || !stop ? undefined : { mark: stop, isByKeyboard: false });
+  const arrive = useEffectEvent((mark: Mark, isByKeyboard: boolean) => { showMark(mark, isByKeyboard); });
   useEffect(() => {
-    if (goingTo.current) reveal(goingTo.current);
+    if (goingTo.current) arrive(goingTo.current.mark, goingTo.current.isByKeyboard);
     goingTo.current = undefined;
   }, [moves]);
-  const goToMark = (mark: Mark) => {
+  const goToMark = (mark: Mark, isByKeyboard: boolean) => {
     setListOpen(false);
     setMenu(null);
     if (!mark.place) return;
     if (mark.place.step === step && place.isSeen) {
-      reveal(mark);
+      showMark(mark, isByKeyboard);
       return;
     }
-    goingTo.current = mark;
+    goingTo.current = { mark, isByKeyboard };
     place.goTo(mark.place.step);
   };
 
@@ -155,9 +164,12 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     },
     [router],
   );
-
-  const closeMenu = useCallback(() => { setMenu(null); }, []);
-  const openMenu = useCallback((target: MenuTarget) => { setMenu({ target, moves }); }, [moves]);
+  useEffect(() => {
+    beforeOpenAgain(async () => {
+      if (unsaved.current.size) await sendLatest.current(latest.current);
+      return unsaved.current.size === 0;
+    });
+  }, [beforeOpenAgain]);
 
   return {
     marks,
@@ -184,20 +196,22 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
 
 const paragraphs = () => [...document.querySelectorAll<HTMLElement>("[data-from]")];
 
+const piecesOf = (id: string) => [...document.querySelectorAll<HTMLElement>(`mark[data-marks~="${id}"]`)];
 /** The first piece of a highlight on the screen's step. */
-export const pieceOf = (id: string) => document.querySelector<HTMLElement>(`mark[data-marks~="${id}"]`);
+export const pieceOf = (id: string) => piecesOf(id)[0];
 
 /** Brings a mark of the step that is shown to the middle of the screen, and the focus to it. */
-function reveal(mark: Mark) {
+function reveal(mark: Mark): HTMLElement | undefined {
   const element =
     mark.kind === "highlight"
       ? pieceOf(mark.id)
       : paragraphs().find(({ dataset }) => isStopIn({ from: Number(dataset["from"]), to: Number(dataset["to"]) }, mark));
-  if (!element) return;
+  if (!element) return undefined;
   const fold = element.closest("details");
   if (fold) fold.open = true;
   element.focus({ preventScroll: true });
   holdInView(element);
+  return element;
 }
 
 /** How long a scene above may take to load and push the text down. */
