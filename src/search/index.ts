@@ -2,7 +2,10 @@
 // letter or digit make no difference. Pure.
 
 /** Written in more than one way, on Arabic and Persian keyboards. */
-const sameLetter: Record<string, string> = { ي: "ی", ى: "ی", ك: "ک", ة: "ه" };
+const sameLetter: Record<string, string> = { ي: "ی", ى: "ی", ك: "ک", ة: "ه", \u06d5: "ه", \u06c1: "ه", ß: "ss" };
+/** The hamza can sit on any of these, or its seat is written alone: «مسئله» and «مساله», «رئیس» and «رییس». */
+const seats: Record<string, string> = { ا: "[ائ]", و: "[وئ]", ی: "[یئ]", ئ: "[ئایو]" };
+const joiner = "\u200c";
 /** Accents and vowel signs, the long line in Persian words, and signs without a width, such as the half space. */
 const ignored = /[\p{M}\p{Cf}\u0640]/u;
 
@@ -12,13 +15,15 @@ interface Folded {
   from: number[];
 }
 
-function fold(text: string): Folded {
+/** The half space makes no difference in a text. In a search it is kept, because a text may have a space there. */
+function fold(text: string, hasJoiners = false): Folded {
   let folded = "";
   const from: number[] = [];
   let at = 0;
   for (const character of text) {
-    for (const part of character.normalize("NFKD").toLowerCase().normalize("NFKD")) {
-      if (ignored.test(part)) continue;
+    const parts = character === "ئ" ? character : character.normalize("NFKD").toLowerCase().normalize("NFKD");
+    for (const part of parts) {
+      if (ignored.test(part) && !(hasJoiners && part === joiner)) continue;
       const code = part.charCodeAt(0);
       const digit = code >= 0x660 && code <= 0x669 ? code - 0x660 : code >= 0x6f0 && code <= 0x6f9 ? code - 0x6f0 : null;
       const same = digit === null ? (sameLetter[part] ?? part) : String(digit);
@@ -31,7 +36,7 @@ function fold(text: string): Folded {
 }
 
 /** The words of a search, each once. */
-export const wordsOf = (query: string): string[] => [...new Set(fold(query).text.split(/\s+/).filter(Boolean))];
+export const wordsOf = (query: string): string[] => [...new Set(fold(query, true).text.split(/\s+/).map((word) => word.replace(/^\u200c+|\u200c+$/g, "")).filter(Boolean))];
 
 export interface Piece {
   text: string;
@@ -59,14 +64,26 @@ export interface Searchable {
 }
 export const prepare = (text: string): Searchable => ({ text, folded: fold(text) });
 
-export const hasWord = ({ folded }: Searchable, word: string) => folded.text.includes(word);
+const patterns = new Map<string, RegExp>();
+/** Finds a word of `wordsOf` in a folded text. */
+function patternOf(word: string): RegExp {
+  let pattern = patterns.get(word);
+  if (!pattern) {
+    const source = word.replace(/\u200c+|[.*+?^${}()|[\]\\/]|[اویئ]/g, (sign) => (sign.startsWith(joiner) ? "\\s?" : (seats[sign] ?? `\\${sign}`)));
+    pattern = new RegExp(source, "g");
+    patterns.set(word, pattern);
+  }
+  return pattern;
+}
+
+export const hasWord = ({ folded }: Searchable, word: string) => folded.text.search(patternOf(word)) >= 0;
 
 /** Every place of the words. */
 function find({ text, folded }: Searchable, words: readonly string[]): Range[] {
   const found: Range[] = [];
   for (const word of words) {
-    for (let at = folded.text.indexOf(word); at >= 0; at = folded.text.indexOf(word, at + word.length)) {
-      const last = at + word.length - 1;
+    for (const { 0: match, index: at } of folded.text.matchAll(patternOf(word))) {
+      const last = at + match.length - 1;
       // With the accents that follow the last letter.
       let end = folded.from[last + 1] ?? text.length;
       if (end === folded.from[last]) end += String.fromCodePoint(text.codePointAt(end) ?? 0).length;

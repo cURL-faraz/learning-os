@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { answerFixtureQuestions, databaseQuery, expect, learnerTest as test, withVaultFiles } from "./support/test";
+import { answerFixtureQuestions, databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
 
 const shots = process.env["SHOTS"];
 const phone = { width: 375, height: 812 };
@@ -33,6 +33,14 @@ async function expectAxe(page: Page) {
     const { violations } = await new AxeBuilder({ page }).analyze();
     expect(violations.flatMap(({ id, nodes }) => nodes.map(({ html, failureSummary }) => `${id}: ${html} ${failureSummary}`)), colorScheme).toEqual([]);
   }
+}
+
+const own = (page: Page) => page.getByRole("region", { name: "Own notes" });
+const start = () => databaseQuery("insert into lesson_progress (learner_id, lesson_id, trail) select id, 'how-queues-work', '{a}' from learner");
+/** Nothing that is sent arrives, until the function it gives is called. */
+async function cutOff(page: Page) {
+  await page.route("**/*", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+  return () => page.unroute("**/*");
 }
 
 /** What a learner leaves behind in some weeks, straight in the database. */
@@ -80,6 +88,7 @@ test("the cheat sheet has everything, links to its places, and gives no open ans
   expect(await page.locator("main h3").allTextContents()).toEqual(["Key idea", "Example", "Confusing"]);
   await expect(page.getByText("Its text has changed.")).toBeVisible();
   await page.setViewportSize(phone);
+  await expect(page.getByRole("region", { name: "Key points" }).locator("code")).toHaveText("==two signs==");
   await shoot(page, "sheet-marks-phone");
   await open(page, sheet);
   expect(await fits(page)).toBe(true);
@@ -99,16 +108,15 @@ test("own notes save by themselves, show as text and survive a reload", async ({
   await shoot(page, "own-notes-writing-phone");
   await expectAxe(page);
   await press(page, "Done");
-  const own = page.getByRole("region", { name: "Own notes" });
-  await expect(own.locator("strong")).toHaveText("Bold");
-  await expect(own.getByRole("button", { name: "Edit" })).toBeFocused();
-  await expect(own).toContainText("[[Other note]] and <script>");
-  await expect(own.getByRole("link")).toHaveCount(0);
+  await expect(own(page).locator("strong")).toHaveText("Bold");
+  await expect(own(page).getByRole("button", { name: "Edit" })).toBeFocused();
+  await expect(own(page)).toContainText("[[Other note]] and <script>");
+  await expect(own(page).getByRole("link")).toHaveCount(0);
   expect(await page.evaluate(() => "broken" in window)).toBe(false);
   // The parts after it are still parts of the page.
   await expect(page.getByRole("heading", { name: "Your code" })).toBeVisible();
   await page.reload();
-  await expect(own.locator("strong")).toHaveText("Bold");
+  await expect(own(page).locator("strong")).toHaveText("Bold");
 });
 
 test("a failed save keeps the words, also over a reload", async ({ page }) => {
@@ -213,7 +221,7 @@ test("a lesson that left the vault or is broken still shows the learner's own pa
 
 test("on paper it is black on white, without what is only for the screen", async ({ page }) => {
   await learnALot();
-  await databaseQuery(`insert into own_notes (learner_id, lesson_id, text, version) select id, lesson, 'Say it in **one sentence** first.', 1 from learner, unnest(array['how-queues-work', 'marking-what-you-read']) lesson`);
+  await databaseQuery(`insert into own_notes (learner_id, lesson_id, text, version) select id, lesson, E'## Before the talk\\n\\nSay it in **one sentence** first.', 1 from learner, unnest(array['how-queues-work', 'marking-what-you-read']) lesson`);
   await open(page, sheet);
   await page.getByRole("radio", { name: "Dark theme" }).check();
   await page.emulateMedia({ media: "print" });
@@ -259,4 +267,139 @@ test("a note from Obsidian is in Notes and in its search, and cannot be changed 
     expect((await page.goto("/notes/mine/nothing.md"))?.status()).toBe(404);
     expect((await page.goto("/notes/mine/%2e%2e%2f%2e%2e%2fRoadmaps%2fx.yaml"))?.status()).toBe(404);
   });
+});
+
+test("words that a reload brought back show on the sheet once they are saved, and so do those of another tab", async ({ page, context }) => {
+  await start();
+  await open(page, sheet);
+  await press(page, "Write a note");
+  const connect = await cutOff(page);
+  await field(page).fill("# Mine\n\nKept **well**");
+  await expect(page.getByText("Your notes could not be saved.")).toBeVisible();
+  await connect();
+  await page.reload();
+  await expect(own(page).locator("strong")).toHaveText("well");
+  await expect(own(page).getByRole("heading", { level: 3, name: "Mine" })).toBeVisible();
+  await expect(own(page).getByRole("button", { name: "Edit" })).toBeVisible();
+
+  const other = await context.newPage();
+  await open(other, sheet);
+  await press(other, "Edit");
+  await field(other).fill("From the **other** tab");
+  await expect.poll(savedNotes).toEqual(["From the **other** tab"]);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(own(page).locator("strong")).toHaveText("other");
+});
+
+test("words that were not saved are there after the tab was closed", async ({ page, context }) => {
+  await start();
+  await open(page, sheet);
+  await press(page, "Write a note");
+  await cutOff(page);
+  await field(page).fill("Written and left");
+  await page.getByRole("link", { name: "Roadmap" }).click();
+  await expect(page).toHaveURL(/roadmap/);
+  await page.close({ runBeforeUnload: false });
+  const next = await context.newPage();
+  await open(next, "/");
+  await next.getByRole("link", { name: "See your notes" }).click();
+  await expect(own(next)).toContainText("Written and left");
+  await expect.poll(savedNotes).toEqual(["Written and left"]);
+  await open(next, "/");
+  await expect(next.getByText("Notes you have not saved yet")).toHaveCount(0);
+
+  // Too long to be saved at all.
+  await open(next, sheet);
+  await press(next, "Edit");
+  await field(next).fill("x".repeat(50_001));
+  await expect(next.getByText("Too long to save")).toBeVisible();
+  await next.getByRole("link", { name: "Roadmap" }).click();
+  await expect(next).toHaveURL(/roadmap/);
+  await next.close({ runBeforeUnload: false });
+  const last = await context.newPage();
+  await open(last, sheet);
+  await expect(last.getByText("Too long to save")).toBeVisible();
+  await expect(field(last)).toHaveValue("x".repeat(50_001));
+});
+
+test("a login that ran out keeps the words, and a log out leaves none", async ({ page, context }) => {
+  await start();
+  await open(page, sheet);
+  await press(page, "Write a note");
+  const cookies = await context.cookies();
+  await context.clearCookies();
+  await field(page).fill("Not lost");
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  expect(await savedNotes()).toEqual([]);
+  await context.addCookies(cookies);
+  await open(page, sheet);
+  await expect(own(page)).toContainText("Not lost");
+  await expect.poll(savedNotes).toEqual(["Not lost"]);
+
+  await press(page, "Edit");
+  await field(page).fill("y".repeat(50_001));
+  await expect(page.getByText("Too long to save")).toBeVisible();
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL("/login");
+  await expect.poll(() => page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("yyy");
+});
+
+test("two tabs that were closed with different words lose neither", async ({ page, context }) => {
+  await start();
+  const other = await context.newPage();
+  for (const tab of [page, other]) {
+    await open(tab, sheet);
+    await press(tab, "Write a note");
+  }
+  // For the whole browser: a tab that closes tries once more to save.
+  await context.setOffline(true);
+  for (const [tab, words] of [[page, "From the first tab"], [other, "From the second tab"]] as const) {
+    await field(tab).fill(words);
+    await expect(tab.getByText("Your notes could not be saved.")).toBeVisible();
+  }
+  await page.close({ runBeforeUnload: false });
+  await other.close({ runBeforeUnload: false });
+  await context.setOffline(false);
+  const next = await context.newPage();
+  await open(next, sheet);
+  await expect(next.getByText("You also wrote this earlier, and it was not saved:")).toBeVisible();
+  await expectAxe(next);
+  await shoot(next, "own-notes-earlier-wide");
+  await expect(next.getByRole("button", { name: "Keep only the latest" })).toBeVisible();
+  await expect(next.getByRole("button", { name: "Done" })).toHaveCount(0);
+  await press(next, "Keep both");
+  await expect(field(next)).toBeFocused();
+  await expect.poll(savedNotes).toEqual(["From the second tab\n\nFrom the first tab"]);
+  await open(next, sheet);
+  await expect(own(next)).toContainText("From the first tab");
+  await expect(next.getByText("You also wrote this earlier")).toHaveCount(0);
+});
+
+test("the lesson has the words that were just written on the sheet, and knows them as the learner's own", async ({ page }) => {
+  await start();
+  await open(page, sheet);
+  await press(page, "Write a note");
+  // The lesson is read before the save, and arrives after it.
+  const { promise: read, resolve: isRead } = Promise.withResolvers<undefined>();
+  await page.route("**/*", async (route) => {
+    if (route.request().method() !== "POST") { await route.fallback(); return; }
+    await Promise.race([read, new Promise((resolve) => setTimeout(resolve, 1500))]);
+    await route.continue();
+  });
+  await page.route("**/lessons/how-queues-work**", async (route) => {
+    const response = await route.fetch();
+    isRead(undefined);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await field(page).fill("Just written");
+  await page.getByRole("link", { name: "Open the lesson" }).click();
+  await expect(page).toHaveURL(/\/lessons\//);
+  await goToStep(page, 4);
+  await page.getByRole("tab", { name: "Notes" }).click();
+  await expect(field(page)).toHaveValue("Just written");
+  await field(page).fill("Just written, and more");
+  await expect.poll(savedNotes).toEqual(["Just written, and more"]);
+  await expect(page.getByText("These notes were also changed")).toHaveCount(0);
 });

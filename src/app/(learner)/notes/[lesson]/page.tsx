@@ -31,7 +31,8 @@ export default async function CheatSheetPage({ params }: { params: Promise<{ les
       </>
     );
   }
-  return <Sheet sheet={sheet} ownNotes={<OwnNotes lessonId={id} saved={await getOwnNotes(learner.id, id)} html={sheet.ownNotes.trim() && readForeignMarkdown(sheet.ownNotes).html} />} />;
+  const saved = await getOwnNotes(learner.id, id);
+  return <Sheet sheet={sheet} ownNotes={<OwnNotes lessonId={id} saved={saved} html={saved.text.trim() && readForeignMarkdown(saved.text, 2).html} />} />;
 }
 
 function Sheet({ sheet, ownNotes }: { sheet: CheatSheet; ownNotes: ReactNode }) {
@@ -52,7 +53,7 @@ function Sheet({ sheet, ownNotes }: { sheet: CheatSheet; ownNotes: ReactNode }) 
         <Part id="key-points" name="Key points">
           <ul className="grid gap-3">
             {keyPoints.map((point, index) => (
-              <li key={index} dir="auto" className="marker:text-muted ms-5 list-disc ps-1">{point}</li>
+              <li key={index} dir="auto" className="marker:text-muted ms-5 list-disc ps-1"><Prose html={readForeignMarkdown(point).html} /></li>
             ))}
           </ul>
         </Part>

@@ -60,3 +60,26 @@ test("a code block ends where its code ends", () => {
   expect(codeBlock("a = '```'\n````\n", "python")).toBe("`````python\na = '```'\n````\n`````");
   expect(codeBlock("x", "dataview")).toBe("```\nx\n```");
 });
+
+test("no Templater command is left, in text or in code", () => {
+  const command = "<%* tp.x() %>";
+  for (const text of [command, `\\<\\%* tp.x() %>`, `&lt;%* x %>`, `<\u200b%* x %>`, `**<**%`, `\`${command}\``, `\`\`\`js\n${command}\n\`\`\``, `| a |\n|---|\n| ${command} |`, `# ${command}`, "    <%= x %>"]) {
+    for (const written of [rewriteMarkdown(text), escapeMarkdown(text), codeBlock(text, "js")]) expect(written, text).not.toContain("<%");
+  }
+  expect(codeBlock("a = '<% b %>'")).toBe("```\na = '< % b %>'\n```");
+  expect(open(escapeMarkdown(command))).toContain("&lt;%* tp.x() %&gt;");
+});
+
+test("signs that cannot be seen do not come in, nor put others together", () => {
+  expect(rewriteMarkdown("a&#x202e;b `c\u202ed`")).toBe("ab `cd`");
+  expect(escapeMarkdown("می\u200cشود\u202e")).toBe("می\u200cشود");
+  expect(rewriteMarkdown("=&#x200b;=x=&#x200b;=")).toBe("\\=\\=x\\=\\=");
+  expect(codeBlock("``\u200b`\nout", "js")).toBe("````js\n```\nout\n````");
+});
+
+test("headings follow the one above them, without a gap", () => {
+  expect(rewriteMarkdown("## One\n\n#### Two\n\n# Three", 2)).toBe("### One\n\n#### Two\n\n### Three");
+  expect(rewriteMarkdown("# One")).toBe("#### One");
+  expect(readForeignMarkdown("## One\n\n#### Two", 2).html.match(/<h\d/g)).toEqual(["<h3", "<h4"]);
+  expect(readForeignMarkdown("## One").html).toContain("<p");
+});

@@ -20,14 +20,14 @@ export async function getMarks(learnerId: string, lesson: Lesson): Promise<Mark[
     .select()
     .from(mark)
     .where(and(eq(mark.learnerId, learnerId), eq(mark.lessonId, lesson.id)))
-    .orderBy(mark.createdAt);
+    .orderBy(mark.createdAt, mark.id);
   return rows.length ? readRows(rows, lesson) : [];
 }
 
 /** All the learner's marks by lesson id, also those of lessons that `readLessons` does not give. These have no place. */
 export async function getAllMarks(learnerId: string, readLessons: (ids: string[]) => Promise<ReadonlyMap<string, Lesson>>): Promise<ReadonlyMap<string, Mark[]>> {
   const db = await getDb();
-  const rows = await db.select().from(mark).where(eq(mark.learnerId, learnerId)).orderBy(mark.createdAt);
+  const rows = await db.select().from(mark).where(eq(mark.learnerId, learnerId)).orderBy(mark.createdAt, mark.id);
   const byLesson = Map.groupBy(rows, ({ lessonId }) => lessonId);
   const lessons = await readLessons([...byLesson.keys()]);
   return new Map([...byLesson].map(([id, own]) => [id, readRows(own, lessons.get(id) ?? { steps: [] })]));

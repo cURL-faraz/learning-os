@@ -56,7 +56,13 @@ export interface CheatSheet {
 }
 
 const meanings: readonly Meaning[] = ["key-idea", "example", "confusing"];
-const byStep = (a: Entry, b: Entry) => (a.step ?? Infinity) - (b.step ?? Infinity) || 0;
+/** In the order of the lesson. Those without a place come last, and where two are equal their order stays. */
+function inOrder<T>(entries: readonly T[], placeOf: (entry: T) => { step: number | null; from: number }): T[] {
+  return entries
+    .map((entry) => ({ entry, ...placeOf(entry) }))
+    .sort((a, b) => (a.step === b.step ? a.from - b.from : (a.step ?? Infinity) - (b.step ?? Infinity)))
+    .map(({ entry }) => entry);
+}
 
 /**
  * Puts the cheat sheet together. It shows an answer only of a question that was answered, and no
@@ -64,10 +70,10 @@ const byStep = (a: Entry, b: Entry) => (a.step ?? Infinity) - (b.step ?? Infinit
  */
 export function makeCheatSheet({ lessonId, lesson, marks, questions, answers, code, ownNotes }: SheetInput): CheatSheet {
   const parts = (lesson?.steps ?? []).flatMap(({ core }, step) => core.map((part) => ({ part, step })));
-  const exercises = new Map<string, { exercise: Exercise; step: number }>();
+  const exercises = new Map<string, { exercise: Exercise; step: number; from: number }>();
   const asked: { question: Question; step: number }[] = [];
   for (const { part, step } of parts) {
-    if (part.kind === "exercise") exercises.set(part.exercise.id, { exercise: part.exercise, step });
+    if (part.kind === "exercise") exercises.set(part.exercise.id, { exercise: part.exercise, step, from: exercises.size });
     if (part.kind === "question") asked.push({ question: part.question, step });
   }
   const answered = questions.filter(({ ownAnswer, answer }) => ownAnswer !== null || answer !== null);
@@ -78,15 +84,15 @@ export function makeCheatSheet({ lessonId, lesson, marks, questions, answers, co
     outcome: lesson?.outcome ?? null,
     keyPoints: lesson?.keyPoints ?? [],
     highlights: meanings.flatMap((meaning) => {
-      const entries = marks.flatMap((mark): HighlightEntry[] =>
+      const entries = inOrder(marks, ({ place }) => ({ step: place?.step ?? null, from: place?.from ?? 0 })).flatMap((mark): HighlightEntry[] =>
         mark.kind === "highlight" && mark.meaning === meaning ? [{ id: `highlight-${mark.id}`, quote: mark.quote, step: mark.place?.step ?? null }] : [],
       );
       return entries.length ? [{ meaning, entries }] : [];
     }),
     ownNotes,
-    questions: answered
-      .map(({ id, step, question, quote, ownAnswer, answer }) => ({ id: `question-${id}`, step, question, quote, ownAnswer, answer }))
-      .sort(byStep),
+    // One about the whole step comes first in it.
+    questions: inOrder(answered, ({ step, range }) => ({ step, from: range?.from ?? -1 }))
+      .map(({ id, step, question, quote, ownAnswer, answer }) => ({ id: `question-${id}`, step, question, quote, ownAnswer, answer })),
     openQuestions: questions.length - answered.length,
     toReview: asked.flatMap(({ question, step }): ReviewEntry[] => {
       const given = answers.get(question.id)?.answer;
@@ -94,11 +100,9 @@ export function makeCheatSheet({ lessonId, lesson, marks, questions, answers, co
       const { id, prompt, answer, explanation } = question;
       return [{ id: `answer-${id}`, step, prompt, result: given.result, response: given.response, answer: [answer].flat(), explanation }];
     }),
-    code: code
-      .map(({ exerciseId, code }) => {
-        const known = exercises.get(exerciseId);
-        return { id: `code-${exerciseId}`, step: known?.step ?? null, title: known?.exercise.title ?? exerciseId, code };
-      })
-      .sort(byStep),
+    code: inOrder(code, ({ exerciseId }) => exercises.get(exerciseId) ?? { step: null, from: 0 }).map(({ exerciseId, code }) => {
+      const known = exercises.get(exerciseId);
+      return { id: `code-${exerciseId}`, step: known?.step ?? null, title: known?.exercise.title ?? exerciseId, code };
+    }),
   };
 }

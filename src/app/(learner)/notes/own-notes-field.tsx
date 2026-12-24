@@ -9,7 +9,7 @@ const action = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer 
 
 /** Where the learner writes their own notes. It saves by itself and says so. */
 export function OwnNotesField({ notes, ref }: { notes: OwnNotesState; ref?: Ref<HTMLTextAreaElement> }) {
-  const { text, state, other, hasSaved, write, save, settle } = notes;
+  const { text, state, other, origin, hasSaved, write, save, settle } = notes;
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   // The button that was pressed is gone after it.
@@ -44,14 +44,14 @@ export function OwnNotesField({ notes, ref }: { notes: OwnNotesState; ref?: Ref<
         {state === "too-long" && <p>Too long to save: {inDigits(text.length)} of {inDigits(longestNotes)} characters.</p>}
         {other !== null && (
           <>
-            <p>These notes were also changed in another tab or on another device:</p>
+            <p>{origin === "earlier" ? "You also wrote this earlier, and it was not saved:" : "These notes were also changed in another tab or on another device:"}</p>
             <blockquote dir="auto" tabIndex={0} aria-label="The other notes" className="border-edge max-h-48 overflow-y-auto border-s-2 ps-3 wrap-anywhere whitespace-pre-wrap">
               {other || "(empty)"}
             </blockquote>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => { settle("both"); goBack(); }} className={action}>Keep both</button>
-              <button type="button" onClick={() => { settle("mine"); goBack(); }} className={action}>Keep only mine</button>
-              <button type="button" onClick={() => { settle("other"); goBack(); }} className={action}>Keep only the other</button>
+              <button type="button" onClick={() => { settle("mine"); goBack(); }} className={action}>{origin === "earlier" ? "Keep only the latest" : "Keep only mine"}</button>
+              <button type="button" onClick={() => { settle("other"); goBack(); }} className={action}>{origin === "earlier" ? "Keep only the earlier" : "Keep only the other"}</button>
             </div>
           </>
         )}

@@ -11,15 +11,24 @@ const action = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer 
 
 /** The learner's own notes on the cheat sheet: to read, until they choose to write. */
 export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: SavedNotes; /** The saved text, safe to show. */ html: string }) {
-  const notes = useOwnNotes(lessonId, saved);
   const [isWriting, setWriting] = useState(false);
+  const kept = useOwnNotes(lessonId, saved);
+  // Once the learner is in the field, only they close it.
+  const notes: typeof kept = {
+    ...kept,
+    write: (text) => { setWriting(true); kept.write(text); },
+    settle: (choice) => { setWriting(true); kept.settle(choice); },
+  };
   const [isClosing, startClosing] = useTransition();
   const router = useRouter();
   const field = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const wasWriting = useRef(false);
   // What a reload brought back is not on the page the server made.
-  const isOpen = isWriting || notes.state !== "saved";
+  const isOpen = isWriting || notes.state !== "saved" || notes.other !== null;
+  // Words from a draft, another tab or the lesson, which the page does not have yet.
+  const isOld = !isOpen && notes.text !== saved.text;
+  useEffect(() => { if (isOld) router.refresh(); }, [isOld, notes.text, router]);
 
   useEffect(() => {
     if (isWriting) field.current?.focus();
@@ -39,9 +48,9 @@ export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: S
   if (!isOpen) {
     return (
       <div className="grid grid-cols-1 gap-4">
-        {html && <Prose html={html} />}
+        {isOld ? <p dir="auto" className="whitespace-pre-wrap">{notes.text}</p> : html && <Prose html={html} />}
         <div className="print:hidden">
-          <button ref={opener} type="button" onClick={() => { setWriting(true); }} className={action}>{html ? "Edit" : "Write a note"}</button>
+          <button ref={opener} type="button" onClick={() => { setWriting(true); }} className={action}>{notes.text.trim() ? "Edit" : "Write a note"}</button>
         </div>
       </div>
     );
@@ -50,9 +59,12 @@ export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: S
     <>
       <div className="grid grid-cols-1 gap-4 print:hidden">
         <OwnNotesField notes={notes} ref={field} />
-        <div>
-          <button type="button" aria-disabled={isClosing} onClick={() => void close()} className={action}>Done</button>
-        </div>
+        {/* First the choice between two texts. */}
+        {notes.other === null && (
+          <div>
+            <button type="button" aria-disabled={isClosing} onClick={() => void close()} className={action}>Done</button>
+          </div>
+        )}
       </div>
       {/* A field would cut a long text on paper. */}
       <p dir="auto" className="hidden whitespace-pre-wrap wrap-anywhere print:block">{notes.text}</p>

@@ -140,6 +140,24 @@ export function readMarkdown(text: string, problems: FileProblems, { hasLinks = 
   };
 }
 
+/** Puts the headings under one of the level `above`, without a gap: the first is one level below it. */
+export function nestHeadings(tokens: Token[], above: number) {
+  /** The levels as they were written, of the headings that the next one may stand under. */
+  let open: number[] = [];
+  let tag = "";
+  tokens.forEach((token, index) => {
+    if (token.type === "heading_open") {
+      const level = Number(token.tag.slice(1));
+      open = [...open.filter((other) => other < level), level];
+      // One without words is no heading for a screen reader.
+      tag = tokens[index + 1]?.content ? `h${Math.min(above + open.length, 6)}` : "p";
+      if (tag === "p") open.pop();
+      token.tag = tag;
+    }
+    if (token.type === "heading_close") token.tag = tag;
+  });
+}
+
 /** What a reader sees, without markup. */
 export function plainText(tokens: Token[]): string {
   return tokens
