@@ -8,6 +8,7 @@ import { amounts, listOf } from "@/words";
 import { saveAnswer, type AnswerInput } from "../lessons/[id]/actions";
 import type { QuestionView } from "../lessons/[id]/lesson-view";
 import { openQuestion, QuestionCard, type QuestionState } from "../lessons/[id]/question-card";
+import { useDrafts } from "../parked/drafts";
 import { takeIn } from "./take-in";
 
 export interface ReviewLesson {
@@ -47,11 +48,12 @@ export function ReviewList(props: { lessons: ReviewLesson[]; hasParked: boolean 
 
   const questionsLeft = lessons.flatMap((lesson) => lesson.questions).filter(({ id }) => results[id] !== "got-it").length;
   const left = amounts(lessons.flatMap(({ exercises }) => exercises).length, questionsLeft);
-  if (!lessons.length && props.hasParked) {
+  const hasKept = useDrafts().length > 0;
+  if (!lessons.length && (props.hasParked || hasKept)) {
     return (
       <div className="mx-auto max-w-[42rem]">
         <h1>Review</h1>
-        <p className="text-muted mt-4 text-xl">No answers or exercises to go back to. Your parked questions are here.</p>
+        <p className="text-muted mt-4 text-xl">No answers or exercises to go back to. {props.hasParked ? "Your parked questions are here." : "What you typed in and did not save is here."}</p>
       </div>
     );
   }

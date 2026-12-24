@@ -3,10 +3,21 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { PrimaryButton } from "@/ui";
 import { inDigits } from "@/words";
-import { dropDraft, findDraft, keepDraft, type About, type Known } from "./drafts";
+import { dropDraft, findDraft, keepDraft, noteSent, renewDraft, type About, type Known } from "./drafts";
 
-/** `changed`: somebody else, or the learner in another tab, was faster. `now` is what is saved there, or null when it can no longer be written. */
-export type Outcome = { kind: "saved" } | { kind: "changed"; now: string | null };
+/** What goes with the words when they are saved. */
+export interface Sending {
+  /** What was saved when the learner began to write. */
+  seen: string | null;
+  isAsked: boolean;
+  /** Of the draft. Trying again sends the same one. */
+  id: string;
+  /** What was sent under this id before. Its reply may have got lost. */
+  sent: string | undefined;
+}
+
+/** `changed`: somebody else, or the learner in another tab, was faster. `now` is what is saved there, or null when it can no longer be written. `taken`: the id has other words by now, so these need another one. */
+export type Outcome = { kind: "saved" } | { kind: "taken" } | { kind: "changed"; now: string | null };
 
 interface Props {
   label: string;
@@ -26,14 +37,15 @@ interface Props {
   isLong?: boolean;
   /** The learner opened it just now. */
   takesFocus?: boolean;
-  /** `seen` is what was saved when the learner began to write. */
-  onSave: (words: string, seen: string | null, isAsked: boolean) => Promise<Outcome>;
-  /** The words stay kept. */
-  onLeave: () => void;
+  onSave: (words: string, sending: Sending) => Promise<Outcome>;
+  /** `isKept`: with words that are not saved, which stay kept. */
+  onLeave: (isKept: boolean) => void;
+  /** Saving failed after the learner left the field, so it cannot say so itself. The words stay kept. */
+  onLateFailure: () => void;
 }
 
 /** A small field for a question or an answer. What is typed in is kept until it is saved or thrown away. */
-export function QuestionField({ label, place, draftId, about, saved = null, longest, saveLabel, askName, isLong = false, takesFocus = true, onSave, onLeave }: Props) {
+export function QuestionField({ label, place, draftId, about, saved = null, longest, saveLabel, askName, isLong = false, takesFocus = true, onSave, onLeave, onLateFailure }: Props) {
   const [start] = useState(() => findDraft(place, draftId));
   const [words, setWords] = useState(start?.words ?? saved ?? "");
   const [seen, setSeen] = useState(start ? start.seen : saved);
@@ -53,10 +65,16 @@ export function QuestionField({ label, place, draftId, about, saved = null, long
       known.current = keepDraft(known.current, { place, words: next, seen, ...(about && { about }) });
     } else {
       dropDraft(known.current);
-      known.current = null;
+      // It stays the same draft for the next letter.
+      known.current &&= { ...known.current, words: "" };
     }
   };
 
+  const isHere = useRef(false);
+  useEffect(() => {
+    isHere.current = true;
+    return () => { isHere.current = false; };
+  }, []);
   const isSending = useRef(false);
   const submit = async (asks: boolean) => {
     if (isSending.current) return;
@@ -68,15 +86,27 @@ export function QuestionField({ label, place, draftId, about, saved = null, long
     setState("saving");
     setAsked(asks);
     try {
-      const outcome = await onSave(words.trim(), seen, asks);
+      const send = () => {
+        const { id, sent } = known.current ?? { id: crypto.randomUUID() };
+        if (about && known.current) known.current = noteSent(known.current, words.trim());
+        return onSave(words.trim(), { seen, isAsked: asks, id, sent });
+      };
+      let outcome = await send();
+      if (outcome.kind === "taken" && known.current) {
+        known.current = renewDraft(known.current);
+        outcome = await send();
+      }
+      if (outcome.kind === "taken") throw new Error("The question could not be parked.");
       if (outcome.kind === "saved") dropDraft(known.current);
       else {
         setState(outcome.now === null ? "gone" : "changed");
         // The learner sees it now, so saving once more is their choice.
         if (outcome.now !== null) setSeen(outcome.now);
+        if (!isHere.current) onLateFailure();
       }
     } catch {
       setState("failed");
+      if (!isHere.current) onLateFailure();
     }
     isSending.current = false;
   };
@@ -90,7 +120,7 @@ export function QuestionField({ label, place, draftId, about, saved = null, long
   const discard = () => {
     dropDraft(known.current);
     known.current = null;
-    onLeave();
+    onLeave(false);
   };
   const hasFailed = state === "failed";
   const onKeyDown = (event: KeyboardEvent) => {
@@ -99,7 +129,7 @@ export function QuestionField({ label, place, draftId, about, saved = null, long
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onLeave();
+      onLeave(isTyped);
     } else if (event.key === "Enter" && !event.shiftKey && (!isLong || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       if (!event.repeat) void submit(hasFailed && isAsked);
@@ -146,7 +176,7 @@ export function QuestionField({ label, place, draftId, about, saved = null, long
         {askName && !hasFailed && (
           <PrimaryButton isQuiet isOff={state === "saving"} onClick={() => void submit(true)}>Ask on {askName}</PrimaryButton>
         )}
-        <button type="button" onClick={onLeave} className={small}>{isTyped ? "Later" : "Cancel"}</button>
+        <button type="button" onClick={() => { onLeave(isTyped); }} className={small}>{isTyped ? "Later" : "Cancel"}</button>
         {isTyped && <button type="button" onClick={discard} className={small}>Discard</button>}
       </div>
     </form>

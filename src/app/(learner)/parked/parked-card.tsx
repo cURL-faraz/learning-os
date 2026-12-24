@@ -20,6 +20,8 @@ interface Props {
   onChange: (change: Partial<ParkedQuestion> | null) => void;
   /** Gets everything that is on its way to the server. */
   onSend: (sent: Promise<unknown>) => void;
+  /** Gets what to say when saving fails after the card is gone. */
+  onLateFailure?: ((text: string) => void) | undefined;
   /** In the box over a lesson, which has a Close of its own below its cards. */
   isInBox?: boolean;
   /** Closes the box from the card, right after "Ask". */
@@ -29,15 +31,20 @@ interface Props {
 const action = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer rounded-lg border px-4 transition-colors aria-disabled:opacity-60";
 
 /** A parked question with its answers, and what the learner can do with it. */
-export function ParkedCard({ question, askName, handoff: asked, onChange, onSend, isInBox = false, onClose }: Props) {
+export function ParkedCard({ question, askName, handoff: asked, onChange, onSend, onLateFailure, isInBox = false, onClose }: Props) {
   const { id, quote, ownAnswer, answer } = question;
   const isOpen = !isAnswered(question);
-  // A field with words that are not saved is open from the start, until the learner says otherwise.
   const drafts = useDrafts();
   const hasDraft = (place: string) => drafts.some((draft) => draft.place === place);
+  const kept = { reword: hasDraft(placeOf.reword(id)), answer: hasDraft(placeOf.answer(id)) };
+  // A field with words that are not saved opens by itself, once. From then on only the learner closes it,
+  // also when it is empty for a moment.
   const [fields, setFields] = useState<{ reword?: boolean; answer?: boolean }>({});
-  const isRewording = fields.reword ?? hasDraft(placeOf.reword(id));
-  const isAnswering = fields.answer ?? hasDraft(placeOf.answer(id));
+  const opened = { ...(kept.reword && { reword: true }), ...(kept.answer && { answer: true }), ...fields };
+  if (Object.keys(opened).length > Object.keys(fields).length) setFields(opened);
+  const { reword: isRewording = false, answer: isAnswering = false } = opened;
+  /** The one the learner opened a moment ago. One that opened by itself leaves the focus where it is. */
+  const [wanted, setWanted] = useState<"reword" | "answer" | null>(null);
   const [isRemoving, setRemoving] = useState(false);
   const [handoff, setHandoff] = useState(asked);
   const [busy, setBusy] = useState(false);
@@ -47,6 +54,7 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
   const box = useRef<HTMLElement>(null);
   const backToCard = () => { box.current?.focus({ preventScroll: true }); };
   const openField = (name: "reword" | "answer", isShown: boolean) => {
+    setWanted(isShown ? name : null);
     setFields((all) => ({ ...all, [name]: isShown }));
     if (!isShown) backToCard();
   };
@@ -74,6 +82,16 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
     onChange(now);
     if (field === "answer") return { kind: "changed", now: now.ownAnswer };
     return { kind: "changed", now: isAnswered(now) ? null : now.question };
+  };
+  const isHere = useRef(false);
+  useEffect(() => {
+    isHere.current = true;
+    return () => { isHere.current = false; };
+  }, []);
+  const failLate = (what: string) => {
+    const text = `Your ${what} could not be saved. Its words are kept with the question.`;
+    if (isHere.current) setFailure(text);
+    else onLateFailure?.(text);
   };
   /** Does one thing at a time, and says when it fails. */
   const act = async (what: () => Promise<boolean>) => {
@@ -114,9 +132,10 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
           saved={question.question}
           longest={longestQuestion}
           saveLabel="Save"
-          takesFocus={fields.reword === true}
+          takesFocus={wanted === "reword"}
           onLeave={() => { openField("reword", false); }}
-          onSave={async (words, seen) => settle(await send(rewordQuestion({ id, question: words, seen: seen ?? "" })), "reword", { question: words })}
+          onLateFailure={() => { failLate("new wording"); }}
+          onSave={async (words, { seen }) => settle(await send(rewordQuestion({ id, question: words, seen: seen ?? "" })), "reword", { question: words })}
         />
       ) : (
         <p dir="auto" className={`font-medium whitespace-pre-wrap ${handoff ? "line-clamp-2" : ""}`}>{question.question}</p>
@@ -152,9 +171,10 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
           longest={longestAnswer}
           saveLabel="Save answer"
           isLong
-          takesFocus={fields.answer === true}
+          takesFocus={wanted === "answer"}
           onLeave={() => { openField("answer", false); }}
-          onSave={async (words, seen) => settle(await send(answerQuestion({ id, answer: words, seen })), "answer", { ownAnswer: words })}
+          onLateFailure={() => { failLate("answer"); }}
+          onSave={async (words, { seen }) => settle(await send(answerQuestion({ id, answer: words, seen })), "answer", { ownAnswer: words })}
         />
       ) : (
         ownAnswer !== null && (
@@ -178,13 +198,13 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
           }
         />
       )}
-      {!handoff && !isRewording && !isAnswering && !isRemoving && (isOpen || ownAnswer !== null) && (
+      {!handoff && !isRewording && !isAnswering && !isRemoving && (isOpen || ownAnswer !== null || kept.answer) && (
         <div className="flex flex-wrap gap-2">
           {isOpen && askName && (
             <button type="button" aria-disabled={busy} onClick={() => void ask()} className={action}>Ask on {askName}</button>
           )}
-          <button type="button" onClick={() => { openField("answer", true); }} className={action}>{isOpen ? "Answer it myself" : "Change my answer"}</button>
-          {isOpen && <button type="button" onClick={() => { openField("reword", true); }} className={action}>Edit</button>}
+          <button type="button" onClick={() => { openField("answer", true); }} className={action}>{kept.answer ? "Go on with your answer" : ownAnswer === null ? "Answer it myself" : "Change my answer"}</button>
+          {isOpen && <button type="button" onClick={() => { openField("reword", true); }} className={action}>{kept.reword ? "Go on with your edit" : "Edit"}</button>}
           {isOpen && <button type="button" onClick={() => { setRemoving(true); }} className={action}>Remove</button>}
         </div>
       )}

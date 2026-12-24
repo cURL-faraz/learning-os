@@ -16,7 +16,7 @@ interface Props {
 /** The small box over the lesson: a field to park a question, or the questions that are parked there. */
 export function ParkedBox({ parked, askName }: Props) {
   const { box } = parked;
-  return box && <OpenBox key={box.kind === "field" ? `${box.id}${box.draftId ?? ""}` : box.ids[0]} box={box} parked={parked} askName={askName} />;
+  return box && <OpenBox key={box.kind === "field" ? `${placeOf.park(box.about)}${box.draftId ?? ""}` : box.ids[0]} box={box} parked={parked} askName={askName} />;
 }
 
 function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox }) {
@@ -75,12 +75,13 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
             longest={longestQuestion}
             saveLabel="Park it"
             askName={askName}
-            onSave={(words, _seen, isAsked) => parked.park(words, isAsked)}
+            onSave={parked.park}
             onLeave={parked.leaveField}
+            onLateFailure={() => { parked.say("Your question could not be saved. Its words are kept in this lesson’s marks."); }}
           />
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5">
+        <div className="group/cards grid grid-cols-1 gap-5">
           {cards.map((question) => (
             <ParkedCard
               key={question.id}
@@ -89,6 +90,7 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
               handoff={box.handoff}
               onChange={(next) => { parked.change(question.id, next); }}
               onSend={parked.waitFor}
+              onLateFailure={parked.say}
               isInBox
               onClose={box.handoff && (() => { close(); })}
             />
@@ -109,7 +111,8 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
               ) : (
                 <span />
               )}
-              <button type="button" onClick={() => { close(); }} className="hover:text-focus min-h-11 min-w-11 cursor-pointer rounded px-1 transition-colors">Close</button>
+              {/* An open field has its own way out, which keeps the words as well. */}
+              <button type="button" onClick={() => { close(); }} className="group-has-[form]/cards:hidden hover:text-focus min-h-11 min-w-11 cursor-pointer rounded px-1 transition-colors">Close</button>
             </div>
           )}
         </div>

@@ -87,5 +87,59 @@ test("log out leaves nothing behind, and nothing else is touched", async () => {
   const page = await openPage();
   page.keepDraft(null, write("answer a", "Half"));
   page.clearDrafts();
-  expect([...items.keys()]).toEqual(["exercise-draft:x"]);
+  expect([...items.values()].join()).not.toMatch(/Half|{/);
+  expect(items.get("exercise-draft:x")).toBe("code");
+});
+
+test("a tab that is still open after a log out keeps nothing in the browser", async () => {
+  const [here, there] = [await openPage(), await openPage()];
+  const known = there.keepDraft(null, write("answer a", "Half"));
+  const stop = there.listen(() => undefined);
+  here.clearDrafts();
+  // Also before the browser tells it, and when it opens another screen.
+  const more = there.keepDraft(known, write("answer a", "Half a"));
+  for (const [key, newValue] of items) listeners.get("storage")?.({ key, newValue });
+  there.keepDraft(more, write("answer a", "Half an answer"));
+  stop();
+  there.listen(() => undefined)();
+  there.keepDraft(null, write("answer b", "Other"));
+  here.keepDraft(null, write("answer b", "Here too"));
+  expect([...items.values()].join()).not.toMatch(/Half|Other|Here/);
+  // It lives as long as that page, which asks before it goes.
+  expect(there.findDraft("answer b")?.words).toBe("Other");
+  expect(listeners.has("beforeunload")).toBe(true);
+  // After the next login all is as before.
+  (await openPage()).keepDraft(null, write("answer a", "New"));
+  expect((await openPage()).findDraft("answer a")?.words).toBe("New");
+});
+
+test("a draft that cannot be read is removed when it is met", async () => {
+  items.set("exercise-draft:x", "code");
+  items.set("parked-draft:broken", "{");
+  items.set("parked-draft:old", JSON.stringify({ words: "No place" }));
+  const page = await openPage();
+  page.keepDraft(null, write("answer a", "Half"));
+  expect([...items.keys()].filter((key) => /broken|old/.test(key))).toEqual([]);
+  expect(items.size).toBe(2);
+});
+
+test("a draft keeps its id and what was sent under it, until it becomes another one", async () => {
+  const page = await openPage();
+  const first = page.keepDraft(null, write("park", "Why"));
+  page.noteSent(first, "Why");
+  // A reload, and other words for the next try.
+  const next = await openPage();
+  const read = next.findDraft("park") ?? null;
+  const again = next.keepDraft(read, write("park", "Why so"));
+  expect(again).toMatchObject({ id: first.id, sent: "Why" });
+  // Emptied and typed in anew, it is still the same one.
+  next.dropDraft(again);
+  expect(items.size).toBe(0);
+  const anew = next.keepDraft({ ...again, words: "" }, write("park", "How"));
+  expect(anew).toMatchObject({ id: first.id, sent: "Why" });
+  const other = next.renewDraft(anew);
+  expect(other.id).not.toBe(first.id);
+  expect(other.sent).toBeUndefined();
+  expect(items.size).toBe(1);
+  expect((await openPage()).findDraft("park")).toMatchObject({ id: other.id, words: "How" });
 });

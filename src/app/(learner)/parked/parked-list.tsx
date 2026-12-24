@@ -67,8 +67,8 @@ export function ParkedList(props: Props) {
   const left = open.filter((question) => !isAnswered(question)).length;
   return (
     <section aria-labelledby="parked-questions" className="mx-auto mt-14 max-w-[42rem]">
-      <h2 ref={heading} id="parked-questions" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">Your parked questions</h2>
-      <p role="status" className="text-muted mt-1">{left ? `${count(left, "open question")}.` : "None of them is open."}</p>
+      <h2 ref={heading} id="parked-questions" tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">{questions.length ? "Your parked questions" : "Words you have not saved yet"}</h2>
+      <p role="status" className="text-muted mt-1 empty:hidden">{left ? `${count(left, "open question")}.` : questions.length ? "None of them is open." : ""}</p>
       {loose.length > 0 && (
         <ul aria-label="Not saved yet" className="mt-6 grid grid-cols-1 gap-7">
           {loose.map((one) => (

@@ -7,6 +7,7 @@ import { z } from "zod/mini";
 
 const quoteSchema = z.object({ stepTitle: z.string(), quote: z.string(), before: z.string(), after: z.string() });
 const draftSchema = z.object({
+  /** Also the id of the question that is parked from it, so trying again never parks a second one. */
   id: z.string(),
   /** What it belongs to: a place in a lesson, or a question. */
   place: z.string(),
@@ -14,6 +15,8 @@ const draftSchema = z.object({
   /** What was saved when the learner began to write. */
   seen: z.nullable(z.string()),
   at: z.number(),
+  /** What was sent to be parked. The reply can get lost, so it may be saved already. */
+  sent: z.optional(z.string()),
   /** Only for a question that is not parked yet. */
   about: z.optional(z.object({ lessonId: z.string(), lessonTitle: z.string(), quote: quoteSchema })),
 });
@@ -29,6 +32,8 @@ export const placeOf = {
 export const questionOf = ({ place }: Draft) => /^(?:reword|answer) (.+)$/.exec(place)?.[1];
 
 const prefix = "parked-draft:";
+/** Changes with every log out. It holds no words. */
+const ending = "parked-drafts-ended";
 const none: readonly Draft[] = [];
 const listeners = new Set<() => void>();
 /** This page's copy. Null until something asks for it. */
@@ -38,6 +43,22 @@ let list: readonly Draft[] = none;
 const own = new Set<string>();
 /** Those that the storage did not take. */
 const unstored = new Set<string>();
+/** The last log out when this page first looked. */
+let lastEnding: string | null | undefined;
+
+function readEnding() {
+  try {
+    return localStorage.getItem(ending);
+  } catch {
+    return null;
+  }
+}
+/** The learner has logged out since, here or in another tab. This page then keeps nothing in the browser. */
+function isEnded() {
+  const now = readEnding();
+  if (lastEnding === undefined) lastEnding = now;
+  return now !== lastEnding;
+}
 
 function parse(value: string | null): Draft | undefined {
   try {
@@ -51,9 +72,12 @@ function all(): Map<string, Draft> {
   if (drafts) return drafts;
   drafts = new Map();
   try {
-    for (const key of Object.keys(localStorage)) {
-      const draft = key.startsWith(prefix) ? parse(localStorage.getItem(key)) : undefined;
+    for (const key of isEnded() ? [] : Object.keys(localStorage)) {
+      if (!key.startsWith(prefix)) continue;
+      const draft = parse(localStorage.getItem(key));
       if (draft) drafts.set(draft.id, draft);
+      // Nothing could ever show it or remove it.
+      else localStorage.removeItem(key);
     }
   } catch {
     // Then there is only what this page keeps itself.
@@ -72,7 +96,9 @@ function tell() {
  * a field would open here while the learner types there.
  */
 function onStorage({ key, newValue }: StorageEvent) {
+  if (key === ending) end();
   if (key !== null && !key.startsWith(prefix)) return;
+  if (isEnded()) return;
   if (key === null) readAgain();
   else {
     const id = key.slice(prefix.length);
@@ -100,28 +126,48 @@ export const findDraft = (place: string, id?: string): Draft | undefined => {
   return here.find(({ id }) => own.has(id)) ?? here[0];
 };
 
-/** What a field knows of its own draft: the words it read or wrote last. */
-export type Known = Pick<Draft, "id" | "words"> | null;
+/** What a field knows of its own draft: the words it read or wrote last. They are empty once it dropped it. */
+export type Known = Pick<Draft, "id" | "words" | "sent"> | null;
+const isOwn = (known: Known): known is NonNullable<Known> => known !== null && (all().get(known.id)?.words ?? "") === known.words;
 
 /**
  * Keeps the words, and gives what the field knows now. When another tab wrote in the same draft or
  * removed it meanwhile, these become a draft of their own, so neither replaces the other.
  */
-export function keepDraft(known: Known, draft: Omit<Draft, "id" | "at">): Known {
-  const isOwn = known !== null && all().get(known.id)?.words === known.words;
-  const id = isOwn ? known.id : crypto.randomUUID();
-  const kept = { ...draft, id, at: Date.now() };
-  all().set(id, kept);
+export function keepDraft(known: Known, draft: Omit<Draft, "id" | "at" | "sent">): NonNullable<Known> {
+  if (!isOwn(known)) return store({ ...draft, id: crypto.randomUUID(), at: Date.now() });
+  const sent = known.sent ?? all().get(known.id)?.sent;
+  return store({ ...draft, id: known.id, at: Date.now(), ...(sent !== undefined && { sent }) });
+}
+function store(draft: Draft): NonNullable<Known> {
+  const { id, words, sent } = draft;
+  all().set(id, draft);
   own.add(id);
-  let isStored = true;
+  let isStored = !isEnded();
   try {
-    localStorage.setItem(prefix + id, JSON.stringify(kept));
+    if (isStored) localStorage.setItem(prefix + id, JSON.stringify(draft));
   } catch {
     isStored = false;
   }
   noteStored(id, isStored);
   tell();
-  return { id, words: draft.words };
+  return { id, words, ...(sent !== undefined && { sent }) };
+}
+
+/** Right before its words are sent to be parked. */
+export function noteSent(known: NonNullable<Known>, sent: string): NonNullable<Known> {
+  const draft = all().get(known.id);
+  return draft && isOwn(known) ? store({ ...draft, sent }) : { ...known, sent };
+}
+
+/** The question with its id is another one by now, so these words get an id of their own. */
+export function renewDraft(known: NonNullable<Known>): NonNullable<Known> {
+  const id = crypto.randomUUID();
+  const draft = all().get(known.id);
+  if (!draft || !isOwn(known)) return { id, words: known.words };
+  remove(known.id);
+  const { place, words, seen, about } = draft;
+  return store({ place, words, seen, id, at: Date.now(), ...(about && { about }) });
 }
 
 /** Once it is saved or thrown away. What another tab wrote in it since stays. */
@@ -146,15 +192,23 @@ export function dropDraftsOf(questionId: string) {
   tell();
 }
 
-/** At log out: nothing private stays behind in the browser. */
+/** After a log out that worked: nothing private stays behind in the browser, whatever other tabs still show. */
 export function clearDrafts() {
-  for (const id of [...all().keys()]) remove(id);
+  isEnded();
+  const removeAll = () => { for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key); };
   try {
-    // Also those that could not be read.
-    for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) localStorage.removeItem(key);
+    removeAll();
+    localStorage.setItem(ending, crypto.randomUUID());
+    // Another tab may have written one just before it could know.
+    removeAll();
   } catch {
     // Nothing is stored then.
   }
+  end();
+}
+/** This page forgets them too. What a field still shows is only on the screen. */
+function end() {
+  for (const id of [...all().keys()]) remove(id);
   tell();
 }
 

@@ -1,5 +1,5 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import type { BrowserContext, Page } from "@playwright/test";
+import type { BrowserContext, Locator, Page } from "@playwright/test";
 import { databaseQuery, expect, learnerTest as test, withVaultFiles } from "./support/test";
 
 const lesson = "/lessons/marking-what-you-read";
@@ -200,7 +200,10 @@ test("an answer and a new wording stay however their box closes", async ({ page 
   await press(page, "Answer it myself");
   await page.keyboard.type("A");
   const leave = {
-    close: () => press(page, "Close"),
+    later: async () => {
+      await press(page, "Later");
+      await press(page, "Close");
+    },
     escape: () => page.keyboard.press("Escape"),
     marker: () => marker.click(),
     "another question": () => asked(page).nth(1).click(),
@@ -241,7 +244,7 @@ test("an answer and a new wording stay however their box closes", async ({ page 
   await asked(page).nth(1).click();
   await press(page, "Edit");
   await field(page).fill("Second one, better");
-  await press(page, "Close");
+  await leave.later();
   await asked(page).nth(1).click();
   await expect(field(page)).toHaveValue("Second one, better");
   await press(page, "Discard");
@@ -387,6 +390,227 @@ test("Ask saves first, then opens the chat with everything typed in and no refer
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(text);
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-from]", { hasText: "صف یعنی" })).toBeFocused();
+});
+
+test("a field that opened with kept words stays open when it is emptied", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await open(page);
+  await park(page, "Every line looks new", "Which one?");
+  const retype = async (text: Locator, words: string) => {
+    await expect(text).not.toHaveValue("");
+    await text.click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("Delete");
+    await page.keyboard.type(words);
+    await expect(text).toHaveValue(words);
+    await expect(text).toBeFocused();
+  };
+  const answer = page.getByRole("textbox", { name: "Your answer" });
+  await asked(page).click();
+  await press(page, "Answer it myself");
+  await page.keyboard.type("Half");
+  await page.reload();
+  await asked(page).click();
+  await retype(answer, "maybe paper tokens");
+  await page.goto("/review");
+  await retype(answer, "perhaps paper tokens");
+  await page.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.keyboard.type(" Really");
+  await page.reload();
+  await retype(page.getByRole("textbox", { name: "Your question" }), "probably this one");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(saved).toMatchObject([{ question: "probably this one" }]);
+  expect(await kept(page)).toEqual([]);
+});
+
+/** The server gets what has these words and saves it, but the page never hears of it. */
+const loseReply = (page: Page, words: string) =>
+  page.route("**/lessons/**", async (route) => {
+    if (!route.request().postData()?.includes(words)) return route.fallback();
+    await route.fetch();
+    await route.abort();
+  });
+
+test("a question whose reply got lost is parked once, also after a reload", async ({ page }) => {
+  await open(page);
+  await loseReply(page, "Is it there");
+  await select(page, "Every line looks new");
+  await page.keyboard.press("p");
+  await page.keyboard.type("Is it there");
+  await page.keyboard.press("Enter");
+  await expect(box(page).getByRole("alert")).toContainText("Your words are still here.");
+  expect(await saved()).toMatchObject([{ question: "Is it there" }]);
+  await page.unroute("**/lessons/**");
+  await page.reload();
+  await page.waitForLoadState("networkidle");
+  await select(page, "Every line looks new");
+  await page.keyboard.press("p");
+  await expect(field(page)).toHaveValue("Is it there");
+  await page.keyboard.type(" now?");
+  await page.keyboard.press("Enter");
+  await expect(box(page)).toHaveCount(0);
+  expect(await saved()).toMatchObject([{ question: "Is it there now?" }]);
+  await expect(asked(page)).toHaveCount(1);
+});
+
+test("two tabs with the same words park one question, and other words stay a question of their own", async ({ page, context }) => {
+  await open(page);
+  await page.keyboard.press("p");
+  await page.keyboard.type("Same words");
+  const other = await context.newPage();
+  await open(other);
+  await other.keyboard.press("p");
+  await expect(field(other)).toHaveValue("Same words");
+  for (const tab of [page, other]) {
+    await press(tab, "Park it");
+    await expect(box(tab)).toHaveCount(0);
+  }
+  expect(await saved()).toMatchObject([{ question: "Same words" }]);
+
+  await page.keyboard.press("p");
+  await page.keyboard.type("Begun here");
+  await open(other);
+  await other.keyboard.press("p");
+  await expect(field(other)).toHaveValue("Begun here");
+  await other.keyboard.type(", ended there");
+  for (const tab of [page, other]) {
+    await press(tab, "Park it");
+    await expect(box(tab)).toHaveCount(0);
+  }
+  expect(await saved()).toMatchObject([{ question: "Same words" }, { question: "Begun here" }, { question: "Begun here, ended there" }]);
+});
+
+test("a log out that fails keeps the words, and one that works leaves none, whatever other tabs do", async ({ page, context }) => {
+  await open(page);
+  await page.keyboard.press("p");
+  await page.keyboard.type("Still mine");
+  await page.keyboard.press("Escape");
+  await page.route("**/*", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+  const failed = page.waitForEvent("requestfailed");
+  await page.getByRole("button", { name: "Log out" }).click();
+  await failed;
+  expect(await kept(page)).toEqual(["Still mine"]);
+  await page.unroute("**/*");
+
+  const other = await context.newPage();
+  await open(other);
+  await other.keyboard.press("p");
+  await expect(field(other)).toHaveValue("Still mine");
+  await open(page);
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL("/login");
+  await expect.poll(() => kept(page)).toEqual([]);
+  await field(other).focus();
+  await other.keyboard.type("!");
+  await expect(field(other)).toHaveValue("Still mine!");
+  expect(await kept(other)).toEqual([]);
+  const everything = () => other.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+  expect(await everything()).not.toContain("Still mine");
+});
+
+test("a login that only ran out keeps the words", async ({ page, context }) => {
+  await open(page);
+  await page.keyboard.press("p");
+  await page.keyboard.type("Not lost");
+  await context.clearCookies();
+  await page.goto("/review");
+  await expect(page).toHaveURL("/login");
+  await page.waitForLoadState("networkidle");
+  expect(await kept(page)).toEqual(["Not lost"]);
+});
+
+test("Later says where the words went", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await open(page);
+  await page.keyboard.press("p");
+  await page.keyboard.type("Half a question");
+  await press(page, "Later");
+  await expect(page.getByText("Kept in this lesson’s marks.")).toBeVisible();
+  await shoot(page, "wide-later");
+  await map(page).getByRole("button", { name: /not parked yet/ }).click();
+  await press(page, "Park it");
+  await page.getByRole("button", { name: /^Question about this step/ }).click();
+  await press(page, "Answer it myself");
+  // One way out keeps the words, not two side by side.
+  await expect(box(page).getByRole("button", { name: "Close" })).toBeHidden();
+  await page.keyboard.type("Half an answer");
+  await shoot(page, "wide-answering");
+  await press(page, "Later");
+  await expect(box(page).getByRole("button", { name: "Close" })).toBeVisible();
+  await press(page, "Edit");
+  await page.keyboard.type(" more");
+  await press(page, "Later");
+  await expect(box(page).getByRole("button", { name: "Go on with your edit" })).toBeVisible();
+  await shoot(page, "wide-kept");
+  await press(page, "Go on with your answer");
+  await expect(box(page).getByRole("textbox", { name: "Your answer" })).toHaveValue("Half an answer");
+  await expect(box(page).getByRole("textbox", { name: "Your answer" })).toBeFocused();
+});
+
+test("words that are not parked yet are found from Today, and Review names them for what they are", async ({ page }) => {
+  await page.setViewportSize(phone);
+  await open(page);
+  await page.keyboard.press("p");
+  await page.keyboard.type("Only typed");
+  await page.keyboard.press("Escape");
+  await page.goto("/");
+  await expect(page.getByText("Words you have not saved yet")).toBeVisible();
+  await shoot(page, "phone-today-kept");
+  await page.getByRole("link", { name: "Go to Review" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review");
+  await expect(page.getByRole("heading", { name: "Words you have not saved yet" })).toBeVisible();
+  await expect(page.getByText("None of them is open")).toHaveCount(0);
+  await expect(page.getByText("Nothing to review")).toHaveCount(0);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  await shoot(page, "phone-review-kept");
+  await page.getByRole("link", { name: "Open the lesson" }).click();
+  await page.getByRole("button", { name: /^Marks/ }).click();
+  await page.locator("#marks-list").getByRole("button", { name: /Only typed/ }).click();
+  await expect(field(page)).toHaveValue("Only typed");
+  await press(page, "Discard");
+  await page.goto("/");
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("link", { name: "Go to Review" })).toHaveCount(0);
+});
+
+test("a save that fails after the learner left the field says so", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await open(page);
+  await park(page, "Every line looks new", "Which one?");
+  /** Fails once the learner is somewhere else. */
+  const failLate = (words: string) =>
+    page.route("**/*", async (route) => {
+      if (!route.request().postData()?.includes(words)) return route.fallback();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.abort();
+    });
+  await failLate("Too late");
+  await page.locator("main h2").first().click();
+  await page.keyboard.press("p");
+  await page.keyboard.type("Too late to park");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Next step" }).click();
+  await expect(page.getByText("Your question could not be saved. Its words are kept in this lesson’s marks.")).toBeVisible();
+  await shoot(page, "wide-failed-late");
+
+  await page.locator("[data-bar]").getByRole("button", { name: "Previous" }).click();
+  await asked(page).click();
+  await press(page, "Answer it myself");
+  await page.keyboard.type("Too late to answer");
+  await press(page, "Save answer");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(box(page)).toHaveCount(0);
+  await expect(page.getByText("Your answer could not be saved. Its words are kept with the question.")).toBeVisible();
+
+  await page.goto("/review");
+  await page.getByRole("button", { name: "Save answer" }).click();
+  await page.getByRole("button", { name: "Later" }).click();
+  await expect(page.getByRole("article").getByRole("alert")).toHaveText("Your answer could not be saved. Its words are kept with the question.");
+  expect((await kept(page)).sort()).toEqual(["Too late to answer", "Too late to park"]);
 });
 
 /** An answer as the sync will save it. */

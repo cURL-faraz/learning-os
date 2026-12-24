@@ -30,16 +30,21 @@ const parkSchema = z.object({
   before: z.string().max(200),
   after: z.string().max(200),
   question: questionText,
+  /** The words of an earlier try with this id. */
+  sent: z.string().max(5000).nullish(),
   /** Hand it to the answer provider as well. */
   ask: z.boolean(),
 });
 
-/** Saves the question first, whatever comes after. The lesson may have been edited since: it keeps its own words. */
-export async function parkQuestion(parked: z.input<typeof parkSchema>): Promise<{ ref: string; handoff: Handoff | null }> {
+/**
+ * Saves the question first, whatever comes after. The lesson may have been edited since: it keeps its own words.
+ * `ref` is null when this id has other words by now: then nothing is saved.
+ */
+export async function parkQuestion(parked: z.input<typeof parkSchema>): Promise<{ ref: string | null; handoff: Handoff | null }> {
   const learner = await requireLearner();
-  const { lessonId, ask, ...question } = parkSchema.parse(parked);
-  const ref = await park(learner.id, lessonId, question);
-  return { ref, handoff: ask ? await handOff(learner.id, question.id) : null };
+  const { lessonId, ask, sent, ...question } = parkSchema.parse(parked);
+  const ref = await park(learner.id, lessonId, question, sent);
+  return { ref, handoff: ask && ref !== null ? await handOff(learner.id, question.id) : null };
 }
 
 const askSchema = z.object({ id });

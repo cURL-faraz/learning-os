@@ -95,15 +95,28 @@ const newRef = () => `q${Array.from({ length: 5 }, () => refSigns[randomInt(refS
 /** As it is saved: without control characters, which the database refuses, and with one kind of line end. */
 const clean = (text: string) => text.toWellFormed().replace(/\r\n?/g, "\n").replace(/(?![\n\t])\p{Cc}/gu, "").trim();
 
-/** Parks a question and gives its ref. Parking the same one again only changes its words. */
-export async function parkQuestion(learnerId: string, lessonId: string, input: QuestionInput): Promise<string> {
+/**
+ * Parks a question and gives its ref. Parking the same one again gives the same ref. `sent` is what was sent
+ * under this id before, when the reply got lost: the new words may then take the place of those. Gives null
+ * when other words are there, or when it is answered: then nothing is written, and it needs an id of its own.
+ */
+export async function parkQuestion(learnerId: string, lessonId: string, input: QuestionInput, sent?: string | null): Promise<string | null> {
   const { id, stepTitle, quote, before, after } = input;
   const question = clean(input.question);
   if (!question) throw new Error("A question needs words.");
   const db = await getDb();
   for (let tries = 0; tries < 5; tries++) {
-    const [known] = await db.update(parkedQuestion).set({ question }).where(mine(learnerId, id)).returning({ ref: parkedQuestion.ref });
-    if (known) return known.ref;
+    const [known] = await db.select().from(parkedQuestion).where(mine(learnerId, id));
+    if (known?.question === question) return known.ref;
+    if (known) {
+      if (typeof sent !== "string") return null;
+      const [changed] = await db
+        .update(parkedQuestion)
+        .set({ question })
+        .where(and(mineAndOpen(learnerId, id), eq(parkedQuestion.question, clean(sent))))
+        .returning({ ref: parkedQuestion.ref });
+      return changed?.ref ?? null;
+    }
     const [parked] = await db
       .insert(parkedQuestion)
       .values({ id, learnerId, lessonId, ref: newRef(), stepTitle, quote, before, after, question })

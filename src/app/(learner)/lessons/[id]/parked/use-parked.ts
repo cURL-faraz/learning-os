@@ -6,7 +6,7 @@ import { quoteAt, readText, type Quote } from "@/text";
 import { parkQuestion } from "../../../parked/actions";
 import { placeOf, useDrafts, type About, type Draft } from "../../../parked/drafts";
 import { openHandoff } from "../../../parked/handoff-note";
-import type { Outcome } from "../../../parked/question-field";
+import type { Outcome, Sending } from "../../../parked/question-field";
 import { readSelection, type Range } from "../marks/read-selection";
 import { bringUp, paragraphs, type Marks } from "../marks/use-marks";
 import type { StepView } from "../lesson-view";
@@ -19,8 +19,6 @@ interface Anchor {
 }
 export interface FieldBox extends Anchor {
   kind: "field";
-  /** The page makes the id, so trying again never parks a question twice. */
-  id: string;
   about: About;
   /** One of the drafts of this place. */
   draftId?: string | undefined;
@@ -88,8 +86,6 @@ export function useParked({ lesson, initial, place, marks }: Start) {
   // The field stays when the step changes: the learner may look something up for it.
   const box = shown?.kind === "cards" && shown.moves !== moves ? null : shown;
   const isTyping = box?.kind === "field";
-  /** Of questions that were sent, by place. A second try after a lost answer then parks no second one. */
-  const ids = useRef(new Map<string, string>());
 
   const all = useDrafts();
   // The one in the open field is not listed: it would come and go with the first letter.
@@ -102,7 +98,6 @@ export function useParked({ lesson, initial, place, marks }: Start) {
     [all, lessonId, steps, openPlace],
   );
 
-  const idFor = (about: About) => ids.current.get(placeOf.park(about)) ?? crypto.randomUUID();
   const open = (range: Range | null, { rect, opener }: { rect?: () => DOMRect | undefined; opener?: HTMLElement | undefined } = {}) => {
     const active = document.activeElement;
     const isHere = active instanceof HTMLElement && active !== document.body && !active.closest("[popover]");
@@ -113,7 +108,6 @@ export function useParked({ lesson, initial, place, marks }: Start) {
     marks.closeMenu();
     setBox({
       kind: "field",
-      id: idFor(about),
       about,
       step,
       range,
@@ -155,25 +149,26 @@ export function useParked({ lesson, initial, place, marks }: Start) {
     setBox(null);
     if (box && isFocusBack) giveBack(box);
   };
-  const leaveField = () => {
+  const leaveField = (isKept: boolean) => {
     close();
+    if (isKept) marks.say("Kept in this lesson’s marks.");
     const selection = window.getSelection();
     if (box?.kind !== "field" || !box.selected?.startContainer.isConnected || !selection) return;
     selection.removeAllRanges();
     selection.addRange(box.selected);
   };
 
-  const park = async (words: string, isAsked: boolean): Promise<Outcome> => {
+  const park = async (words: string, { id, sent: before, isAsked }: Sending): Promise<Outcome> => {
     if (box?.kind !== "field") throw new Error("There is no field to park from.");
-    const { id, about, step, range, back, rect } = box;
+    const { about, step, range, back, rect } = box;
     const { quote } = about;
-    ids.current.set(placeOf.park(about), id);
-    const sent = parkQuestion({ lessonId, id, ...quote, question: words, ask: isAsked });
+    const sent = parkQuestion({ lessonId, id, ...quote, question: words, sent: before, ask: isAsked });
     waitFor(sent);
     const { ref, handoff } = await sent;
-    ids.current.delete(placeOf.park(about));
+    if (ref === null) return { kind: "taken" };
     const parked: ParkedQuestion = { id, ref, lessonId, ...quote, question: words, step, range, ownAnswer: null, answer: null };
-    setQuestions((all) => [...all.filter((other) => other.id !== id), parked]);
+    // It is there already when only the reply to an earlier try got lost.
+    setQuestions((all) => (all.some((other) => other.id === id) ? all.map((other) => (other.id === id ? { ...other, question: words } : other)) : [...all, parked]));
     const next: CardsBox | null = handoff && { kind: "cards", ids: [id], handoff, moves, back: back ?? paragraphOf(range) ?? null, rect };
     if (handoff) openHandoff(handoff);
     // The learner may have opened something else meanwhile. That stays.
@@ -198,7 +193,7 @@ export function useParked({ lesson, initial, place, marks }: Start) {
   /** The field with words that are not parked yet. */
   const showDraft = ({ draft, about, step, range }: PlacedDraft, back: HTMLElement) => {
     marks.closeMenu();
-    setBox({ kind: "field", id: idFor(about), about, draftId: draft.id, step, range, selected: null, back, rect: () => back.getBoundingClientRect() });
+    setBox({ kind: "field", about, draftId: draft.id, step, range, selected: null, back, rect: () => back.getBoundingClientRect() });
   };
   type Target = { question: ParkedQuestion } | { draft: PlacedDraft };
   const arrive = (target: Target) => {
@@ -245,6 +240,8 @@ export function useParked({ lesson, initial, place, marks }: Start) {
 
   return {
     questions,
+    /** For what goes wrong after its box is closed. */
+    say: marks.say,
     here: questions.filter((question) => question.step === step),
     box,
     isTyping,

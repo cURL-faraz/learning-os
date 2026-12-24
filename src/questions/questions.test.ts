@@ -47,6 +47,9 @@ const only = async (lesson = now) => {
 };
 const file = (ref: string, change: object = {}) => ({ version: 1, ref, lesson: "l", question: "Why?", answer: "Because of **order**.", ...change });
 
+/** One that is not there yet always gets a ref. */
+const parkNew = async (...parked: Parameters<typeof parkQuestion>) => (await parkQuestion(...parked)) ?? "none";
+
 test("a question comes back at its words or at its step, and is not lost when they change", async () => {
   await parkQuestion(me, "l", about("whoever came first"));
   await nextMoment();
@@ -65,15 +68,28 @@ test("every question gets its own ref, as the exchange asks", async () => {
   for (const ref of refs) expect(ref).toMatch(/^[a-z][a-z\d]{1,15}$/);
 });
 
-test("parking the same question again keeps one, with its ref and the later words", async () => {
+test("parking the same question again keeps one, with its ref", async () => {
   const question = about("queue", "Why\r\nthis?\u0000 ");
-  const ref = await parkQuestion(me, "l", question);
+  const ref = await parkNew(me, "l", question);
   expect((await only()).question).toBe("Why\nthis?");
-  expect(await parkQuestion(me, "l", { ...question, question: "Why that?" })).toBe(ref);
+  expect(await parkQuestion(me, "l", question)).toBe(ref);
+  // A second try with other words says which ones it sent before.
+  expect(await parkQuestion(me, "l", { ...question, question: "Why that?" }, "Why\r\nthis?")).toBe(ref);
   expect(await only()).toMatchObject({ ref, question: "Why that?" });
   // Another learner cannot take it over.
   await expect(parkQuestion(await newLearner(), "l", question)).rejects.toThrow("could not be parked");
   await expect(parkQuestion(me, "l", about("queue", " \n "))).rejects.toThrow("needs words");
+});
+
+test("parking other words under the same id never replaces what is there unseen", async () => {
+  const question = about("queue");
+  const ref = await parkNew(me, "l", question);
+  expect(await parkQuestion(me, "l", { ...question, question: "From another tab" })).toBeNull();
+  expect(await parkQuestion(me, "l", { ...question, question: "From another tab" }, "Never saved")).toBeNull();
+  await answerInOwnWords(me, question.id, "So", null);
+  expect(await parkQuestion(me, "l", { ...question, question: "Too late" }, "Why?")).toBeNull();
+  expect(await parkQuestion(me, "l", question)).toBe(ref);
+  expect(await only()).toMatchObject({ question: "Why?", ownAnswer: "So" });
 });
 
 test("an open question can be reworded and removed, an answered one cannot", async () => {
@@ -125,7 +141,7 @@ test("all questions come with those of lessons that cannot be read", async () =>
 
 test("an answer is taken in, corrected, and stands beside the learner's own", async () => {
   const question = about("queue");
-  const ref = await parkQuestion(me, "l", question);
+  const ref = await parkNew(me, "l", question);
   await answerInOwnWords(me, question.id, "My words", null);
   const sources = ["The Sample Handbook", "https://example.com/queue?a=1"];
   expect(await takeAnswer(me, file(ref, { sources }))).toEqual({ ok: true });
@@ -171,14 +187,14 @@ test.each<[string, object]>([
   ["version", { version: 2 }],
   ["lesson", { lesson: "other" }],
 ])("an answer with a bad %s is refused and nothing changes: %j", async (reason, change) => {
-  const ref = await parkQuestion(me, "l", about("queue"));
+  const ref = await parkNew(me, "l", about("queue"));
   const taken = await takeAnswer(me, file(ref, change));
   expect(taken).toEqual({ ok: false, reason: expect.stringMatching(new RegExp(reason)) as string });
   expect((await only()).answer).toBeNull();
 });
 
 test("no answer goes to an unknown ref, or to somebody else's question", async () => {
-  const ref = await parkQuestion(me, "l", about("queue"));
+  const ref = await parkNew(me, "l", about("queue"));
   expect(await takeAnswer(await newLearner(), file(ref))).toMatchObject({ ok: false });
   expect(await takeAnswer(me, file("q00000"))).toMatchObject({ ok: false });
   expect(await takeAnswer(me, "oops")).toMatchObject({ ok: false });
@@ -186,7 +202,7 @@ test("no answer goes to an unknown ref, or to somebody else's question", async (
 });
 
 test("code in an answer may show tags and addresses, as text", async () => {
-  const ref = await parkQuestion(me, "l", about("queue"));
+  const ref = await parkNew(me, "l", about("queue"));
   const answer = "# Tags\n\nWrite `<b>` and:\n\n```html\n<script src=\"https://example.com\"></script>\n```\n\nThen 1 < 2 and a[0] > 1.";
   expect(await takeAnswer(me, file(ref, { answer }))).toEqual({ ok: true });
   const { html } = (await only()).answer ?? { html: "" };
@@ -195,7 +211,7 @@ test("code in an answer may show tags and addresses, as text", async () => {
 });
 
 test("what is saved is made safe again when it is shown", async () => {
-  const ref = await parkQuestion(me, "l", about("queue"));
+  const ref = await parkNew(me, "l", about("queue"));
   const { parkedQuestion } = await import("@/db");
   const { eq } = await import("drizzle-orm");
   const answer = "[x](javascript:alert(1)) <img src=x onerror=alert(1)> ![y](https://evil.example/pixel)";
@@ -206,14 +222,20 @@ test("what is saved is made safe again when it is shown", async () => {
 });
 
 test("the signs that Persian and emoji are written with are taken", async () => {
-  const ref = await parkQuestion(me, "l", about("queue"));
-  const answer = "این\u200cطور می\u200cشود 👩\u200d💻 ❤\ufe0f 1\ufe0f\u20e3 👍🏽";
+  const ref = await parkNew(me, "l", about("queue"));
+  const answer = "این\u200cطور می\u200cشود API\u200cها 👩\u200d💻 ❤\ufe0f 1\ufe0f\u20e3 👍🏽";
   expect(await takeAnswer(me, file(ref, { answer }))).toEqual({ ok: true });
   expect((await only()).answer?.html).toBe(`<p dir="auto">${answer}</p>\n`);
 });
 
+test("a non-joiner after bold and code is taken and shown", async () => {
+  const ref = await parkNew(me, "l", about("queue"));
+  expect(await takeAnswer(me, file(ref, { answer: "**کتاب**\u200cها و `API`\u200cها" }))).toEqual({ ok: true });
+  expect((await only()).answer?.html).toMatch(/<strong>کتاب<\/strong>\u200cها و <code[^>]*>API<\/code>\u200cها/);
+});
+
 test("hidden signs and a huge table that got saved anyway are not shown", async () => {
-  const ref = await parkQuestion(me, "l", about("queue"));
+  const ref = await parkNew(me, "l", about("queue"));
   const { parkedQuestion } = await import("@/db");
   const { eq } = await import("drizzle-orm");
   const save = async (answer: string) => (await getDb()).update(parkedQuestion).set({ answer, sources: ["A\u202ebook"] }).where(eq(parkedQuestion.ref, ref));
