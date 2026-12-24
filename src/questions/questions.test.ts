@@ -77,19 +77,34 @@ test("an open question can be reworded and removed, an answered one cannot", asy
   const [first, second] = [about("queue"), about("first")];
   await parkQuestion(me, "l", first);
   await parkQuestion(me, "l", second);
-  expect(await rewordQuestion(me, first.id, "How?")).toBe(true);
+  expect(await rewordQuestion(me, first.id, "How?", "Why?")).toBe(true);
   const stranger = await newLearner();
-  expect(await rewordQuestion(stranger, first.id, "Mine")).toBe(false);
+  expect(await rewordQuestion(stranger, first.id, "Mine", "How?")).toBe(false);
   await removeQuestion(stranger, first.id);
   expect(await removeQuestion(me, second.id)).toBe(true);
   expect(await removeQuestion(me, second.id)).toBe(true);
   expect(await countQuestions(me)).toEqual({ open: 1, answered: 0 });
-  expect(await answerInOwnWords(me, first.id, "Like\n<b>this</b>")).toBe(true);
+  expect(await answerInOwnWords(me, first.id, "Like\n<b>this</b>", null)).toBe(true);
   expect(await countQuestions(me)).toEqual({ open: 0, answered: 1 });
-  expect(await rewordQuestion(me, first.id, "Late")).toBe(false);
+  expect(await rewordQuestion(me, first.id, "Late", "How?")).toBe(false);
   expect(await removeQuestion(me, first.id)).toBe(false);
   expect(await only()).toMatchObject({ question: "How?", ownAnswer: "Like\n<b>this</b>", answer: null });
-  expect(await answerInOwnWords(me, second.id, "Gone")).toBe(false);
+  expect(await answerInOwnWords(me, second.id, "Gone", null)).toBe(false);
+});
+
+test("what another tab saved since is not overwritten, and the same words twice are fine", async () => {
+  const { id, ...rest } = about("queue");
+  await parkQuestion(me, "l", { id, ...rest });
+  expect(await rewordQuestion(me, id, "From one tab", "Why?")).toBe(true);
+  expect(await rewordQuestion(me, id, "From one tab", "Why?")).toBe(true);
+  expect(await rewordQuestion(me, id, "From the other", "Why?")).toBe(false);
+  expect((await only()).question).toBe("From one tab");
+  expect(await rewordQuestion(me, id, "From the other", "From one tab")).toBe(true);
+  expect(await answerInOwnWords(me, id, "One\r\nanswer", null)).toBe(true);
+  expect(await answerInOwnWords(me, id, "One\nanswer", null)).toBe(true);
+  expect(await answerInOwnWords(me, id, "Another answer", null)).toBe(false);
+  expect((await only()).ownAnswer).toBe("One\nanswer");
+  expect(await answerInOwnWords(me, id, "Another answer", "One\r\nanswer")).toBe(true);
 });
 
 test("all questions come with those of lessons that cannot be read", async () => {
@@ -107,7 +122,7 @@ test("all questions come with those of lessons that cannot be read", async () =>
 test("an answer is taken in, corrected, and stands beside the learner's own", async () => {
   const question = about("queue");
   const ref = await parkQuestion(me, "l", question);
-  await answerInOwnWords(me, question.id, "My words");
+  await answerInOwnWords(me, question.id, "My words", null);
   const sources = ["The Sample Handbook", "https://example.com/queue?a=1"];
   expect(await takeAnswer(me, file(ref, { sources }))).toEqual({ ok: true });
   expect(await only()).toMatchObject({
@@ -134,6 +149,15 @@ test.each<[string, object]>([
   ["250|200 words", { answer: "word ".repeat(300) }],
   ["4000", { answer: "x".repeat(1_000_000) }],
   ["invisible", { answer: "a\u202eb" }],
+  ["invisible", { answer: "a\u{e0101}b" }],
+  ["invisible", { answer: "a\u3164b" }],
+  ["invisible", { answer: "a\u2028b" }],
+  ["invisible", { answer: "a\u200cb" }],
+  ["invisible", { sources: ["A\u202ebook"] }],
+  ["HTML", { answer: "a&#x202e;b" }],
+  ["HTML", { answer: "a&#8203;b" }],
+  ["HTML", { answer: "a&shy;b" }],
+  ["too large", { answer: `|${"a|".repeat(600)}\n|${"-|".repeat(600)}\n${"|\n".repeat(700)}` }],
   ["empty", { answer: " \n" }],
   ["sources", { sources: ["http://example.com"] }],
   ["sources", { sources: ["javascript:alert(1)"] }],
@@ -175,4 +199,24 @@ test("what is saved is made safe again when it is shown", async () => {
   const shown = (await only()).answer;
   expect(shown?.html.match(/<[^>]*>/g)).toEqual(['<p dir="auto">', "</p>"]);
   expect(shown?.sources).toEqual([{ title: "javascript:alert(1)", url: null }]);
+});
+
+test("the signs that Persian and emoji are written with are taken", async () => {
+  const ref = await parkQuestion(me, "l", about("queue"));
+  const answer = "این\u200cطور می\u200cشود 👩\u200d💻 ❤\ufe0f 1\ufe0f\u20e3 👍🏽";
+  expect(await takeAnswer(me, file(ref, { answer }))).toEqual({ ok: true });
+  expect((await only()).answer?.html).toBe(`<p dir="auto">${answer}</p>\n`);
+});
+
+test("hidden signs and a huge table that got saved anyway are not shown", async () => {
+  const ref = await parkQuestion(me, "l", about("queue"));
+  const { parkedQuestion } = await import("@/db");
+  const { eq } = await import("drizzle-orm");
+  const save = async (answer: string) => (await getDb()).update(parkedQuestion).set({ answer, sources: ["A\u202ebook"] }).where(eq(parkedQuestion.ref, ref));
+  await save("a&#x202e;b&#8203;c\u3164d");
+  expect((await only()).answer).toEqual({ html: '<p dir="auto">abcd</p>\n', sources: [{ title: "Abook", url: null }] });
+  await save(`|${"a|".repeat(600)}\n|${"-|".repeat(600)}\n${"|\n".repeat(700)}`);
+  const { html = "" } = (await only()).answer ?? {};
+  expect(html.length).toBeLessThan(10_000);
+  expect(html).not.toContain("<table");
 });

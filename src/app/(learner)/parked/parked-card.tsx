@@ -3,11 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { Handoff, ParkedQuestion } from "@/questions";
 import { Prose } from "../lessons/[id]/prose";
-import { answerQuestion, askQuestion, removeQuestion, rewordQuestion } from "./actions";
+import { answerQuestion, askQuestion, removeQuestion, rewordQuestion, type Saved } from "./actions";
+import { dropDraftsOf, placeOf, useDrafts } from "./drafts";
 import { HandoffNote, openHandoff } from "./handoff-note";
 import { longestAnswer, longestQuestion } from "./limits";
-import { QuestionField } from "./question-field";
-import type { Draft } from "./use-draft";
+import { QuestionField, type Outcome } from "./question-field";
 
 export const isAnswered = ({ ownAnswer, answer }: ParkedQuestion) => ownAnswer !== null || answer !== null;
 
@@ -16,45 +16,70 @@ interface Props {
   askName: string | null;
   /** When it was asked a moment ago. */
   handoff?: Handoff | undefined;
-  /** Gives null when it was removed. */
-  onChange: (question: ParkedQuestion | null) => void;
+  /** Gets what is new about it, or null when it was removed. Other changes may have come in between. */
+  onChange: (change: Partial<ParkedQuestion> | null) => void;
   /** Gets everything that is on its way to the server. */
   onSend: (sent: Promise<unknown>) => void;
-  draft: Draft;
+  /** In the box over a lesson, which has a Close of its own. */
+  isInBox?: boolean;
 }
 
 const action = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer rounded-lg border px-4 transition-colors aria-disabled:opacity-60";
 
 /** A parked question with its answers, and what the learner can do with it. */
-export function ParkedCard({ question, askName, handoff: asked, onChange, onSend, draft }: Props) {
-  const [mode, setMode] = useState<"read" | "reword" | "answer" | "remove">("read");
+export function ParkedCard({ question, askName, handoff: asked, onChange, onSend, isInBox = false }: Props) {
+  const { id, quote, ownAnswer, answer } = question;
+  const isOpen = !isAnswered(question);
+  // A field with words that are not saved is open from the start, until the learner says otherwise.
+  const drafts = useDrafts();
+  const hasDraft = (place: string) => drafts.some((draft) => draft.place === place);
+  const [fields, setFields] = useState<{ reword?: boolean; answer?: boolean }>({});
+  const isRewording = fields.reword ?? hasDraft(placeOf.reword(id));
+  const isAnswering = fields.answer ?? hasDraft(placeOf.answer(id));
+  const [isRemoving, setRemoving] = useState(false);
   const [handoff, setHandoff] = useState(asked);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const { id, quote, ownAnswer, answer } = question;
-  const isOpen = !isAnswered(question);
 
-  // The field or button that had the focus is gone after a change of mode.
+  // The field or button that had the focus is gone.
   const box = useRef<HTMLElement>(null);
-  const wasRead = useRef(true);
+  const backToCard = () => { box.current?.focus({ preventScroll: true }); };
+  const openField = (name: "reword" | "answer", isShown: boolean) => {
+    setFields((all) => ({ ...all, [name]: isShown }));
+    if (!isShown) backToCard();
+  };
   useEffect(() => {
-    if (mode === "read" && !wasRead.current) box.current?.focus({ preventScroll: true });
-    if (mode === "remove") box.current?.querySelector<HTMLElement>("[data-keep]")?.focus({ preventScroll: true });
-    wasRead.current = mode === "read";
-  }, [mode]);
+    if (isRemoving) box.current?.querySelector<HTMLElement>("[data-keep]")?.focus({ preventScroll: true });
+  }, [isRemoving]);
 
   const send = <T,>(sent: Promise<T>): Promise<T> => {
     onSend(sent);
     return sent;
   };
-  const leave = () => { setMode("read"); };
+  /** Takes over what another screen made of it. The field keeps the learner's words. */
+  const settle = (saved: Saved, field: "reword" | "answer", words: Partial<ParkedQuestion>): Outcome => {
+    if (saved.isSaved) {
+      // What was typed in for the chat has the old words.
+      setHandoff(undefined);
+      onChange(words);
+      openField(field, false);
+      return { kind: "saved" };
+    }
+    // The field stays open, whatever became of the question.
+    setFields((all) => ({ ...all, [field]: true }));
+    const { now } = saved;
+    if (!now) return { kind: "changed", now: null };
+    onChange(now);
+    if (field === "answer") return { kind: "changed", now: now.ownAnswer };
+    return { kind: "changed", now: isAnswered(now) ? null : now.question };
+  };
   /** Does one thing at a time, and says when it fails. */
   const act = async (what: () => Promise<boolean>) => {
     if (busy) return;
     setBusy(true);
     setFailure("");
     try {
-      if (!(await what())) setFailure("This question has changed on another screen. Open this page again.");
+      if (!(await what())) setFailure("This question was answered or removed on another screen. Open this page again.");
     } catch {
       setFailure("That did not work. Try again.");
     }
@@ -71,34 +96,30 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
   const remove = () =>
     act(async () => {
       const isRemoved = await send(removeQuestion({ id }));
-      if (isRemoved) onChange(null);
+      if (isRemoved) {
+        dropDraftsOf(id);
+        onChange(null);
+      }
       return isRemoved;
     });
 
   return (
     <article ref={box} tabIndex={-1} aria-label={isOpen ? "Open question" : "Answered question"} className="grid min-w-0 grid-cols-1 gap-3 outline-none wrap-anywhere">
-      {mode === "reword" ? (
+      {isRewording ? (
         <QuestionField
           label="Your question"
+          place={placeOf.reword(id)}
           saved={question.question}
           longest={longestQuestion}
           saveLabel="Save"
-          draft={draft}
-          onLeave={leave}
-          onSave={async (words) => {
-            const isSaved = await send(rewordQuestion({ id, question: words }));
-            if (!isSaved) return false;
-            // What was typed in for the chat has the old words.
-            setHandoff(undefined);
-            onChange({ ...question, question: words });
-            setMode("read");
-            return true;
-          }}
+          takesFocus={fields.reword === true}
+          onLeave={() => { openField("reword", false); }}
+          onSave={async (words, seen) => settle(await send(rewordQuestion({ id, question: words, seen: seen ?? "" })), "reword", { question: words })}
         />
       ) : (
-        <p dir="auto" className="font-medium whitespace-pre-wrap">{question.question}</p>
+        <p dir="auto" className={`font-medium whitespace-pre-wrap ${handoff ? "line-clamp-2" : ""}`}>{question.question}</p>
       )}
-      {quote && <blockquote dir="auto" className="text-muted border-line line-clamp-3 border-s-2 ps-3">{quote}</blockquote>}
+      {quote && !handoff && <blockquote dir="auto" className="text-muted border-line line-clamp-3 border-s-2 ps-3">{quote}</blockquote>}
       {answer && (
         <div className="border-line grid grid-cols-1 gap-2 border-t pt-3">
           <p className="text-muted text-sm">Answer</p>
@@ -121,23 +142,17 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
           )}
         </div>
       )}
-      {mode === "answer" ? (
+      {isAnswering ? (
         <QuestionField
           label="Your answer"
-          saved={ownAnswer ?? ""}
+          place={placeOf.answer(id)}
+          saved={ownAnswer}
           longest={longestAnswer}
           saveLabel="Save answer"
           isLong
-          draft={draft}
-          onLeave={leave}
-          onSave={async (words) => {
-            const isSaved = await send(answerQuestion({ id, answer: words }));
-            if (!isSaved) return false;
-            setHandoff(undefined);
-            onChange({ ...question, ownAnswer: words });
-            setMode("read");
-            return true;
-          }}
+          takesFocus={fields.answer === true}
+          onLeave={() => { openField("answer", false); }}
+          onSave={async (words, seen) => settle(await send(answerQuestion({ id, answer: words, seen })), "answer", { ownAnswer: words })}
         />
       ) : (
         ownAnswer !== null && (
@@ -147,22 +162,35 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
           </div>
         )
       )}
-      {mode === "read" && handoff && askName && <HandoffNote handoff={handoff} name={askName} />}
-      {mode === "read" && (isOpen || ownAnswer !== null) && (
+      {handoff && askName && (
+        <HandoffNote
+          handoff={handoff}
+          name={askName}
+          onDone={
+            isInBox
+              ? undefined
+              : () => {
+                  setHandoff(undefined);
+                  backToCard();
+                }
+          }
+        />
+      )}
+      {!handoff && !isRewording && !isAnswering && !isRemoving && (isOpen || ownAnswer !== null) && (
         <div className="flex flex-wrap gap-2">
-          {isOpen && askName && !handoff && (
+          {isOpen && askName && (
             <button type="button" aria-disabled={busy} onClick={() => void ask()} className={action}>Ask on {askName}</button>
           )}
-          <button type="button" onClick={() => { setMode("answer"); }} className={action}>{isOpen ? "Answer it myself" : "Change my answer"}</button>
-          {isOpen && <button type="button" onClick={() => { setMode("reword"); }} className={action}>Edit</button>}
-          {isOpen && <button type="button" onClick={() => { setMode("remove"); }} className={action}>Remove</button>}
+          <button type="button" onClick={() => { openField("answer", true); }} className={action}>{isOpen ? "Answer it myself" : "Change my answer"}</button>
+          {isOpen && <button type="button" onClick={() => { openField("reword", true); }} className={action}>Edit</button>}
+          {isOpen && <button type="button" onClick={() => { setRemoving(true); }} className={action}>Remove</button>}
         </div>
       )}
-      {mode === "remove" && (
+      {isRemoving && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="me-2">Remove this question?</span>
           <button type="button" aria-disabled={busy} onClick={() => void remove()} className={action}>Yes, remove it</button>
-          <button type="button" data-keep onClick={() => { setMode("read"); }} className={action}>Keep it</button>
+          <button type="button" data-keep onClick={() => { setRemoving(false); backToCard(); }} className={action}>Keep it</button>
         </div>
       )}
       <p role="alert" className="text-boundary empty:hidden">{failure}</p>

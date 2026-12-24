@@ -3,14 +3,20 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { PrimaryButton } from "@/ui";
 import { inDigits } from "@/words";
-import type { Draft } from "./use-draft";
+import { dropDraft, findDraft, keepDraft, type About, type Known } from "./drafts";
+
+/** `changed`: somebody else, or the learner in another tab, was faster. `now` is what is saved there, or null when it can no longer be written. */
+export type Outcome = { kind: "saved" } | { kind: "changed"; now: string | null };
 
 interface Props {
   label: string;
+  /** Under which its draft is kept. */
+  place: string;
+  /** One draft of that place, when it has more. */
+  draftId?: string | undefined;
+  about?: About;
   /** What is saved now. */
-  saved?: string;
-  /** What was typed in before, and not saved. */
-  start?: string;
+  saved?: string | null;
   longest: number;
   /** On the button that saves. */
   saveLabel: string;
@@ -18,61 +24,73 @@ interface Props {
   askName?: string | null;
   /** More than a line or two, so Enter starts a new line. */
   isLong?: boolean;
-  /** Gives false when the question is gone or was answered elsewhere. */
-  onSave: (words: string, isAsked: boolean) => Promise<boolean>;
-  onLeave: (words: string) => void;
-  draft: Draft;
+  /** The learner opened it just now. */
+  takesFocus?: boolean;
+  /** `seen` is what was saved when the learner began to write. */
+  onSave: (words: string, seen: string | null, isAsked: boolean) => Promise<Outcome>;
+  /** The words stay kept. */
+  onLeave: () => void;
 }
 
-/** A small field for a question or an answer. What is typed in stays until it is saved. */
-export function QuestionField({ label, saved = "", start = saved, longest, saveLabel, askName, isLong = false, onSave, onLeave, draft }: Props) {
-  const [words, setWords] = useState(start);
-  const [state, setState] = useState<"open" | "saving" | "failed" | "gone">("open");
+/** A small field for a question or an answer. What is typed in is kept until it is saved or thrown away. */
+export function QuestionField({ label, place, draftId, about, saved = null, longest, saveLabel, askName, isLong = false, takesFocus = true, onSave, onLeave }: Props) {
+  const [start] = useState(() => findDraft(place, draftId));
+  const [words, setWords] = useState(start?.words ?? saved ?? "");
+  const [seen, setSeen] = useState(start ? start.seen : saved);
+  const [state, setState] = useState<"open" | "saving" | "failed" | "changed" | "gone">("open");
   /** Which button was pressed last. */
   const [isAsked, setAsked] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const known = useRef<Known>(start ?? null);
   const note = useId();
-  const { setDraft } = draft;
   const length = words.trim().length;
   const isTooLong = length > longest;
+  const isTyped = words.trim() !== "" && words !== (seen ?? "");
 
-  const sending = useRef<Promise<boolean> | null>(null);
-  const send = async (asks: boolean) => {
+  const write = (next: string) => {
+    setWords(next);
+    if (next.trim() && next !== (seen ?? "")) {
+      known.current = keepDraft(known.current, { place, words: next, seen, ...(about && { about }) });
+    } else {
+      dropDraft(known.current);
+      known.current = null;
+    }
+  };
+
+  const isSending = useRef(false);
+  const submit = async (asks: boolean) => {
+    if (isSending.current) return;
+    if (!length || isTooLong) {
+      field.current?.focus({ preventScroll: true });
+      return;
+    }
+    isSending.current = true;
     setState("saving");
     setAsked(asks);
     try {
-      const isSaved = await onSave(words.trim(), asks);
-      if (isSaved) setDraft(note, null);
-      else setState("gone");
-      return isSaved;
+      const outcome = await onSave(words.trim(), seen, asks);
+      if (outcome.kind === "saved") dropDraft(known.current);
+      else {
+        setState(outcome.now === null ? "gone" : "changed");
+        // The learner sees it now, so saving once more is their choice.
+        if (outcome.now !== null) setSeen(outcome.now);
+      }
     } catch {
       setState("failed");
-      return false;
     }
+    isSending.current = false;
   };
-  const submit = (asks: boolean): Promise<boolean> => {
-    if (!length || isTooLong) {
-      field.current?.focus({ preventScroll: true });
-      return Promise.resolve(false);
-    }
-    sending.current ??= send(asks).finally(() => { sending.current = null; });
-    return sending.current;
-  };
-
-  const latest = useRef(submit);
-  useEffect(() => { latest.current = submit; });
-  useEffect(() => {
-    setDraft(note, words.trim() && words !== saved ? () => latest.current(false) : null);
-  }, [setDraft, note, words, saved]);
   // At the end of what is there already.
   useEffect(() => {
-    field.current?.focus({ preventScroll: true });
-    field.current?.setSelectionRange(start.length, start.length);
-  }, [start]);
+    if (!takesFocus || !field.current) return;
+    field.current.focus({ preventScroll: true });
+    field.current.setSelectionRange(field.current.value.length, field.current.value.length);
+  }, [takesFocus]);
 
-  const leave = () => {
-    setDraft(note, null);
-    onLeave(words);
+  const discard = () => {
+    dropDraft(known.current);
+    known.current = null;
+    onLeave();
   };
   const hasFailed = state === "failed";
   const onKeyDown = (event: KeyboardEvent) => {
@@ -81,7 +99,7 @@ export function QuestionField({ label, saved = "", start = saved, longest, saveL
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      leave();
+      onLeave();
     } else if (event.key === "Enter" && !event.shiftKey && (!isLong || event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       if (!event.repeat) void submit(hasFailed && isAsked);
@@ -92,8 +110,10 @@ export function QuestionField({ label, saved = "", start = saved, longest, saveL
     : hasFailed
       ? "This could not be saved. Your words are still here."
       : state === "gone"
-        ? "This question was answered or removed on another screen. Copy your words, then open this page again."
-        : "";
+        ? "This question was answered or removed on another screen, so this cannot be saved. Your words are still here."
+        : state === "changed"
+          ? "This was changed on another screen. Saving now puts your words in place of these:"
+          : "";
   return (
     <form
       onKeyDown={onKeyDown}
@@ -110,24 +130,27 @@ export function QuestionField({ label, saved = "", start = saved, longest, saveL
           dir="auto"
           rows={isLong ? 4 : 2}
           value={words}
+          data-typed={isTyped || undefined}
           readOnly={state === "saving"}
           aria-describedby={note}
           aria-invalid={isTooLong || undefined}
           enterKeyHint={isLong ? "enter" : "done"}
-          onChange={({ target }) => { setWords(target.value); }}
+          onChange={({ target }) => { write(target.value); }}
           className="bg-paper border-edge max-h-48 w-full resize-none rounded-lg border px-3 py-2 field-sizing-content"
         />
       </label>
       <p id={note} role="alert" className="text-boundary empty:hidden">{failure}</p>
+      {state === "changed" && <blockquote dir="auto" className="border-line border-s-2 ps-3 whitespace-pre-wrap">{seen}</blockquote>}
       <div className="flex flex-wrap items-center gap-2">
         <PrimaryButton isOff={state === "saving"}>{state === "saving" ? "Saving…" : hasFailed ? "Try again" : saveLabel}</PrimaryButton>
         {askName && !hasFailed && (
           <PrimaryButton isQuiet isOff={state === "saving"} onClick={() => void submit(true)}>Ask on {askName}</PrimaryButton>
         )}
-        <button type="button" onClick={leave} className="hover:text-focus min-h-12 min-w-11 cursor-pointer rounded px-3 transition-colors">
-          Cancel
-        </button>
+        <button type="button" onClick={onLeave} className={small}>{isTyped ? "Later" : "Cancel"}</button>
+        {isTyped && <button type="button" onClick={discard} className={small}>Discard</button>}
       </div>
     </form>
   );
 }
+
+const small = "hover:text-focus min-h-11 min-w-11 cursor-pointer rounded px-2 transition-colors";

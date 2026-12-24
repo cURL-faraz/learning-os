@@ -1,14 +1,15 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Handoff, ParkedQuestion } from "@/questions";
-import { quoteAt, type Quote } from "@/text";
+import { quoteAt, readText, type Quote } from "@/text";
 import { parkQuestion } from "../../../parked/actions";
+import { placeOf, useDrafts, type About, type Draft } from "../../../parked/drafts";
 import { openHandoff } from "../../../parked/handoff-note";
-import { useDraft } from "../../../parked/use-draft";
+import type { Outcome } from "../../../parked/question-field";
 import { readSelection, type Range } from "../marks/read-selection";
 import { bringUp, paragraphs, type Marks } from "../marks/use-marks";
+import type { StepView } from "../lesson-view";
 import type { usePlace } from "../use-place";
 
 /** Where a box is on the screen now, and what gets the focus back when it closes. */
@@ -20,11 +21,12 @@ export interface FieldBox extends Anchor {
   kind: "field";
   /** The page makes the id, so trying again never parks a question twice. */
   id: string;
-  quote: Quote;
-  step: number;
+  about: About;
+  /** One of the drafts of this place. */
+  draftId?: string | undefined;
+  /** Null when the text it is about has changed. */
+  step: number | null;
   range: Range | null;
-  /** What was typed in here before the learner left it. */
-  start: string;
   selected: globalThis.Range | null;
 }
 export interface CardsBox extends Anchor {
@@ -37,54 +39,84 @@ export interface CardsBox extends Anchor {
 }
 
 interface Start {
-  lessonId: string;
+  lesson: { id: string; title: string; steps: StepView[] };
   initial: ParkedQuestion[];
-  /** Of the step that is shown. */
-  title: string;
   place: ReturnType<typeof usePlace>;
   marks: Marks;
 }
 export type Parked = ReturnType<typeof useParked>;
 
-const typing = "input, textarea, select, [contenteditable], [role=textbox]";
+/** Words not parked yet, with the place they are about in the lesson as it is now. */
+export interface PlacedDraft extends Pick<ParkedQuestion, "step" | "range"> {
+  draft: Draft;
+  about: About;
+}
+
+/** Where letters are typed in, or pick something. Not a radio button or a box to tick. */
+const typing = "input:not([type=radio], [type=checkbox], [type=button], [type=submit], [type=range]), textarea, select, [contenteditable], [role=textbox]";
 /** Also with a Persian keyboard, where that key writes another letter. */
 const isP = ({ key, code }: KeyboardEvent) => key.toLowerCase() === "p" || (code === "KeyP" && !/^[a-z]$/i.test(key));
 
 const paragraphOf = (range: Range | null) =>
   range ? paragraphs().find(({ dataset }) => Number(dataset["from"]) <= range.from && range.from < Number(dataset["to"])) : undefined;
-const keyOf = ({ stepTitle }: Quote, range: Range | null) => `${stepTitle}\n${range ? `${range.from}-${range.to}` : ""}`;
+
+/** The focus goes back to what had it, or to the paragraph. */
+function giveBack(box: FieldBox | CardsBox) {
+  const back = box.back?.isConnected ? box.back : box.kind === "field" ? paragraphOf(box.range) : undefined;
+  back?.focus({ preventScroll: true });
+}
+
+/** The same words in the step as it is now. The server finds them with more care once they are parked. */
+function placeIn(steps: StepView[], { stepTitle, quote, before, after }: Quote): Pick<ParkedQuestion, "step" | "range"> {
+  const index = steps.findIndex(({ title }) => title === stepTitle);
+  const step = steps[index];
+  if (!step) return { step: null, range: null };
+  if (!quote) return { step: index, range: null };
+  const at = readText(step).text.indexOf(before + quote + after);
+  if (at < 0) return { step: null, range: null };
+  const from = at + before.length;
+  return { step: index, range: { from, to: from + quote.length } };
+}
 
 /** The learner's parked questions in an open lesson. */
-export function useParked({ lessonId, initial, title, place, marks }: Start) {
-  const { step, moves, isSeen, waitFor, beforeOpenAgain } = place;
+export function useParked({ lesson, initial, place, marks }: Start) {
+  const { step, moves, isSeen, waitFor } = place;
+  const { id: lessonId, steps } = lesson;
+  const title = steps[step]?.title ?? "";
   const [questions, setQuestions] = useState(initial);
   const [shown, setBox] = useState<FieldBox | CardsBox | null>(null);
-  // The field stays when the step changes, for something may be typed in.
+  // The field stays when the step changes: the learner may look something up for it.
   const box = shown?.kind === "cards" && shown.moves !== moves ? null : shown;
   const isTyping = box?.kind === "field";
-  /** Left without saving, by the place they are about. */
-  const left = useRef(new Map<string, { id: string; words: string }>());
+  /** Of questions that were sent, by place. A second try after a lost answer then parks no second one. */
+  const ids = useRef(new Map<string, string>());
 
-  const router = useRouter();
-  const draft = useDraft(() => { router.refresh(); });
-  const { saveDraft } = draft;
-  useEffect(() => beforeOpenAgain(saveDraft), [beforeOpenAgain, saveDraft]);
+  const all = useDrafts();
+  // The one in the open field is not listed: it would come and go with the first letter.
+  const openPlace = box?.kind === "field" ? placeOf.park(box.about) : null;
+  const drafts = useMemo(
+    () =>
+      all.flatMap((draft): PlacedDraft[] =>
+        draft.about?.lessonId === lessonId && draft.place !== openPlace ? [{ draft, about: draft.about, ...placeIn(steps, draft.about.quote) }] : [],
+      ),
+    [all, lessonId, steps, openPlace],
+  );
 
+  const idFor = (about: About) => ids.current.get(placeOf.park(about)) ?? crypto.randomUUID();
   const open = (range: Range | null, { rect, opener }: { rect?: () => DOMRect | undefined; opener?: HTMLElement | undefined } = {}) => {
     const active = document.activeElement;
     const isHere = active instanceof HTMLElement && active !== document.body && !active.closest("[popover]");
     const selection = window.getSelection();
     const selected = range && selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
     const quote = range ? quoteAt(title, marks.text.text, range.from, range.to) : { stepTitle: title, quote: "", before: "", after: "" };
-    const before = left.current.get(keyOf(quote, range));
+    const about = { lessonId, lessonTitle: lesson.title, quote };
     marks.closeMenu();
     setBox({
       kind: "field",
-      id: before?.id ?? crypto.randomUUID(),
-      quote,
+      id: idFor(about),
+      about,
       step,
       range,
-      start: before?.words ?? "",
       selected,
       back: opener ?? (isHere ? active : null),
       rect: () => {
@@ -118,41 +150,39 @@ export function useParked({ lessonId, initial, title, place, marks }: Start) {
     return () => { window.removeEventListener("keydown", listen); };
   }, []);
 
-  /** Nothing scrolls: the learner is where they were. */
+  /** Nothing scrolls: the learner is where they were. What was typed in is kept. */
   const close = (isFocusBack = true) => {
-    draft.clear();
     setBox(null);
-    if (!box || !isFocusBack) return;
-    const back = box.back?.isConnected ? box.back : box.kind === "field" ? paragraphOf(box.range) : undefined;
-    back?.focus({ preventScroll: true });
+    if (box && isFocusBack) giveBack(box);
   };
-  const leaveField = (words: string, isFocusBack = true) => {
-    if (box?.kind !== "field") return;
-    const key = keyOf(box.quote, box.range);
-    if (words.trim()) left.current.set(key, { id: box.id, words });
-    else left.current.delete(key);
-    close(isFocusBack);
+  const leaveField = () => {
+    close();
     const selection = window.getSelection();
-    if (!isFocusBack || !box.selected?.startContainer.isConnected || !selection) return;
+    if (box?.kind !== "field" || !box.selected?.startContainer.isConnected || !selection) return;
     selection.removeAllRanges();
     selection.addRange(box.selected);
   };
 
-  const park = async (words: string, isAsked: boolean): Promise<boolean> => {
-    if (box?.kind !== "field") return false;
-    const { id, quote, range, back, rect } = box;
+  const park = async (words: string, isAsked: boolean): Promise<Outcome> => {
+    if (box?.kind !== "field") throw new Error("There is no field to park from.");
+    const { id, about, step, range, back, rect } = box;
+    const { quote } = about;
+    ids.current.set(placeOf.park(about), id);
     const sent = parkQuestion({ lessonId, id, ...quote, question: words, ask: isAsked });
     waitFor(sent);
     const { ref, handoff } = await sent;
-    const parked: ParkedQuestion = { id, ref, lessonId, ...quote, question: words, step: box.step, range, ownAnswer: null, answer: null };
+    ids.current.delete(placeOf.park(about));
+    const parked: ParkedQuestion = { id, ref, lessonId, ...quote, question: words, step, range, ownAnswer: null, answer: null };
     setQuestions((all) => [...all.filter((other) => other.id !== id), parked]);
-    left.current.delete(keyOf(quote, range));
-    close();
-    if (handoff) {
-      openHandoff(handoff);
-      setBox({ kind: "cards", ids: [id], handoff, moves, back: back ?? paragraphOf(range) ?? null, rect });
-    } else marks.say("Question parked.");
-    return true;
+    const next: CardsBox | null = handoff && { kind: "cards", ids: [id], handoff, moves, back: back ?? paragraphOf(range) ?? null, rect };
+    if (handoff) openHandoff(handoff);
+    // The learner may have opened something else meanwhile. That stays.
+    setBox((now) => (now === box ? next : now));
+    if (!next) {
+      if (document.activeElement?.closest("[popover]")) giveBack(box);
+      marks.say("Question parked.");
+    }
+    return { kind: "saved" };
   };
 
   const show = (ids: string[], button: HTMLElement, more?: () => void) => {
@@ -165,32 +195,51 @@ export function useParked({ lessonId, initial, title, place, marks }: Start) {
     else show(some.map(({ id }) => id), button, more);
   };
 
-  const arrive = (question: ParkedQuestion) => {
-    const element = question.range
-      ? paragraphOf(question.range)?.querySelector<HTMLElement>("[data-questions]")
-      : document.querySelector<HTMLElement>(`[data-question="${question.id}"]`);
-    if (element) show([question.id], bringUp(element));
+  /** The field with words that are not parked yet. */
+  const showDraft = ({ draft, about, step, range }: PlacedDraft, back: HTMLElement) => {
+    marks.closeMenu();
+    setBox({ kind: "field", id: idFor(about), about, draftId: draft.id, step, range, selected: null, back, rect: () => back.getBoundingClientRect() });
   };
-  const goingTo = useRef<ParkedQuestion>(undefined);
-  const onArrival = useEffectEvent((question: ParkedQuestion) => { arrive(question); });
+  type Target = { question: ParkedQuestion } | { draft: PlacedDraft };
+  const arrive = (target: Target) => {
+    const { range } = "draft" in target ? target.draft : target.question;
+    const paragraph = paragraphOf(range);
+    if ("draft" in target) {
+      const element = paragraph ?? document.querySelector<HTMLElement>("main h2");
+      if (element) showDraft(target.draft, bringUp(element));
+      return;
+    }
+    const { id } = target.question;
+    const element = range ? paragraph?.querySelector<HTMLElement>("[data-questions]") : document.querySelector<HTMLElement>(`[data-question="${id}"]`);
+    if (element) show([id], bringUp(element));
+  };
+  const goingTo = useRef<Target>(undefined);
+  const onArrival = useEffectEvent((target: Target) => { arrive(target); });
   useEffect(() => {
     if (goingTo.current) onArrival(goingTo.current);
     goingTo.current = undefined;
   }, [moves]);
-  const goTo = (question: ParkedQuestion, button: HTMLElement) => {
-    if (question.step === null) show([question.id], button);
-    else if (question.step === step && isSeen) arrive(question);
+  const goTo = (target: Target, button: HTMLElement) => {
+    const { step: next } = "draft" in target ? target.draft : target.question;
+    if (next === null) {
+      if ("draft" in target) showDraft(target.draft, button);
+      else show([target.question.id], button);
+    } else if (next === step && isSeen) arrive(target);
     else {
-      goingTo.current = question;
-      place.goTo(question.step);
+      goingTo.current = target;
+      place.goTo(next);
     }
   };
 
-  const change = (id: string, next: ParkedQuestion | null) => {
-    setQuestions((all) => all.flatMap((question) => (question.id !== id ? question : (next ?? []))));
+  const change = (id: string, next: Partial<ParkedQuestion> | null) => {
+    setQuestions((all) => all.flatMap((question) => (question.id !== id ? question : next ? { ...question, ...next } : [])));
     if (next) return;
-    if (box?.kind === "cards" && box.ids.length > 1) setBox({ ...box, ids: box.ids.filter((other) => other !== id) });
-    else close();
+    if (box?.kind === "cards" && box.ids.includes(id) && box.ids.length === 1) giveBack(box);
+    setBox((now) => {
+      if (now?.kind !== "cards" || !now.ids.includes(id)) return now;
+      const ids = now.ids.filter((other) => other !== id);
+      return ids.length ? { ...now, ids } : null;
+    });
     marks.say("Question removed.");
   };
 
@@ -199,7 +248,7 @@ export function useParked({ lessonId, initial, title, place, marks }: Start) {
     here: questions.filter((question) => question.step === step),
     box,
     isTyping,
-    draft,
+    drafts,
     open,
     openHere,
     close,

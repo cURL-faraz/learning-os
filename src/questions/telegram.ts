@@ -2,8 +2,6 @@ import type { AnswerProvider, AskedQuestion } from "./provider";
 
 /** Telegram's own page answers an address of 4,000 characters, and refuses one of 6,000. */
 const longestUrl = 4000;
-/** One message holds 4,096 characters. */
-const longestMessage = 4000;
 
 const signs = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
@@ -34,24 +32,25 @@ function write({ ref, lesson, step }: AskedQuestion, question: string, quote: st
   return text.startsWith("@") ? ` ${text}` : text;
 }
 
-/** First the quote gives way, then the question. What says where it belongs always stays whole. */
+/** First the quote gives way, then the question. What says where it belongs always stays. */
 function writeWithin(asked: AskedQuestion, fits: (text: string) => boolean): string {
-  const quote = cut(asked.quote, (part) => fits(write(asked, asked.question, part)));
-  const question = quote ? asked.question : cut(asked.question, (part) => fits(write(asked, part, "")));
-  return write(asked, question, quote);
+  if (fits(write(asked, asked.question, asked.quote))) return write(asked, asked.question, asked.quote);
+  // A title is only a help to find the place.
+  const title = (text: string) => cut(text, (part) => encodeURIComponent(part).length <= 600);
+  const { lesson, step } = asked;
+  const short = { ...asked, lesson: { ...lesson, title: title(lesson.title) }, step: { ...step, title: title(step.title) } };
+  const quote = cut(asked.quote, (part) => fits(write(short, asked.question, part)));
+  const question = quote ? asked.question : cut(asked.question, (part) => fits(write(short, part, "")));
+  return write(short, question, quote);
 }
 
-const wellFormed = ({ question, quote, lesson, step, ref }: AskedQuestion): AskedQuestion => {
-  // A title is only a help to find the place.
-  const title = (text: string) => cut(text.toWellFormed(), (part) => encodeURIComponent(part).length <= 600);
-  return {
-    ref,
-    question: question.toWellFormed(),
-    quote: quote.toWellFormed(),
-    lesson: { id: lesson.id, title: title(lesson.title) },
-    step: { number: step.number, title: title(step.title) },
-  };
-};
+const wellFormed = ({ question, quote, lesson, step, ref }: AskedQuestion): AskedQuestion => ({
+  ref,
+  question: question.toWellFormed(),
+  quote: quote.toWellFormed(),
+  lesson: { id: lesson.id, title: lesson.title.toWellFormed() },
+  step: { number: step.number, title: step.title.toWellFormed() },
+});
 
 /** Opens a chat with the question typed in. The learner sends it there: the app has no access to Telegram. */
 export function telegram(chat: string): AnswerProvider {
@@ -60,10 +59,9 @@ export function telegram(chat: string): AnswerProvider {
     name: "Telegram",
     ask: (question) => {
       const asked = wellFormed(question);
-      return Promise.resolve({
-        url: urlOf(writeWithin(asked, (text) => urlOf(text).length <= longestUrl)),
-        text: writeWithin(asked, (text) => text.length <= longestMessage),
-      });
+      const text = write(asked, asked.question, asked.quote);
+      const typedIn = writeWithin(asked, (part) => urlOf(part).length <= longestUrl);
+      return Promise.resolve({ url: urlOf(typedIn), text, isShortened: typedIn !== text });
     },
   };
 }

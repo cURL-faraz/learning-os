@@ -11,6 +11,12 @@ const long = "If every line looks new on the first page, how do I tell the one t
 const box = (page: Page) => page.getByRole("dialog");
 const field = (page: Page) => box(page).getByRole("textbox", { name: "Your question" });
 const press = (page: Page, name: string) => box(page).getByRole("button", { name, exact: true }).click();
+const map = (page: Page) => page.getByRole("navigation", { name: "Marks" });
+/** The words this browser keeps. */
+const kept = (page: Page) =>
+  page.evaluate(() =>
+    Object.entries(localStorage).flatMap(([key, value]) => (key.startsWith("parked-draft:") ? (JSON.parse(String(value)) as { words: string }).words : [])),
+  );
 const asked = (page: Page) => page.locator("[data-questions]");
 const saved = () => databaseQuery("select question, quote, step_title, own_answer from parked_question order by created_at");
 const shoot = async (page: Page, name: string) => {
@@ -113,6 +119,11 @@ test("the key is only a letter in code and answers, and does what it should on a
   await page.locator(".cm-content").click();
   await page.keyboard.press("p");
   await expect(box(page)).toHaveCount(0);
+  // A choice to tick takes no letters.
+  await open(page, "/lessons/how-queues-work?step=5");
+  await page.getByRole("radio", { name: "The one who came last" }).check();
+  await page.keyboard.press("p");
+  await expect(field(page)).toBeFocused();
   await open(page);
   await page.evaluate(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ح", code: "KeyP", bubbles: true })); });
   await expect(field(page)).toBeFocused();
@@ -152,10 +163,175 @@ test("when saving fails the words stay, and leaving the lesson still saves them"
   await page.keyboard.type("Typed and not parked");
   await page.getByRole("link", { name: "Today" }).click();
   await expect(page).toHaveURL("/");
+  await page.goBack();
+  await map(page).getByRole("button", { name: "Question, not parked yet, step 1: Typed and not parked" }).click();
+  await expect(field(page)).toHaveValue("Typed and not parked");
+  await press(page, "Park it");
   await expect.poll(saved).toMatchObject([{ question: long }, { question: "Typed and not parked" }]);
+  await expect(map(page).getByRole("button", { name: /not parked yet/ })).toHaveCount(0);
+  expect(await kept(page)).toEqual([]);
 });
 
-test("a changed lesson opens again only after the question in the field is saved", async ({ page, context }) => {
+test("words that are too long to save survive leaving and a reload", async ({ page }) => {
+  await open(page);
+  await page.keyboard.press("p");
+  await field(page).fill("x".repeat(1001));
+  await expect(box(page).getByRole("alert")).toHaveText("Too long: 1,001 of 1,000 characters.");
+  await page.reload();
+  await page.keyboard.press("p");
+  await expect(field(page)).toHaveValue("x".repeat(1001));
+  await page.getByRole("link", { name: "Today" }).click();
+  await expect(page).toHaveURL("/");
+  await page.goto("/review");
+  await expect(page.getByRole("list", { name: "Not saved yet" })).toContainText("What stays with you when you read");
+  await page.getByRole("button", { name: "Discard these words" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  expect(await kept(page)).toEqual([]);
+});
+
+test("an answer and a new wording stay however their box closes", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await open(page);
+  await park(page, "Every line looks new", "First one");
+  await park(page, "read the whole", "Second one");
+  const marker = asked(page).first();
+  const answer = box(page).getByRole("textbox", { name: "Your answer" });
+  await marker.click();
+  await press(page, "Answer it myself");
+  await page.keyboard.type("A");
+  const leave = {
+    close: () => press(page, "Close"),
+    escape: () => page.keyboard.press("Escape"),
+    marker: () => marker.click(),
+    "another question": () => asked(page).nth(1).click(),
+    p: async () => {
+      await page.locator("main h2").first().click();
+      await page.keyboard.press("p");
+      await expect(field(page)).toBeFocused();
+      await page.keyboard.press("Escape");
+    },
+    "mark this paragraph": () => press(page, "Mark this paragraph"),
+    next: async () => {
+      await page.getByRole("button", { name: "Next step" }).click();
+      await page.getByRole("button", { name: "Previous" }).click();
+    },
+    reload: () => page.reload(),
+  };
+  let words = "A";
+  for (const [way, go] of Object.entries(leave)) {
+    await test.step(way, async () => {
+      await go();
+      if (way === "escape") await page.keyboard.press("Escape");
+      if (way === "another question") await press(page, "Close");
+      if (way === "mark this paragraph") await page.keyboard.press("Escape");
+      await expect(box(page)).toHaveCount(0);
+      await marker.click();
+      await expect(answer).toHaveValue(words);
+      await answer.press("End");
+      await answer.pressSequentially("b");
+      words += "b";
+    });
+  }
+  await press(page, "Save answer");
+  await expect(box(page)).toContainText(words);
+  expect(await kept(page)).toEqual([]);
+
+  // The same for a new wording, and it is gone once the learner says so.
+  await press(page, "Close");
+  await asked(page).nth(1).click();
+  await press(page, "Edit");
+  await field(page).fill("Second one, better");
+  await press(page, "Close");
+  await asked(page).nth(1).click();
+  await expect(field(page)).toHaveValue("Second one, better");
+  await press(page, "Discard");
+  await expect(box(page)).toContainText("Second one");
+  await press(page, "Edit");
+  await expect(field(page)).toHaveValue("Second one");
+  expect(await kept(page)).toEqual([]);
+});
+
+test("words for one paragraph stay when a question is parked at another", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await open(page);
+  await select(page, "Every line looks new");
+  await page.keyboard.press("p");
+  await page.keyboard.type("About the first");
+  await page.getByRole("button", { name: "Mark the paragraph “A better habit" }).click();
+  await page.getByRole("dialog", { name: "Mark this paragraph" }).getByRole("button", { name: "Park a question" }).click();
+  await expect(field(page)).toHaveValue("");
+  await page.keyboard.type("About the second");
+  await page.keyboard.press("Enter");
+  await expect.poll(saved).toMatchObject([{ question: "About the second" }]);
+  await expect(box(page)).toHaveCount(0);
+  await select(page, "Every line looks new");
+  await page.keyboard.press("p");
+  await expect(field(page)).toHaveValue("About the first");
+  // Log out leaves nothing private in the browser.
+  await page.keyboard.press("Escape");
+  expect(await kept(page)).toHaveLength(1);
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/login/);
+  expect(await kept(page)).toEqual([]);
+});
+
+test("two tabs: neither an answer nor a wording is overwritten unseen", async ({ page, context }) => {
+  await open(page);
+  await park(page, "Every line looks new", "Which one?");
+  await page.goto("/review");
+  const other = await context.newPage();
+  await other.goto("/review");
+  const start = async (tab: Page, button: string, words: string) => {
+    await tab.getByRole("button", { name: button }).click();
+    await tab.getByRole("article").getByRole("textbox").fill(words);
+  };
+  await start(page, "Edit", "Wording of tab one");
+  await start(other, "Edit", "Wording of tab two");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await other.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(other.getByRole("alert").filter({ hasText: "This was changed on another screen." })).toBeVisible();
+  await expect(other.getByRole("article")).toContainText("Wording of tab one");
+  await expect(other.getByRole("textbox")).toHaveValue("Wording of tab two");
+  expect(await saved()).toMatchObject([{ question: "Wording of tab one" }]);
+  await other.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(saved).toMatchObject([{ question: "Wording of tab two" }]);
+
+  await start(page, "Answer it myself", "Answer of tab one");
+  await start(other, "Answer it myself", "Answer of tab two");
+  await page.getByRole("button", { name: "Save answer" }).click();
+  await expect.poll(saved).toMatchObject([{ own_answer: "Answer of tab one" }]);
+  await other.getByRole("button", { name: "Save answer" }).click();
+  await expect(other.getByRole("article")).toContainText("Answer of tab one");
+  await expect(other.getByRole("textbox")).toHaveValue("Answer of tab two");
+  expect(await saved()).toMatchObject([{ own_answer: "Answer of tab one" }]);
+  expect(await kept(other)).toEqual(["Answer of tab two"]);
+});
+
+test("on Review a removed question does not come back when another one is saved meanwhile", async ({ page }) => {
+  await open(page);
+  await park(page, "Every line looks new", "First one");
+  await park(page, "read the whole", "Second one");
+  await page.goto("/review");
+  const cards = page.getByRole("article");
+  await cards.nth(1).getByRole("button", { name: "Answer it myself" }).click();
+  await page.keyboard.type("So");
+  await cards.nth(0).getByRole("button", { name: "Remove" }).click();
+  // Actions of one page go to the server one after the other: both are on their way at once.
+  await page.route("**/review", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Yes, remove it" }).click();
+  await page.getByRole("button", { name: "Save answer" }).click();
+  await expect(cards).toHaveCount(1);
+  await expect.poll(saved).toMatchObject([{ question: "Second one", own_answer: "So" }]);
+  await expect(page.getByRole("button", { name: "Change my answer" })).toBeVisible();
+  await expect(cards).toHaveCount(1);
+  await expect(page.getByText("First one")).toHaveCount(0);
+});
+
+test("a changed lesson opens again with the words from the field kept", async ({ page, context }) => {
   test.slow();
   const other = await context.newPage();
   const file = (steps: string) => ({
@@ -170,17 +346,14 @@ test("a changed lesson opens again only after the question in the field is saved
       await expect(again).toBeVisible();
       await page.keyboard.press("p");
       await page.keyboard.type("Still in the field");
-      // Blocked: the page stays, with the words in the field.
-      await page.route("**/lessons/**", (route) => (route.request().postData()?.includes("Still in the field") ? route.abort() : route.fallback()));
-      await again.click();
-      await expect(box(page).getByRole("alert")).toContainText("Your words are still here.");
-      await expect(field(page)).toHaveValue("Still in the field");
-      await page.unroute("**/lessons/**");
       await again.click();
       await expect(again).toBeHidden();
-      expect(await saved()).toMatchObject([{ question: "Still in the field", step_title: "Last" }]);
       // Its step has another name now, so it is listed as changed, and nothing is guessed.
-      await expect(page.getByRole("navigation", { name: "Marks" }).getByRole("button", { name: "Question, its text has changed: Still in the field" })).toBeVisible();
+      await map(page).getByRole("button", { name: "Question, not parked yet, its text has changed: Still in the field" }).click();
+      await expect(field(page)).toHaveValue("Still in the field");
+      await press(page, "Park it");
+      await expect.poll(saved).toMatchObject([{ question: "Still in the field", step_title: "Last" }]);
+      await expect(map(page).getByRole("button", { name: "Question, its text has changed: Still in the field" })).toBeVisible();
     });
   });
 });
@@ -207,6 +380,7 @@ test("Ask saves first, then opens the chat with everything typed in and no refer
 
   await expect(box(page)).toContainText("Not sent yet.");
   await expect(box(page)).toContainText("Press Send there yourself.");
+  await expect(box(page).getByRole("button")).toHaveText(["Copy the question", "Close"]);
   await shoot(page, "wide-asked");
   await press(page, "Copy the question");
   await expect(box(page).getByRole("status")).toHaveText("Copied.");
@@ -311,6 +485,23 @@ test("on Review an open question is edited, answered in own words and removed", 
 
 test.describe("on a touch screen", () => {
   test.use({ viewport: phone, hasTouch: true, isMobile: true });
+
+  test("after Ask only what matters now shows, and a shortened question says so", async ({ page, context }) => {
+    await catchChat(context);
+    await open(page);
+    await select(page, "Every line looks new");
+    await box(page).getByRole("button", { name: "Park a question" }).tap();
+    await field(page).fill("چرا این‌طور است؟ ".repeat(60).trim());
+    const [chat] = await Promise.all([context.waitForEvent("page"), box(page).getByRole("button", { name: "Ask on Telegram" }).tap()]);
+    await chat.close();
+    await expect(box(page)).toContainText("Shortened.");
+    await expect(box(page).getByRole("button")).toHaveText(["Copy the question", "Close"]);
+    expect((await box(page).boundingBox())?.height).toBeLessThan(420);
+    await shoot(page, "touch-asked");
+    await box(page).getByRole("button", { name: "Close" }).tap();
+    await asked(page).tap();
+    await expect(box(page).getByRole("button", { name: "Answer it myself" })).toBeVisible();
+  });
 
   test("a selection is parked with taps, the field stands at the top, and the list leads back to it", async ({ page }) => {
     await open(page);

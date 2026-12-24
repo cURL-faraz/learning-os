@@ -2,6 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { readForeignMarkdown } from "@/content";
 import { getDb, parkedQuestion } from "@/db";
+import { withoutHidden } from "./hidden";
 
 /** An answer from the provider, ready to show. */
 export interface Answer {
@@ -12,10 +13,17 @@ export interface Answer {
 
 export type Taken = { ok: true } | { ok: false; reason: string };
 
-/** Control characters and signs that cannot be seen, but for those that Persian and Arabic need. */
-const invisible = /(?![\n\t\u061c\u200c-\u200f])[\p{Cc}\p{Cf}]/u;
 /** Stops at a text that is too long: nothing else may read it. */
-const line = (longest: number) => z.string().max(longest, { abort: true }).refine((text) => !invisible.test(text), "has invisible characters");
+const line = (longest: number) =>
+  z
+    .string()
+    .max(longest, { abort: true })
+    .transform((text) => text.replace(/\r\n?/g, "\n"))
+    .refine((text) => withoutHidden(text) === text, "has invisible characters");
+/** Such as `&#x202e;`. Decoded, it can be any sign, also one that cannot be seen. */
+const entity = /&(?:#\w+|[a-z]\w*);/i;
+/** An answer that is allowed has a tenth of this. A dense table can have a hundred times more. */
+const longestHtml = 60_000;
 
 /** The address of a source that is a link, or null when it is a title. */
 function httpsUrl(source: string): string | null {
@@ -37,11 +45,12 @@ const answerSchema = z.strictObject({
   answer: line(4000)
     .refine((text) => text.trim() !== "", "is empty")
     .superRefine((text, context) => {
-      const { words, hasLink, hasHtml } = readForeignMarkdown(text);
+      const { html, words, hasLink, hasHtml } = readForeignMarkdown(text);
+      if (html.length > longestHtml) context.addIssue({ code: "custom", message: "has a table that is too large" });
       // A little over the 200 of the format: not every program counts words the same way.
       if (words > 250) context.addIssue({ code: "custom", message: "is longer than 200 words" });
       if (hasLink) context.addIssue({ code: "custom", message: "has a link" });
-      if (hasHtml) context.addIssue({ code: "custom", message: "has HTML" });
+      if (hasHtml || entity.test(text)) context.addIssue({ code: "custom", message: "has HTML" });
     }),
   sources: z.array(source).max(10).nullish(),
 });
@@ -71,8 +80,14 @@ export async function takeAnswer(learnerId: string, file: unknown): Promise<Take
   return taken.length ? { ok: true } : { ok: false, reason: "No parked question of this lesson has this ref" };
 }
 
-/** Checked once more on its way out: only this decides what becomes a link. */
-export const showAnswer = (answer: string, sources: readonly string[]): Answer => ({
-  html: readForeignMarkdown(answer).html,
-  sources: sources.map((source) => ({ title: source, url: httpsUrl(source) })),
-});
+const escapeHtml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+/** Checked once more on its way out: only this decides what becomes a link, and how much there is. */
+export function showAnswer(answer: string, sources: readonly string[]): Answer {
+  const { html } = readForeignMarkdown(answer);
+  return {
+    // After decoding, so nothing hides behind an entity.
+    html: withoutHidden(html.length > longestHtml ? `<p dir="auto">${escapeHtml(answer.slice(0, 4000))}</p>` : html),
+    sources: sources.map((source) => ({ title: withoutHidden(source), url: httpsUrl(source) })),
+  };
+}

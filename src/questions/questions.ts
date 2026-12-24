@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { Lesson } from "@/content";
 import { getDb, parkedQuestion } from "@/db";
 import { finderFor } from "@/marks";
@@ -119,12 +119,15 @@ const isOpen = and(isNull(parkedQuestion.answer), isNull(parkedQuestion.ownAnswe
 const mine = (learnerId: string, id: string) => and(eq(parkedQuestion.id, id), eq(parkedQuestion.learnerId, learnerId));
 const mineAndOpen = (learnerId: string, id: string) => and(mine(learnerId, id), isOpen);
 
-/** Changes the words of an open question. Gives false when it is not open any more, or gone. */
-export async function rewordQuestion(learnerId: string, id: string, words: string): Promise<boolean> {
+/**
+ * Changes the words of an open question. `seen` is how it read when the learner began to change it. Gives
+ * false when it reads otherwise by now, is not open any more, or is gone: then nothing is written.
+ */
+export async function rewordQuestion(learnerId: string, id: string, words: string, seen: string): Promise<boolean> {
   const question = clean(words);
   if (!question) throw new Error("A question needs words.");
   const db = await getDb();
-  return (await db.update(parkedQuestion).set({ question }).where(mineAndOpen(learnerId, id)).returning({ id: parkedQuestion.id })).length > 0;
+  return (await db.update(parkedQuestion).set({ question }).where(and(mineAndOpen(learnerId, id), inArray(parkedQuestion.question, [clean(seen), question]))).returning({ id: parkedQuestion.id })).length > 0;
 }
 
 /** Removes an open question. Gives false when it is answered: then it stays. */
@@ -134,10 +137,16 @@ export async function removeQuestion(learnerId: string, id: string): Promise<boo
   return (await db.select({ id: parkedQuestion.id }).from(parkedQuestion).where(mine(learnerId, id))).length === 0;
 }
 
-/** Saves the learner's own answer, or a better one. It stands beside an answer from the provider. Gives false when the question is gone. */
-export async function answerInOwnWords(learnerId: string, id: string, words: string): Promise<boolean> {
+/**
+ * Saves the learner's own answer, or a better one. It stands beside an answer from the provider. `seen` is
+ * their answer when they began to write, or null. Gives false when there is another one by now, or the
+ * question is gone: then nothing is written.
+ */
+export async function answerInOwnWords(learnerId: string, id: string, words: string, seen: string | null): Promise<boolean> {
   const ownAnswer = clean(words);
   if (!ownAnswer) throw new Error("An answer needs words.");
   const db = await getDb();
-  return (await db.update(parkedQuestion).set({ ownAnswer }).where(mine(learnerId, id)).returning({ id: parkedQuestion.id })).length > 0;
+  // The same words again are a second try whose first answer got lost on the way.
+  const isAsSeen = or(eq(parkedQuestion.ownAnswer, ownAnswer), seen === null ? isNull(parkedQuestion.ownAnswer) : eq(parkedQuestion.ownAnswer, clean(seen)));
+  return (await db.update(parkedQuestion).set({ ownAnswer }).where(and(mine(learnerId, id), isAsSeen)).returning({ id: parkedQuestion.id })).length > 0;
 }
