@@ -188,12 +188,17 @@ def describe(error, test_source=None, returned=None, lacks_value=False):
     }
 
 
-def run(code, tests, send_line):
+def sender(send_line):
     def send(**event):
         line = json.dumps(event, ensure_ascii=False)
         # Half of a pair of surrogates is not a character, so it becomes “�”.
         send_line(line.encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
 
+    return send
+
+
+def run(code, tests, send_line):
+    send = sender(send_line)
     printed = Printed(send)
     sys.stdout = sys.stderr = printed
     builtins.input = no_input

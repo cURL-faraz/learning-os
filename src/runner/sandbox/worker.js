@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-return -- the rules do not see JSDoc casts */
-// Runs Python for one run of an exercise, then is thrown away. Learner code can do anything this
+// Runs Python for one run or trace of an exercise, then is thrown away. Learner code can do anything this
 // worker can, so its limits come from the frame's policy (docs/adr/0008), never from this file.
 
 /** Python may grow to this size; then it gets a MemoryError instead of taking the device's memory. */
@@ -16,9 +16,9 @@ const NOWHERE = "https://python.invalid/";
  * @property {string} harness
  */
 /** @typedef {NonNullable<Parameters<typeof import("pyodide").loadPyodide>[0]>} Settings */
-/** @typedef {{ code: string, tests: string[] }} Run */
-/** @typedef {(code: string, tests: string, send: (line: string) => void) => unknown} Call */
-/** @typedef {Call & { callPromising: Call }} RunTests */
+/** @typedef {{ code: string, tests: string[] } | { code: string, call: string }} Run a run of the tests, or a trace of one call */
+/** @typedef {(code: string, testsOrCall: string, send: (line: string) => void) => unknown} Call */
+/** @typedef {Call & { callPromising: Call }} PythonFunction */
 
 /** @type {(run: Run) => void} */
 let onRun;
@@ -29,7 +29,7 @@ const run = new Promise((resolve) => {
 
 /**
  * @param {Start} start
- * @returns {Promise<RunTests>}
+ * @returns {Promise<(name: "run" | "trace") => PythonFunction>}
  */
 async function startPython({ loader, runtime, wasm, library, harness }) {
   // Pyodide only knows how to fetch its files, so hand them over while it starts.
@@ -60,7 +60,7 @@ async function startPython({ loader, runtime, wasm, library, harness }) {
   WebAssembly.instantiateStreaming = instantiateStreaming;
 
   python.runPython(harness, { filename: "harness.py" });
-  return /** @type {RunTests} */ (python.runPython("run"));
+  return (name) => /** @type {PythonFunction} */ (python.runPython(name));
 }
 
 /** @param {Start} start */
@@ -68,12 +68,13 @@ async function main(start) {
   self.onmessage = (/** @type {MessageEvent<Run>} */ { data }) => {
     onRun(data);
   };
-  const runTests = await startPython(start);
+  const getFunction = await startPython(start);
   postMessage("ready");
-  const { code, tests } = await run;
+  const asked = await run;
+  const python = getFunction("call" in asked ? "trace" : "run");
   // Where the browser can pause WebAssembly, Python may wait for a promise, so asyncio.run() works.
-  const call = "Suspending" in WebAssembly ? runTests.callPromising : runTests;
-  await call.call(runTests, code, JSON.stringify(tests), (line) => {
+  const call = "Suspending" in WebAssembly ? python.callPromising : python;
+  await call.call(python, asked.code, "call" in asked ? asked.call : JSON.stringify(asked.tests), (line) => {
     postMessage(line);
   });
   postMessage("finished");

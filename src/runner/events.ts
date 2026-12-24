@@ -7,7 +7,7 @@ const OUTPUT_LIMIT = 20_000;
 const TEXT_LIMIT = 5_000;
 
 const text = z.string().check(z.overwrite((value) => value.slice(0, TEXT_LIMIT)));
-const failure = {
+export const failure = {
   message: text,
   /** The learner's own line: where it failed, or where their function returned a wrong value. */
   line: z.nullable(z.object({ number: z.int().check(z.positive()), is: z.enum(["failed", "returned"]) })),
