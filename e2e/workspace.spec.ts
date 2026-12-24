@@ -164,7 +164,7 @@ test("the task comes before the editor, and on a phone the editor is one press a
     for (const [width, height] of [[1280, 800], [375, 812]] as const) {
       await page.setViewportSize({ width, height });
       await openExercise(page);
-      const order = await page.locator("[role=tablist], [role=tabpanel]:not([hidden]), .cm-content, [role=status]").evaluateAll((all) =>
+      const order = await page.locator("[role=tablist], [role=tabpanel]:not([hidden]), .cm-content, [role=status]:not([hidden] *)").evaluateAll((all) =>
         all.map((element) => element.getAttribute("role")),
       );
       expect(order.slice(0, 4)).toEqual(["tablist", "tabpanel", "textbox", "status"]);
@@ -236,7 +236,7 @@ test("the arrow keys walk along the tabs without opening one or leaving the step
   await withVaultFiles(page, files, async () => {
     await openExercise(page);
     await tab(page, "Description").focus();
-    for (const name of ["Theory", "Solution", "Attempts", "Description", "Theory", "Solution"]) {
+    for (const name of ["Theory", "Solution", "Attempts", "Notes", "Description", "Theory", "Solution"]) {
       await page.keyboard.press("ArrowRight");
       await expect(tab(page, name)).toBeFocused();
     }
@@ -244,7 +244,8 @@ test("the arrow keys walk along the tabs without opening one or leaving the step
     await page.waitForLoadState("networkidle");
     expect(await opened()).toEqual([]);
     await page.keyboard.press("End");
-    await expect(tab(page, "Attempts")).toBeFocused();
+    await expect(tab(page, "Notes")).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("ArrowLeft");
     await page.keyboard.press("Enter");
     await expect(tabPanel(page, "Solution")).toContainText("return items // size");
@@ -326,7 +327,7 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
       await page.emulateMedia({ reducedMotion: "reduce" });
       await openExercise(page);
       await run(page, `${wrong}# ${"a long line of words ".repeat(8)}\n`, "0 of 2 tests pass");
-      for (const name of ["Description", "Theory", "Solution", "Attempts"]) {
+      for (const name of ["Description", "Theory", "Solution", "Attempts", "Notes"]) {
         await tab(page, name).click();
         if (name === "Attempts") await expect(attempts(page)).toHaveCount(1);
         for (const fold of await tabPanel(page, name).locator("summary").all()) await fold.click();

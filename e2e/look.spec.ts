@@ -79,7 +79,7 @@ learnerTest("Review and Today with something to review fit 375px and pass axe in
   await answerFixtureQuestions();
   await page.goto("/");
   await expect(page.getByText("1 exercise and 2 questions")).toBeVisible();
-  await expectScreensToFit(page, ["/", "/review"]);
+  await expectScreensToFit(page, ["/", "/review", "/notes", "/notes?q=queue", "/notes/how-queues-work"]);
 });
 
 learnerTest("the roadmap with its panel passes axe on a wide screen", async ({ page }) => {
@@ -95,7 +95,7 @@ test("public screens fit 375px and pass axe in both themes", async ({ page }) =>
 learnerTest("everything is reachable by keyboard, with a visible focus ring", async ({ page }) => {
   await page.goto("/");
   const stops: string[] = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 11; i++) {
     await page.keyboard.press("Tab");
     const stop = await page.evaluate(() => {
       const element = document.activeElement as HTMLElement;
@@ -112,6 +112,7 @@ learnerTest("everything is reachable by keyboard, with a visible focus ring", as
     "Learning OS",
     "Today",
     "Roadmap",
+    "Notes",
     "Same as device",
     "Log out",
     "10minutes",
