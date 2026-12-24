@@ -91,6 +91,8 @@ export function ExercisePanel({ exercise, onAttempt, onSolutionOpened, onSkip, s
     if (phase !== "idle" || !current) return;
     if (loading) {
       setWasTooEarly(true);
+      // As with every press: what an older run said is not about this code.
+      setRun(null);
       return;
     }
     setPhase("waiting");

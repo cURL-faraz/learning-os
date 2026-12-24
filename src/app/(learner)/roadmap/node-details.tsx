@@ -16,15 +16,15 @@ export function NodeDetails({ node, titleId, onSelect, onLeave }: {
   const { title, topic, state, status, lessonId, lesson, minutes, difficulty, demand, requires, requiresLabel, neededFirst } = node;
   return (
     <>
-      <p className="text-muted flex items-center gap-2">
+      <p className="text-muted flex items-center gap-2 wrap-anywhere">
         <Slab state={state} className="-ml-1 h-9 w-auto shrink-0" />
         {status}
       </p>
-      <h2 id={titleId} tabIndex={-1} dir="auto" className="mt-2 text-2xl leading-tight font-semibold text-balance outline-none">
+      <h2 id={titleId} tabIndex={-1} dir="auto" className="mt-2 text-2xl leading-tight font-semibold text-balance wrap-anywhere outline-none">
         {title}
       </h2>
       {topic && (
-        <p className="text-muted mt-1 text-sm">
+        <p className="text-muted mt-1 text-sm wrap-anywhere">
           Topic: <bdi>{topic}</bdi>
         </p>
       )}
@@ -74,7 +74,7 @@ export function NodeDetails({ node, titleId, onSelect, onLeave }: {
             <ul role="list">
               {requires.map((required) => (
                 <li key={required.id}>
-                  {required.title}
+                  <bdi>{required.title}</bdi>
                   {required.isDone && <span className="text-muted">, done</span>}
                 </li>
               ))}
@@ -103,13 +103,13 @@ export function NodeDetails({ node, titleId, onSelect, onLeave }: {
 }
 
 const quietButton =
-  "border-edge hover:border-focus inline-flex min-h-12 cursor-pointer items-center rounded-lg border px-5 py-2 text-left transition-colors";
+  "border-edge hover:border-focus inline-flex min-h-12 cursor-pointer items-center rounded-lg border px-5 py-2 text-left wrap-anywhere transition-colors";
 
 function Fact({ name, children }: { name: string; children: React.ReactNode }) {
   return (
     <>
       <dt className="text-muted">{name}</dt>
-      <dd>{children}</dd>
+      <dd className="wrap-anywhere">{children}</dd>
     </>
   );
 }
