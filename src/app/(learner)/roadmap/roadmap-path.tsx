@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type CSSProperties } from "react";
+import { useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import { PrimaryLink } from "@/ui";
 import type { ShownLayer, ShownNode } from "./describe";
 import { NodeDetails } from "./node-details";
@@ -18,7 +18,7 @@ export function RoadmapPath({ layers, hereId }: { layers: ShownLayer[]; hereId: 
   const here = nodes.find(({ id }) => id === hereId);
   /** Null until the learner chooses one. It is kept while another depth leaves it out. */
   const [chosenId, setChosenId] = useState<string | null>(null);
-  /** Each layer that was opened or folded, so that another depth leaves it as it was. */
+  /** Each layer the learner opened or folded, so that another depth leaves it as it was. The others follow where the learner is. */
   const [folds, setFolds] = useState<Readonly<Record<string, boolean>>>({});
   const chosen = nodes.find(({ id }) => id === chosenId) ?? here ?? nodes.at(-1);
   const panel = useRef<HTMLElement>(null);
@@ -40,11 +40,17 @@ export function RoadmapPath({ layers, hereId }: { layers: ShownLayer[]; hereId: 
       document.getElementById(isWide ? "panel-title" : "sheet-title")?.focus({ preventScroll: true });
     });
   };
+  const fold = (layerId: string, isOpen: boolean) => { setFolds((all) => ({ ...all, [layerId]: isOpen })); };
   const backToPath = () => {
     const button = document.getElementById(buttonId(chosen?.id ?? ""));
     // It can be in a folded layer when the learner came to it from another node.
-    const layer = button?.closest("details");
-    if (layer) layer.open = true;
+    const details = button?.closest("details");
+    const layer = layers.find((candidate) => candidate.nodes.some(({ id }) => id === chosen?.id));
+    if (details && !details.open && layer) {
+      // At once, as nothing in a folded layer takes the focus.
+      details.open = true;
+      fold(layer.id, true);
+    }
     button?.focus();
   };
   const onSheetClosed = () => {
@@ -69,7 +75,7 @@ export function RoadmapPath({ layers, hereId }: { layers: ShownLayer[]; hereId: 
             isLast={index === layers.length - 1}
             isAfterDone={layers[index - 1]?.isDone ?? false}
             isOpen={folds[layer.id] ?? (layers.some(({ isHere }) => isHere) ? layer.isHere : index === layers.length - 1)}
-            onToggle={(isOpen) => { setFolds((all) => ({ ...all, [layer.id]: isOpen })); }}
+            onFold={(isOpen) => { fold(layer.id, isOpen); }}
             hereId={hereId}
             chosenId={chosen?.id}
             onChoose={choose}
@@ -113,7 +119,7 @@ export function RoadmapPath({ layers, hereId }: { layers: ShownLayer[]; hereId: 
       {here?.lessonId && (
         <div className="bg-paper border-line sticky bottom-0 -mx-5 mt-6 flex items-center justify-between gap-4 border-t px-5 py-3 sm:-mx-8 sm:px-8 lg:hidden">
           <p className="min-w-0">
-            <span className="block truncate font-semibold">{here.title}</span>
+            <span dir="auto" className="block truncate font-semibold">{here.title}</span>
             <span className="text-muted block text-sm">{here.status}</span>
           </p>
           <PrimaryLink href={`/lessons/${here.lessonId}`}>{here.state === "started" ? "Resume" : "Start"}</PrimaryLink>
@@ -160,14 +166,14 @@ interface LayerProps {
   /** The layer before it is done, so the path up to here is walked. */
   isAfterDone: boolean;
   isOpen: boolean;
-  /** The browser opens and folds it; this tells of it afterwards. */
-  onToggle: (isOpen: boolean) => void;
+  /** Only when the learner does it. The browser's toggle event also comes when React opens or folds the layer. */
+  onFold: (isOpen: boolean) => void;
   hereId: string | null;
   chosenId: string | undefined;
   onChoose: (id: string) => void;
 }
 
-function LayerOnPath({ layer, isFirst, isLast, isAfterDone, isOpen, onToggle, hereId, chosenId, onChoose }: LayerProps) {
+function LayerOnPath({ layer, isFirst, isLast, isAfterDone, isOpen, onFold, hereId, chosenId, onChoose }: LayerProps) {
   const { title, progress, isDone, isHere, nodes } = layer;
   const { entry, nodes: places } = shapeOf(nodes.length);
   /** The path up to this node, or out of the layer. */
@@ -176,10 +182,19 @@ function LayerOnPath({ layer, isFirst, isLast, isAfterDone, isOpen, onToggle, he
     const isWalked = node ? node.state === "done" || node.marker === "You are here" : isDone;
     return isWalked ? walked : ahead;
   };
+  /** A click, or Enter or Space. */
+  const onSummaryClick = (event: MouseEvent<HTMLElement>) => {
+    const details = event.currentTarget.closest("details");
+    if (!details) return;
+    // The browser would do the same, but after React may have rendered: that would undo it.
+    event.preventDefault();
+    details.open = !details.open;
+    onFold(details.open);
+  };
   return (
     <li>
-      <details open={isOpen} onToggle={(event) => { onToggle(event.currentTarget.open); }} className="group/layer">
-        <summary className="hover:bg-surface relative flex cursor-pointer list-none items-center rounded-xl pr-3 transition-colors [&::-webkit-details-marker]:hidden">
+      <details open={isOpen} className="group/layer">
+        <summary onClick={onSummaryClick} className="hover:bg-surface relative flex cursor-pointer list-none items-center rounded-xl pr-3 transition-colors [&::-webkit-details-marker]:hidden">
           {!isFirst && <Straight look={isAfterDone ? walked : ahead} style={{ left: px(LEFT), top: 0, height: "50%" }} />}
           <span className={isLast ? "hidden group-open/layer:contents" : "contents"}>
             <Straight

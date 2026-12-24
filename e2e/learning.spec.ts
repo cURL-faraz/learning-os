@@ -269,6 +269,102 @@ test("a layer that only Deep has is still open when Deep comes back", async ({ p
   await expect(further).toHaveAttribute("open");
 });
 
+const tinyLesson = (id: string, title: string) => ({
+  [`Lessons/${id}/lesson.md`]: `---\nid: ${id}\ntitle: ${title}\nsummary: S\ntimeBox: 10\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n## One\n\nText.\n`,
+});
+const samplePath = (id: string, title: string, layers: { id: string; nodes: object[] }[]) => ({
+  [`Roadmaps/${id}.yaml`]: JSON.stringify({
+    id,
+    title,
+    layers: layers.map((layer) => ({
+      id: layer.id.toLowerCase(),
+      title: layer.id,
+      nodes: layer.nodes.map((node) => ({ depth: "job-ready", minutes: 10, difficulty: 1, ...node })),
+    })),
+  }),
+});
+
+/** Where the learner is differs: in Deep it is Early, in Job-ready it is Late. */
+const movingPath = {
+  ...tinyLesson("sample-early", "An early sample"),
+  ...tinyLesson("sample-late", "A late sample"),
+  ...samplePath("moving-path", "Moving path", [
+    { id: "Early", nodes: [{ id: "early", title: "E", lesson: "sample-early", depth: "deep" }, { id: "unwritten", title: "U" }] },
+    { id: "Late", nodes: [{ id: "late", title: "L", lesson: "sample-late" }] },
+  ]),
+};
+
+for (const way of ["a direct load", "a link"] as const) {
+  test(`the layer where the learner is stays open while it moves between depths, after ${way}`, async ({ page }) => {
+    await withVaultFiles(page, movingPath, async () => {
+      if (way === "a link") {
+        await page.goto("/roadmap");
+        await page.getByRole("link", { name: "Moving path" }).click();
+      } else await page.goto("/roadmap?show=moving-path");
+      const open = page.locator("main ol > li > details[open]").getByRole("heading");
+      const pick = async (depth: string, total: number) => {
+        await page.getByRole("button", { name: depth }).click();
+        await expect(page.getByText(`0 of ${total} lessons done`, { exact: true }).first()).toBeVisible();
+        // The browser tells of an opened layer a moment later.
+        await page.waitForTimeout(200);
+      };
+      await expect(open).toHaveText(["Late"]);
+      await page.waitForTimeout(200);
+      await pick("Deep", 3);
+      await expect(open).toHaveText(["Early"]);
+      await pick("Job-ready", 2);
+      await expect(open).toHaveText(["Late"]);
+
+      // What the learner does with the keyboard counts, and so does going back to a node in a folded layer.
+      const late = page.locator("details", { has: page.getByRole("heading", { name: "Late" }) });
+      await late.locator("summary").press("Enter");
+      await expect(open).toHaveCount(0);
+      await pick("Deep", 3);
+      await pick("Job-ready", 2);
+      await expect(open).toHaveCount(0);
+      await page.getByRole("button", { name: "Back to the path" }).press("Enter");
+      await expect(node(page, /^You are here A late sample/)).toBeFocused();
+      await pick("Deep", 3);
+      await expect(open).toHaveText(["Early", "Late"]);
+    });
+  });
+}
+
+test("a long word or a right-to-left title keeps its place in the panel and the bar", async ({ page }) => {
+  const long = `Unbreakable${"longword".repeat(12)}`;
+  const files = {
+    ...tinyLesson("sample-persian", "صف چیست؟"),
+    ...tinyLesson("sample-word", long),
+    ...tinyLesson("sample-after", "Last sample"),
+    ...samplePath("word-path", "Word path", [
+      {
+        id: "One",
+        nodes: [
+          { id: "persian", title: "P", lesson: "sample-persian" },
+          { id: "word", title: "W", lesson: "sample-word", requires: ["persian"] },
+          { id: "after", title: "A", lesson: "sample-after", requires: ["word", "persian"] },
+        ],
+      },
+    ]),
+  };
+  await withVaultFiles(page, files, async () => {
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      await page.goto("/roadmap?show=word-path");
+      const panel = page.locator(width === 1280 ? "aside" : "dialog");
+      for (const id of ["word", "after"]) {
+        await page.locator(`#node-${id}`).click();
+        await expect(panel).toBeVisible();
+        const tooWide = await panel.evaluate((element) => element.scrollWidth - element.clientWidth);
+        expect(tooWide, `${id} at ${width}px`).toBe(0);
+        await expect(panel.locator("dd bdi", { hasText: "صف چیست؟" })).toHaveCSS("direction", "rtl");
+        if (width === 375) await panel.getByRole("button", { name: "Close" }).click();
+      }
+    }
+    await expect(page.locator(".sticky.bottom-0 .truncate")).toHaveCSS("direction", "rtl");
+  });
+});
+
 for (const width of [1280, 375]) {
   test(`one screen at a time is underlined in the navigation, at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 812 });
