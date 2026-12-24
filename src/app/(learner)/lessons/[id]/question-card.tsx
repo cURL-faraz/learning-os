@@ -2,6 +2,7 @@
 
 import { useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { resultNames } from "@/words";
 import { showModelAnswer, type AnswerInput } from "./actions";
 import type { Feedback, QuestionView } from "./lesson-view";
 
@@ -26,7 +27,7 @@ interface Props {
   onLessonChanged: () => void;
 }
 
-export const ratings = { "got-it": "Got it", partly: "Partly", "not-yet": "Not yet" } as const;
+export const ratings = resultNames;
 const button =
   "border-edge hover:border-focus aria-disabled:border-line aria-disabled:text-muted min-h-12 cursor-pointer rounded-lg border px-5 font-medium transition-colors aria-disabled:cursor-default";
 

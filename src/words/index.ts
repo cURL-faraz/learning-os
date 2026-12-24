@@ -14,3 +14,9 @@ export const amounts = (exercises: number, questions: number) => [
 
 /** `a`, `a and b`, `a, b and c`. */
 export const listOf = (items: readonly string[]) => items.join(", ").replace(/, ([^,]*)$/, " and $1");
+
+/** What a highlight means. */
+export const meaningNames = { "key-idea": "Key idea", example: "Example", confusing: "Confusing" } as const;
+
+/** How an answer went. */
+export const resultNames = { "got-it": "Got it", partly: "Partly", "not-yet": "Not yet" } as const;

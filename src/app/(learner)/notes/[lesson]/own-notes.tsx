@@ -1,0 +1,61 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import type { OwnNotes as SavedNotes } from "@/notes";
+import { Prose } from "../../lessons/[id]/prose";
+import { OwnNotesField } from "../own-notes-field";
+import { useOwnNotes } from "../use-own-notes";
+
+const action = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer rounded-lg border px-4 transition-colors aria-disabled:opacity-60";
+
+/** The learner's own notes on the cheat sheet: to read, until they choose to write. */
+export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: SavedNotes; /** The saved text, safe to show. */ html: string }) {
+  const notes = useOwnNotes(lessonId, saved);
+  const [isWriting, setWriting] = useState(false);
+  const [isClosing, startClosing] = useTransition();
+  const router = useRouter();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const wasWriting = useRef(false);
+  // What a reload brought back is not on the page the server made.
+  const isOpen = isWriting || notes.state !== "saved";
+
+  useEffect(() => {
+    if (isWriting) field.current?.focus();
+    else if (wasWriting.current) opener.current?.focus();
+    wasWriting.current = isWriting;
+  }, [isWriting]);
+
+  const close = async () => {
+    if (isClosing || !(await notes.save())) return;
+    // Both at once, so that the old text never shows in between.
+    startClosing(() => {
+      router.refresh();
+      setWriting(false);
+    });
+  };
+
+  if (!isOpen) {
+    return (
+      <div className="grid grid-cols-1 gap-4">
+        {html && <Prose html={html} />}
+        <div className="print:hidden">
+          <button ref={opener} type="button" onClick={() => { setWriting(true); }} className={action}>{html ? "Edit" : "Write a note"}</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="grid grid-cols-1 gap-4 print:hidden">
+        <OwnNotesField notes={notes} ref={field} />
+        <div>
+          <button type="button" aria-disabled={isClosing} onClick={() => void close()} className={action}>Done</button>
+        </div>
+      </div>
+      {/* A field would cut a long text on paper. */}
+      <p dir="auto" className="hidden whitespace-pre-wrap wrap-anywhere print:block">{notes.text}</p>
+    </>
+  );
+}

@@ -1,9 +1,6 @@
 import { codeBlock, escapeMarkdown, quoteBlock, rewriteMarkdown } from "@/content";
-import type { Meaning } from "@/marks";
+import { meaningNames, resultNames } from "@/words";
 import type { CheatSheet } from "./sheet";
-
-const meaningNames: Record<Meaning, string> = { "key-idea": "Key idea", example: "Example", confusing: "Confusing" };
-const resultNames = { partly: "Partly", "not-yet": "Not yet" };
 
 const oneLine = (text: string) => escapeMarkdown(text.replace(/\s+/g, " ").trim());
 /** A quote or an answer in plain words. */

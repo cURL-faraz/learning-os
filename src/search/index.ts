@@ -23,7 +23,7 @@ function fold(text: string): Folded {
       const digit = code >= 0x660 && code <= 0x669 ? code - 0x660 : code >= 0x6f0 && code <= 0x6f9 ? code - 0x6f0 : null;
       const same = digit === null ? (sameLetter[part] ?? part) : String(digit);
       folded += same;
-      for (let count = 0; count < same.length; count++) from.push(at);
+      from.push(...Array.from({ length: same.length }, () => at));
     }
     at += character.length;
   }
