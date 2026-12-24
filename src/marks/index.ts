@@ -1,0 +1,5 @@
+import "server-only";
+
+// What the learner put on a lesson's text. This module owns the anchors by quote (ADR 10) and their
+// table. The page draws them; `@/text` counts the characters for both.
+export { findQuote, type Place } from "./find";
