@@ -1,8 +1,8 @@
 import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import type { Lesson } from "@/content";
-import { getDb, mark } from "@/db";
+import { getDb, mark, type Db } from "@/db";
 import { readText, type Quote } from "@/text";
-import { findQuote, type Place } from "./find";
+import { quoteFinder, type Place } from "./find";
 
 export const meanings = ["key-idea", "example", "confusing"] as const;
 export type Meaning = (typeof meanings)[number];
@@ -22,9 +22,9 @@ export async function getMarks(learnerId: string, lesson: Lesson): Promise<Mark[
     .where(and(eq(mark.learnerId, learnerId), eq(mark.lessonId, lesson.id)))
     .orderBy(mark.createdAt);
   if (!rows.length) return [];
-  const steps = textsOf(lesson);
+  const find = finderFor(lesson);
   const marks = rows.map(({ id, kind, meaning, stepTitle, quote, before, after }): Mark => {
-    const anchor = { id, stepTitle, quote, before, after, place: findQuote({ stepTitle, quote, before, after }, steps) };
+    const anchor = { id, stepTitle, quote, before, after, place: find({ stepTitle, quote, before, after }) };
     return kind === "stop" ? { ...anchor, kind } : { ...anchor, kind, meaning: meaning ?? "key-idea" };
   });
   // A stop mark stands after its paragraph.
@@ -52,15 +52,33 @@ export async function saveMarks(learnerId: string, lessonId: string, change: { s
   });
 }
 
+/** The step of each lesson's stop mark, by lesson id. A lesson without one, or with one that is not found, is not here. */
+export async function getStopSteps(db: Pick<Db, "select">, learnerId: string, lessons: Iterable<Lesson>): Promise<ReadonlyMap<string, number>> {
+  const byId = new Map([...lessons].map((lesson) => [lesson.id, lesson]));
+  const steps = new Map<string, number>();
+  if (!byId.size) return steps;
+  const stops = await db
+    .select()
+    .from(mark)
+    .where(and(eq(mark.learnerId, learnerId), eq(mark.kind, "stop"), inArray(mark.lessonId, [...byId.keys()])));
+  for (const stop of stops) {
+    const lesson = byId.get(stop.lessonId);
+    const place = lesson && finderFor(lesson)(stop);
+    if (place) steps.set(stop.lessonId, place.step);
+  }
+  return steps;
+}
+
 /** Removes the stop mark once the learner is at a step after its own. */
 export async function passStopMark(learnerId: string, lesson: Lesson, shown: { index: number; title: string }): Promise<void> {
-  const stop = (await getMarks(learnerId, lesson)).find(({ kind }) => kind === "stop");
+  const db = await getDb();
+  const [stop] = await db.select().from(mark).where(and(eq(mark.learnerId, learnerId), eq(mark.lessonId, lesson.id), eq(mark.kind, "stop")));
   if (!stop) return;
   const stepOf = (title: string) => lesson.steps.findIndex((step) => step.title === title);
-  const stopStep = stop.place?.step ?? stepOf(stop.stepTitle);
+  const stopStep = finderFor(lesson)(stop)?.step ?? stepOf(stop.stepTitle);
   const shownStep = stepOf(shown.title);
   if (stopStep < 0 || (shownStep < 0 ? shown.index : shownStep) <= stopStep) return;
   await saveMarks(learnerId, lesson.id, { save: [], remove: [stop.id] });
 }
 
-const textsOf = ({ steps }: Lesson) => steps.map((step) => ({ title: step.title, text: readText(step).text }));
+const finderFor = ({ steps }: Lesson) => quoteFinder(steps.map((step) => ({ title: step.title, text: readText(step).text })));

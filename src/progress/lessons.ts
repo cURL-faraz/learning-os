@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type { Attempt } from "@/attempts";
 import type { Exercise, Lesson, Part, Question } from "@/content";
 import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, skippedExercise, type Db } from "@/db";
+import { getStopSteps } from "@/marks";
 import { judge, LessonChangedError, readResponse, type Answer } from "./answers";
 import { goTo, hasReachedEnd, placeIn, stepOf, trailTo, type Place, type ShownStep } from "./place";
 
@@ -73,10 +74,11 @@ export async function getProgress(
   const byId = new Map([...lessons].map((lesson) => [lesson.id, lesson]));
   const rows = await db.select().from(lessonProgress).where(eq(lessonProgress.learnerId, learnerId)).orderBy(lessonProgress.startedAt);
   const isLeft = isLeftIn(await readWork(db, learnerId, [...byId.values()]));
+  const stops = await getStopSteps(db, learnerId, byId.values());
   return new Map(
     rows.map((row) => {
       const lesson = byId.get(row.lessonId);
-      const place = lesson ? placeIn(lesson, row, isLeft) : { step: 0, lastStep: 0, exercisesLeft: 0, questionsLeft: 0 };
+      const place = lesson ? placeIn(lesson, row, isLeft, stops.get(lesson.id)) : { step: 0, lastStep: 0, exercisesLeft: 0, questionsLeft: 0 };
       return [row.lessonId, { ...place, status: statusOf(row), touchedAt: row.touchedAt, doneAt: row.doneAt }];
     }),
   );
@@ -225,9 +227,10 @@ async function record(
 async function read(tx: Tx, learnerId: string, lesson: Lesson): Promise<LessonProgress> {
   const [row] = await tx.select().from(lessonProgress).where(rowOf(learnerId, lesson));
   const work = await readWork(tx, learnerId, [lesson]);
+  const stopStep = (await getStopSteps(tx, learnerId, [lesson])).get(lesson.id);
   const place = row
-    ? placeIn(lesson, row, isLeftIn(work))
-    : { step: 0, lastStep: lesson.steps.length - 1, exercisesLeft: 0, questionsLeft: 0 };
+    ? placeIn(lesson, row, isLeftIn(work), stopStep)
+    : { step: stopStep ?? 0, lastStep: lesson.steps.length - 1, exercisesLeft: 0, questionsLeft: 0 };
   return {
     ...place,
     status: row ? statusOf(row) : "new",

@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { markHtml, quoteAt, readText, type Highlighted } from "./index";
+import { describe, expect, test } from "vitest";
+import { lastWords, markHtml, quoteAt, readText, type Highlighted } from "./index";
 
 const step = (core: string[], hood: string | null = null) => ({
   core: core.flatMap((html) => [{ kind: "text" as const, html }, { kind: "scene" as const }]),
@@ -59,4 +59,21 @@ test("the space between blocks is never wrapped, but a space between two words i
   const marked = oneBlock(list, [idea(0, 100)]);
   expect(marked).toMatch(/^<ul>\n<li>\n<p><mark[^>]*>a<\/mark><\/p>\n<\/li>\n<li><strong>/);
   expect(marked).toMatch(/<\/strong><mark[^>]*>\n<\/mark><em>/);
+});
+
+describe("the end of a paragraph", () => {
+  const end = (text: string, from = 0) => text.slice(lastWords(text, { from, to: text.length }, 10));
+  test("is whole words, or all of a short one", () => {
+    expect(end("one two three four")).toBe("three four");
+    expect(end("one two threefour")).toBe("threefour");
+    expect(end("short")).toBe("short");
+    expect(end("before. short", 8)).toBe("short");
+  });
+  test("never starts inside a sign made of several characters", () => {
+    const family = "👨‍👩‍👧";
+    expect(end(family.repeat(5))).toBe(family);
+    expect(end("🎉".repeat(5) + "x")).toBe("🎉".repeat(4) + "x");
+    expect(end(`words before ${family.repeat(3)}`)).toBe(family);
+    expect(end("🏴󠁧󠁢󠁥󠁮󠁧󠁿")).toBe("🏴󠁧󠁢󠁥󠁮󠁧󠁿");
+  });
 });

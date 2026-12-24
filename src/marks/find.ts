@@ -7,9 +7,12 @@ export interface Place {
   to: number;
 }
 
-/** A quote this long stands for itself. A shorter one, such as a single word, has to be among known text. */
+/**
+ * A quote this long stands for itself in its own step. A shorter one, such as a single word, and any quote
+ * in another step, has to be among known text: the same sentence may stand there about something else.
+ */
 const longEnough = 32;
-/** How much of the text around a short quote has to be there still. */
+/** How much of the text around such a quote has to be there still. */
 const known = 12;
 
 /** Every stretch of white space as one space, with the place each character had. */
@@ -38,36 +41,39 @@ function sharedStart(a: string, b: string): number {
 }
 
 /**
- * Finds a quote in the lesson as it is now (ADR 10): first in its own step, then in all of them. Between
+ * Finds quotes in the lesson as it is now (ADR 10): first in their own step, then in all of them. Between
  * equal quotes the text around decides. Gives null rather than a place that may be about something else.
  */
-export function findQuote(saved: Quote, steps: readonly { title: string; text: string }[]): Place | null {
-  const quote = squeeze(saved.quote).text.trim();
-  if (!quote) return null;
-  const before = squeeze(saved.before).text;
-  const after = squeeze(saved.after).text;
-  const all = before.length + after.length;
-  const startsInWord = isInWord(before.at(-1), quote[0]);
-  const endsInWord = isInWord(quote.at(-1), after[0]);
+export function quoteFinder(steps: readonly { title: string; text: string }[]): (saved: Quote) => Place | null {
+  // Once for all quotes: this is the slow part.
+  const written = steps.map(({ title, text }) => ({ title, ...squeeze(text) }));
 
-  const findIn = ({ text: written }: { text: string }) => {
-    const { text, places } = squeeze(written);
-    let best: { from: number; to: number; shared: number } | null = null;
-    for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
-      const end = at + quote.length;
-      if (isInWord(text[at - 1], quote[0]) !== startsInWord || isInWord(quote.at(-1), text[end]) !== endsInWord) continue;
-      const shared = sharedEnd(before, text.slice(0, at)) + sharedStart(after, text.slice(end));
-      const isSure = quote.length >= longEnough || (all ? shared >= Math.min(known, all) : quote === text.trim());
-      if (!isSure || (best && best.shared >= shared)) continue;
-      best = { from: places[at] ?? 0, to: (places[end - 1] ?? 0) + 1, shared };
-    }
-    return best;
+  return (saved) => {
+    const quote = squeeze(saved.quote).text.trim();
+    if (!quote) return null;
+    const before = squeeze(saved.before).text;
+    const after = squeeze(saved.after).text;
+    const all = before.length + after.length;
+    const startsInWord = isInWord(before.at(-1), quote[0]);
+    const endsInWord = isInWord(quote.at(-1), after[0]);
+
+    const found = written.map(({ title, text, places }) => {
+      const isLongEnough = title === saved.stepTitle && quote.length >= longEnough;
+      let best: { from: number; to: number; shared: number } | null = null;
+      for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) {
+        const end = at + quote.length;
+        if (isInWord(text[at - 1], quote[0]) !== startsInWord || isInWord(quote.at(-1), text[end]) !== endsInWord) continue;
+        const shared = sharedEnd(before, text.slice(0, at)) + sharedStart(after, text.slice(end));
+        const isSure = isLongEnough || (all ? shared >= Math.min(known, all) : quote === text.trim());
+        if (!isSure || (best && best.shared >= shared)) continue;
+        best = { from: places[at] ?? 0, to: (places[end - 1] ?? 0) + 1, shared };
+      }
+      return best;
+    });
+    const own = written.findIndex(({ title }, step) => title === saved.stepTitle && found[step]);
+    const most = Math.max(...found.map((place) => place?.shared ?? -1));
+    const step = own >= 0 ? own : found.findIndex((place) => place?.shared === most);
+    const place = found[step];
+    return place ? { step, from: place.from, to: place.to } : null;
   };
-
-  const found = steps.map((step) => findIn(step));
-  const own = steps.findIndex(({ title }, step) => title === saved.stepTitle && found[step]);
-  const most = Math.max(...found.map((place) => place?.shared ?? -1));
-  const step = own >= 0 ? own : found.findIndex((place) => place?.shared === most);
-  const place = found[step];
-  return place ? { step, from: place.from, to: place.to } : null;
 }

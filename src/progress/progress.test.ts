@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, expect, test } from "vitest";
 import type { Results } from "@/attempts";
 import type { Lesson, Part } from "@/content";
 import { exerciseAttempt, getDb, learner, lessonProgress, openedSolution, questionAnswer, skippedExercise } from "@/db";
+import { saveMarks } from "@/marks";
 import { planSession } from "@/planner";
 import { stubEnv } from "../../tests/support/env";
 import {
@@ -539,4 +541,38 @@ test("the time choice holds for its day, the depth for good", async () => {
   await chooseTime(me, "2026-03-01", 50);
   expect(await getChoices(me, "2026-03-01")).toEqual({ minutes: 50, depth: "deep" });
   expect(await getChoices(me, "2026-03-02")).toEqual({ minutes: null, depth: "deep" });
+});
+
+/** The steps of these lessons have no text, so the stop mark's step gets one. */
+async function stopAt(at: Lesson, step: number): Promise<Lesson> {
+  const quote = `The words of step ${step}, long enough to stand for themselves.`;
+  const steps = at.steps.map((one, index) => (index === step ? { ...one, core: [{ kind: "text" as const, html: `<p>${quote}</p>\n` }, ...one.core] } : one));
+  await saveMarks(me, at.id, { save: [{ id: randomUUID(), kind: "stop", stepTitle: at.steps[step]?.title ?? "", quote, before: "", after: "" }], remove: [] });
+  return { ...at, steps };
+}
+
+test("a lesson goes on at its stop mark, for the page and for Today", async () => {
+  const plain = lesson(["a", "b", "c", "d", "e"]);
+  await recordStep(me, plain, 1);
+  const marked = await stopAt(plain, 3);
+  expect(await getLessonProgress(me, marked)).toMatchObject({ step: 3, lastStep: 4, savedStep: 1 });
+  expect((await getProgress(me, [marked])).get("l")).toMatchObject({ step: 3, lastStep: 4 });
+  // Without the text it is about, the saved place counts.
+  expect(await getLessonProgress(me, plain)).toMatchObject({ step: 1 });
+});
+
+test("when only exercises are left, a stop mark after them still gives a range that ends after it starts", async () => {
+  const plain = lesson(["a", "b", "c"], [], "l");
+  const [first, ...rest] = plain.steps;
+  if (!first) throw new Error("There is no step.");
+  const withExercise = { ...plain, steps: [{ ...first, core: [exercise("early")] }, ...rest] };
+  await recordStep(me, withExercise, 2);
+  expect(await getLessonProgress(me, withExercise)).toMatchObject({ step: 0, lastStep: 0, exercisesLeft: 1 });
+  expect(await getLessonProgress(me, await stopAt(withExercise, 2))).toMatchObject({ step: 2, lastStep: 2, exercisesLeft: 1 });
+});
+
+test("a done lesson opens at its stop mark as well", async () => {
+  const plain = lesson(["a", "b"]);
+  await recordStep(me, plain, 1);
+  expect(await getLessonProgress(me, await stopAt(plain, 1))).toMatchObject({ status: "done", step: 1 });
 });

@@ -82,6 +82,16 @@ export function quoteAt(stepTitle: string, text: string, from: number, to: numbe
   return { stepTitle, quote: text.slice(from, to), before: text.slice(Math.max(from - around, 0), from), after: text.slice(to, to + around) };
 }
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Where the last words of a stretch of text start: about `length` characters, never inside a word, or inside a sign when there is no white space. */
+export function lastWords(text: string, { from, to }: { from: number; to: number }, length: number): number {
+  if (to - from <= length) return from;
+  const starts = Array.from(graphemes.segment(text.slice(from, to)), ({ index }) => from + index);
+  const near = starts.filter((start) => start >= to - length);
+  return near.find((start) => /\s/.test(text[start - 1] ?? "") && /\S/.test(text[start] ?? "")) ?? near[0] ?? starts.at(-1) ?? from;
+}
+
 /**
  * The block's HTML with its highlights in `mark` elements. Where some overlap, the shortest shows. The
  * first piece of each is a stop for the keyboard and names it, and its last piece ends it.

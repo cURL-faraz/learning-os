@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { quoteAt } from "@/text";
-import { findQuote } from "./index";
+import { quoteFinder } from "./index";
 
 const steps = (...texts: [title: string, text: string][]) => texts.map(([title, text]) => ({ title, text }));
 
@@ -10,7 +10,7 @@ function refind(before: [string, string], words: string, after: [string, string]
   let from = -1;
   for (let i = 0; i < nth; i++) from = text.indexOf(words, from + 1);
   if (from < 0) throw new Error("These words are not in the text.");
-  const place = findQuote(quoteAt(title, text, from, from + words.length), steps(...after));
+  const place = quoteFinder(steps(...after))(quoteAt(title, text, from, from + words.length));
   if (!place) return null;
   const found = after[place.step]?.[1] ?? "";
   return `${place.step}: ${found.slice(0, place.from)}[${found.slice(place.from, place.to)}]${found.slice(place.to)}`;
@@ -73,9 +73,23 @@ describe("a step that changed", () => {
     expect(refind(["One", queue], "leave from the front", now)).toContain("1: Things join at the back of the queue and [leave from the front].");
     expect(refind(["One", queue], "whoever", now)).toContain("0: A queue serves [whoever]");
   });
-  test("a paragraph moved to another step, next to other text", () => {
+  test("a paragraph moved to another step together with its neighbour", () => {
     const paragraph = "Things join at the back and leave from the front.";
-    expect(refind(["One", `Before it. ${paragraph} After it.`], paragraph, [["One", "Before it. After it."], ["Two", `Else. ${paragraph}`]])).toBe(`1: Else. [${paragraph}]`);
+    const now: [string, string][] = [["One", "Gone."], ["Two", `Else. A line before it. ${paragraph}`]];
+    expect(refind(["One", `A line before it. ${paragraph} After it.`], paragraph, now)).toBe(`1: Else. A line before it. [${paragraph}]`);
+  });
+});
+
+describe("a sentence that stands twice, when the marked one is deleted", () => {
+  const sentence = "Never skip the tests, however small the change may be.";
+  const marked = `A plan comes first. ${sentence} That is all for now.`;
+  test("is found in the same step, though nothing around it matches", () => {
+    const other = `Later on we say again: ${sentence} Good night.`;
+    expect(refind(["One", `${marked}\n${other}`], sentence, [["One", other]])).toBe(`0: Later on we say again: [${sentence}] Good night.`);
+  });
+  test("is not taken from another step", () => {
+    const now: [string, string][] = [["One", "A plan comes first."], ["Two", `Later on we say again: ${sentence} Good night.`]];
+    expect(refind(["One", marked], sentence, now)).toBeNull();
   });
 });
 
@@ -102,6 +116,6 @@ describe("text that is gone is not found, and never moves to other words", () =>
     expect(refind(["One", "queue"], "queue", [["Uno", "queue"]])).toBe("0: [queue]");
   });
   test("an empty quote", () => {
-    expect(findQuote({ stepTitle: "One", quote: " ", before: "", after: "" }, steps(["One", queue]))).toBeNull();
+    expect(quoteFinder(steps(["One", queue]))({ stepTitle: "One", quote: " ", before: "", after: "" })).toBeNull();
   });
 });

@@ -37,11 +37,10 @@ export default async function LessonPage({ params, searchParams }: {
   const { until, step } = await searchParams;
   const visited = readFirstStep(step, lesson.steps.length);
   const marks = await getMarks(learner.id, lesson);
-  const stop = marks.find(({ kind }) => kind === "stop")?.place;
   return (
     <LessonPlayer
       lesson={await viewLesson(lesson, progress.questions)}
-      initial={visited ?? stop?.step ?? progress.step}
+      initial={visited ?? progress.step}
       marks={marks}
       visitUntil={visited === null ? null : progress.savedStep}
       sessionEnd={readSessionEnd(until, progress)}

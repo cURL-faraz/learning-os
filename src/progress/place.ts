@@ -11,7 +11,7 @@ export interface ShownStep {
 
 /** Where to go on in a lesson as it is now. Steps are counted from 0. */
 export interface Place {
-  /** The step to open. A done lesson opens at the beginning. */
+  /** The step to open. A done lesson without a stop mark opens at the beginning. */
   step: number;
   /** The last step with something left to do. */
   lastStep: number;
@@ -33,17 +33,18 @@ export function trailTo(lesson: Lesson, step: number): string[] {
 
 /**
  * The one rule for where to go on: the step that was left, or, when every step was reached and only
- * exercises or questions are left, the step of the first one.
+ * exercises or questions are left, the step of the first one. The step of the stop mark goes before both.
  */
-export function placeIn(lesson: Lesson, saved: SavedPlace, isLeft: (part: Part) => boolean): Place {
+export function placeIn(lesson: Lesson, saved: SavedPlace, isLeft: (part: Part) => boolean, stopStep: number | undefined): Place {
   const lastStep = lesson.steps.length - 1;
-  if (saved.doneAt) return { step: 0, lastStep, exercisesLeft: 0, questionsLeft: 0 };
+  if (saved.doneAt) return { step: stopStep ?? 0, lastStep, exercisesLeft: 0, questionsLeft: 0 };
   const left = hasReachedEnd(lesson, saved)
     ? lesson.steps.flatMap(({ core }, step) => core.filter(isLeft).map(({ kind }) => ({ kind, step })))
     : [];
+  const step = stopStep ?? left[0]?.step ?? stepOf(lesson, saved.trail);
   return {
-    step: left[0]?.step ?? stepOf(lesson, saved.trail),
-    lastStep: left.at(-1)?.step ?? lastStep,
+    step,
+    lastStep: Math.max(left.at(-1)?.step ?? lastStep, step),
     exercisesLeft: left.filter(({ kind }) => kind === "exercise").length,
     questionsLeft: left.filter(({ kind }) => kind === "question").length,
   };
