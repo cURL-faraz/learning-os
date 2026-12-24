@@ -78,13 +78,13 @@ export function StepContent({ step, heading, showPart, hasMoved }: StepContentPr
   );
 }
 
-function Fold({ name, note }: { name: string; note: string }) {
+export function Fold({ name, note }: { name: string; note: string }) {
   return (
-    <summary className="hover:text-focus flex min-h-12 cursor-pointer list-none items-center gap-3 transition-colors [&::-webkit-details-marker]:hidden">
-      <svg viewBox="0 0 12 12" aria-hidden="true" className="size-3 fill-none stroke-current stroke-2 transition-transform group-open:rotate-90">
+    <summary className="hover:text-focus flex min-h-12 cursor-pointer list-none items-center gap-3 py-2 transition-colors [&::-webkit-details-marker]:hidden">
+      <svg viewBox="0 0 12 12" aria-hidden="true" className="size-3 shrink-0 fill-none stroke-current stroke-2 transition-transform group-open:rotate-90">
         <path d="M4 2l4 4-4 4" />
       </svg>
-      <span className="font-medium">{name}</span>
+      <span dir="auto" className="font-medium">{name}</span>
       {note && <span className="text-muted">{note}</span>}
     </summary>
   );

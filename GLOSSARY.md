@@ -17,6 +17,7 @@ One term per concept. Use these words in code, UI, tests and prompts.
 | **Stage** | One reveal increment of a board. On the screen it is called a scene ("Scene 1 of 6"); code, tests and commits say stage | frame, build |
 | **Core / Under the hood / Source** | The three reading layers inside a step | basic/advanced, appendix |
 | **Exercise** | A coding task with tests, hints and a solution | problem, challenge |
+| **Workspace** | An exercise on its step: the task, theory, solution and attempts in tabs, with the editor and its results beside them, or below them on a phone | IDE, playground |
 | **Attempt** | One run of an exercise's tests by the learner | submission |
 | **Skipped** | An exercise the learner left with "Skip for now". A pass undoes it | failed, ignored |
 | **Done** | A lesson whose last step was seen, with each exercise passed or skipped and each question answered. It stays done | complete, finished |

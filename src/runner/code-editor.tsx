@@ -15,8 +15,8 @@ const look = EditorView.theme({
   "&": { color: "var(--color-ink)", backgroundColor: "var(--color-surface)" },
   // The box around the editor shows the focus.
   "&.cm-focused": { outline: "none" },
-  // 16px keeps phones from zooming in on focus.
-  ".cm-scroller": { fontFamily: "var(--font-mono)", fontSize: "1rem", lineHeight: "1.6", minHeight: "11rem", maxHeight: "60vh" },
+  // 16px keeps phones from zooming in on focus. The panel sets both sizes where the editor has tabs beside it.
+  ".cm-scroller": { fontFamily: "var(--font-mono)", fontSize: "var(--code-size, 1rem)", lineHeight: "1.6", minHeight: "11rem", maxHeight: "var(--code-height, 60vh)" },
   ".cm-content": { padding: "0.75rem 0", caretColor: "var(--color-focus)" },
   ".cm-cursor": { borderLeftColor: "var(--color-focus)", borderLeftWidth: "2px" },
   ".cm-gutters": { color: "var(--color-muted)", backgroundColor: "var(--color-surface)", border: "none", paddingLeft: "0.25rem" },
@@ -126,7 +126,7 @@ export function CodeEditor({ handle, initialCode, onChange, onRun, label, descri
     },
   }));
 
-  return <div ref={parent} className="border-edge has-focus-visible:outline-focus overflow-hidden rounded-lg border has-focus-visible:outline-2 has-focus-visible:outline-offset-2" />;
+  return <div ref={parent} className="isolate border-edge has-focus-visible:outline-focus overflow-hidden rounded-lg border has-focus-visible:outline-2 has-focus-visible:outline-offset-2" />;
 }
 
 /** Indents the selected lines, or puts spaces at the cursor up to the next stop. */

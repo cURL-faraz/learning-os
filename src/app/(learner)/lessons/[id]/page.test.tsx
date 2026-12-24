@@ -159,7 +159,7 @@ test("Review gives neither an earlier answer nor its feedback", async () => {
 
 test("what the lesson no longer has gives null, so the page can say that the lesson changed", async () => {
   await logIn({});
-  const { saveAnswer, saveAttempt, savePlace, saveSkip, saveSolutionOpened, showModelAnswer } = await import("./actions");
+  const { saveAnswer, saveAttempt, savePlace, saveSkip, saveSolutionOpened, showAttempts, showModelAnswer } = await import("./actions");
   const step = { index: 0, title: "a", isSeen: true };
   expect(await savePlace({ lessonId: "gone", step, isOpening: false })).toBeNull();
   expect(await saveAnswer({ lessonId, questionId: "gone", response: ["a"] })).toBeNull();
@@ -170,15 +170,21 @@ test("what the lesson no longer has gives null, so the page can say that the les
   expect(await saveAttempt({ lessonId, exerciseId: "gone", passed: true, durationMs: 1 })).toBeNull();
   expect(await saveSolutionOpened({ lessonId, exerciseId: "gone" })).toBeNull();
   expect(await saveSkip({ lessonId, exerciseId: "gone" })).toBeNull();
+  expect(await showAttempts({ lessonId, exerciseId: "gone" })).toBeNull();
 });
 
 test("answers and attempts that make no sense are refused", async () => {
   await logIn({});
-  const { saveAnswer, saveAttempt, saveSkip } = await import("./actions");
+  const { saveAnswer, saveAttempt, saveSkip, showAttempts } = await import("./actions");
   const long = "x".repeat(100_000);
   const questionId = "queue-fair";
   await expect(saveAnswer({ lessonId, questionId, response: [long], selfRating: "partly" })).rejects.toThrow("Too big");
   await expect(saveAttempt({ lessonId, exerciseId: "take-next", passed: true, durationMs: -1 })).rejects.toThrow("Too small");
+  const attempt = { lessonId, exerciseId: "take-next", passed: true, durationMs: 1 };
+  await expect(saveAttempt({ ...attempt, code: long })).rejects.toThrow("too_big");
+  const results = { ending: "finished" as const, tests: [], lastStarted: null, problem: { message: long, line: null } };
+  await expect(saveAttempt({ ...attempt, results })).rejects.toThrow("too_big");
+  expect(await showAttempts({ lessonId, exerciseId: "take-next" })).toEqual({ attempts: [], hasMore: false });
   await expect(saveSkip({ lessonId, exerciseId: long })).rejects.toThrow("Too big");
 });
 
@@ -192,6 +198,7 @@ test("nobody else can use the lesson's actions", async () => {
     () => actions.showModelAnswer(question),
     () => actions.saveAnswer({ ...question, response: ["a"], selfRating: "partly" }),
     () => actions.saveAttempt({ ...exercise, passed: true, durationMs: 1 }),
+    () => actions.showAttempts(exercise),
     () => actions.saveSolutionOpened(exercise),
     () => actions.saveSkip(exercise),
   ];

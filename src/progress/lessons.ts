@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import type { Attempt } from "@/attempts";
 import type { Exercise, Lesson, Part, Question } from "@/content";
 import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, skippedExercise, type Db } from "@/db";
 import { judge, LessonChangedError, readResponse, type Answer } from "./answers";
@@ -99,18 +100,35 @@ export async function recordStep(learnerId: string, lesson: Lesson, shown: Shown
   });
 }
 
-/** One run of an exercise's tests. */
+/** Only a page from before code was saved leaves the rest out. */
+type NewAttempt = Pick<Attempt, "passed" | "durationMs"> & { [Key in "id" | "code" | "results"]?: Attempt[Key] | undefined };
+
+/** Postgres takes no zero character, and no half of a surrogate pair in JSON. A learner's code can hold and print both. */
+const storable = (text: string) => text.toWellFormed().replaceAll("\0", "\uFFFD");
+
+/** One run of an exercise's tests. The same id twice is saved once. */
 export async function recordAttempt(
   learnerId: string,
   lesson: Lesson,
   exerciseId: string,
-  { passed, durationMs }: { passed: boolean; durationMs: number },
+  { id, passed, durationMs, code = null, results = null }: NewAttempt,
   options?: EventOptions,
 ): Promise<LessonProgress> {
   requireExercise(lesson, exerciseId);
   return record(learnerId, lesson, options, async (tx) => {
-    const row = { learnerId, lessonId: lesson.id, exerciseId, passed, durationMs: Math.round(durationMs) };
-    await tx.insert(exerciseAttempt).values(row);
+    await tx
+      .insert(exerciseAttempt)
+      .values({
+        ...(id && { id }),
+        learnerId,
+        lessonId: lesson.id,
+        exerciseId,
+        passed,
+        durationMs: Math.round(durationMs),
+        code: code === null ? null : storable(code),
+        results: results && (JSON.parse(JSON.stringify(results), (_, value: unknown) => (typeof value === "string" ? storable(value) : value)) as unknown),
+      })
+      .onConflictDoNothing();
   });
 }
 
@@ -303,7 +321,7 @@ function questionsOf(lesson: Lesson): Question[] {
   return partsOf(lesson).flatMap((part) => (part.kind === "question" ? part.question : []));
 }
 
-function requireExercise(lesson: Lesson, id: string): void {
+export function requireExercise(lesson: Lesson, id: string): void {
   if (exercisesOf(lesson).some((exercise) => exercise.id === id)) return;
   throw new LessonChangedError(`The lesson "${lesson.id}" has no exercise "${id}".`);
 }
