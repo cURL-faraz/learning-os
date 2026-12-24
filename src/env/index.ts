@@ -66,6 +66,8 @@ const schema = z.object({
   GITHUB_CLIENT_SECRET: z.string("is missing").min(1, "is empty"),
   // ADR 4: anything but one plain numeric ID means nobody can log in.
   ALLOWED_GITHUB_ID: z.string().regex(numericId).nullable().catch(null),
+  /** Where questions are asked. Its value is private, so nothing but the link to it may show it. */
+  ASK_TELEGRAM_CHAT: optional(z.string().regex(/^[a-z]\w{3,31}$/i, "must be the username of one Telegram chat or bot, without @ or https://t.me/")),
   /** Turns on the pages under /examples, which show synthetic content to the browser tests. */
   SHOW_EXAMPLES: optional(z.enum(["yes", "no"], "must be yes or no")).transform((value) => value === "yes"),
 });

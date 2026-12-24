@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { logOut, requireLearner } from "@/auth";
 import { parseTheme, THEME_COOKIE, ThemeChoice } from "@/ui";
 import { DayKeeper } from "./day-keeper";
+import { LogOut } from "./log-out";
 import { MainNav } from "./main-nav";
 import { getToday } from "./today";
 
@@ -30,14 +31,7 @@ export default async function LearnerLayout({ children }: { children: ReactNode 
           </div>
           <div className="ml-auto flex items-center gap-3">
             <ThemeChoice initial={theme} />
-            <form action={logOut}>
-              <button
-                type="submit"
-                className="text-muted hover:text-ink min-h-11 cursor-pointer rounded px-1 transition-colors"
-              >
-                Log out
-              </button>
-            </form>
+            <LogOut action={logOut} />
           </div>
         </div>
       </header>

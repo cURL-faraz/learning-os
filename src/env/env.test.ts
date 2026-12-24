@@ -39,6 +39,9 @@ test.each([
   ["VAULT_READ_TOKEN", "two\nlines"],
   ["VAULT_WEBHOOK_SECRET", "short"],
   ["SHOW_EXAMPLES", "perhaps"],
+  ["ASK_TELEGRAM_CHAT", "@sample_answers"],
+  ["ASK_TELEGRAM_CHAT", "https://t.me/sample_answers"],
+  ["ASK_TELEGRAM_CHAT", "sample_answers?text=x"],
 ])("a bad %s is named in the error, without its value", async (name, value) => {
   const error = await load({ [name]: value }).catch((caught: unknown) => caught);
   expect(String(error)).toContain(name);
@@ -52,6 +55,14 @@ test.each([
   ["yes", true],
 ])("SHOW_EXAMPLES %j gives %j", async (value, expected) => {
   expect((await load({ SHOW_EXAMPLES: value })).SHOW_EXAMPLES).toBe(expected);
+});
+
+test.each([
+  [undefined, undefined],
+  ["", undefined],
+  ["sample_answers_bot", "sample_answers_bot"],
+])("ASK_TELEGRAM_CHAT %j gives %j", async (value, expected) => {
+  expect((await load({ ASK_TELEGRAM_CHAT: value })).ASK_TELEGRAM_CHAT).toBe(expected);
 });
 
 const remote = "postgres://someone:hidden-word@db.example.test/app";

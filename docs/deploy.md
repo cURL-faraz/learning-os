@@ -55,6 +55,8 @@ In the Vercel project, open **Environment Variables**. Add these five. For each 
 | `GITHUB_CLIENT_SECRET` | The client secret from step 4 |
 | `ALLOWED_GITHUB_ID` | Your numeric GitHub ID: open `https://api.github.com/users/<your GitHub name>` and copy the number after `"id"` |
 
+Optional: `ASK_TELEGRAM_CHAT`, the username of the Telegram chat or bot that answers your questions, without the `@`. With it, a parked question gets an **Ask on Telegram** button. It opens that chat with the question typed in. You press Send there yourself.
+
 On the same page, check that **Enable access to System Environment Variables** is selected.
 
 ## 6. Deploy again

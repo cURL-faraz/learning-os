@@ -147,12 +147,19 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
     setTrying(false);
     return place.isSaved && unsavedWork.current.length === 0;
   };
-  /** Saves what is kept elsewhere on the page. Gives false when that fails. */
-  const saveRest = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
-  const beforeOpenAgain = useCallback((save: () => Promise<boolean>) => { saveRest.current = save; }, []);
+  /** Each saves what one part of the page keeps itself, and gives false when that fails. */
+  const saveRest = useRef(new Set<() => Promise<boolean>>());
+  /** Gives the way to stop it. */
+  const beforeOpenAgain = useCallback((save: () => Promise<boolean>) => {
+    const all = saveRest.current;
+    all.add(save);
+    return () => { all.delete(save); };
+  }, []);
   /** Reads the lesson anew, but only when nothing gets lost by it. */
   const openAgain = async () => {
-    if ((await tryAgain()) && (await saveRest.current())) window.location.reload();
+    if (!(await tryAgain())) return;
+    const saved = await Promise.all([...saveRest.current].map((save) => save()));
+    if (saved.every(Boolean)) window.location.reload();
   };
 
   return {

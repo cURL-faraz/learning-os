@@ -88,7 +88,7 @@ test("a selection is highlighted, changed, removed and put back, and it is there
   await open(page);
   const before = await layout(page);
   await select(page, "Every line looks new");
-  await expect(menu(page).getByRole("button")).toHaveText(["Key idea", "Example", "Confusing"]);
+  await expect(menu(page).getByRole("button")).toHaveText(["Key idea", "Example", "Confusing", "Park a question"]);
   await shoot(page, "wide-selection");
   await choose(page, "Key idea");
   await expect(menu(page)).toHaveCount(0);
@@ -211,7 +211,7 @@ test("by keyboard: a whole paragraph is marked, its highlight is changed, and th
   await control(page, "A better habit").focus();
   await page.keyboard.press("Enter");
   await expect(menu(page).getByRole("button", { name: "Key idea" })).toBeFocused();
-  await expect(menu(page).getByRole("button")).toHaveText(["Key idea", "Example", "Confusing", "I stopped here"]);
+  await expect(menu(page).getByRole("button")).toHaveText(["Key idea", "Example", "Confusing", "I stopped here", "Park a question"]);
   await page.keyboard.press("Tab");
   await page.keyboard.press("Enter");
   await expect(control(page, "A better habit")).toBeFocused();

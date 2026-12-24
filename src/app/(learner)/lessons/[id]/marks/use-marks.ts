@@ -58,7 +58,9 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
   const { step, moves } = place;
   const [marks, setMarks] = useState(initial);
   const [menuAt, setMenu] = useState<{ target: MenuTarget; moves: number } | null>(null);
-  const [news, setNews] = useState<{ text: string; before: Mark[] | null; moves: number } | null>(null);
+  const movesNow = useRef(moves);
+  useEffect(() => { movesNow.current = moves; }, [moves]);
+  const [news, setNews] = useState<{ text: string; before: Mark[] | null; about?: Range | undefined; moves: number } | null>(null);
   const [isUnsaved, setUnsaved] = useState(false);
   const [isListOpen, setListOpen] = useState(false);
 
@@ -94,12 +96,12 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     return saved;
   };
 
-  const change = (next: Mark[], said: string, canUndo = true) => {
+  const change = (next: Mark[], said: string, { canUndo = true, about }: { canUndo?: boolean; about?: Range | undefined } = {}) => {
     const now = Symbol();
     for (const mark of next) if (!marks.includes(mark)) unsaved.current.set(mark.id, now);
     for (const { id } of marks) if (!next.some((mark) => mark.id === id)) unsaved.current.set(id, now);
     setMarks(next.toSorted((a, b) => (orderOf(a) === orderOf(b) ? 0 : orderOf(a) - orderOf(b))));
-    setNews({ text: said, before: canUndo ? marks : null, moves });
+    setNews({ text: said, before: canUndo ? marks : null, about, moves });
     setMenu(null);
     void send(next);
   };
@@ -115,7 +117,7 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     const mark: Mark = old
       ? { ...old, kind: "highlight", meaning }
       : { id: crypto.randomUUID(), kind: "highlight", meaning, ...quoteAt(title, text.text, range.from, range.to), place: { step, ...range } };
-    change([...marks.filter((other) => other !== old), mark], `Marked as ${meaningNames[meaning]}.`);
+    change([...marks.filter((other) => other !== old), mark], `Marked as ${meaningNames[meaning]}.`, { about: meaning === "confusing" ? range : undefined });
   };
   const stopAfter = (block: Block) => {
     const whole = trimRange(text.text, block);
@@ -164,12 +166,14 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     },
     [router],
   );
-  useEffect(() => {
-    beforeOpenAgain(async () => {
-      if (unsaved.current.size) await sendLatest.current(latest.current);
-      return unsaved.current.size === 0;
-    });
-  }, [beforeOpenAgain]);
+  useEffect(
+    () =>
+      beforeOpenAgain(async () => {
+        if (unsaved.current.size) await sendLatest.current(latest.current);
+        return unsaved.current.size === 0;
+      }),
+    [beforeOpenAgain],
+  );
 
   return {
     marks,
@@ -187,14 +191,16 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     isListOpen,
     setListOpen,
     news: news?.moves === moves ? news : null,
+    /** Also for what comes late, when the learner is at another step. */
+    say: (text: string) => { setNews({ text, before: null, moves: movesNow.current }); },
     clearNews: () => { setNews(null); },
-    undo: () => { if (news?.before) change(news.before, "Undone.", false); },
+    undo: () => { if (news?.before) change(news.before, "Undone.", { canUndo: false }); },
     isUnsaved,
     tryAgain: () => send(marks),
   };
 }
 
-const paragraphs = () => [...document.querySelectorAll<HTMLElement>("[data-from]")];
+export const paragraphs = () => [...document.querySelectorAll<HTMLElement>("[data-from]")];
 
 const piecesOf = (id: string) => [...document.querySelectorAll<HTMLElement>(`mark[data-marks~="${id}"]`)];
 /** The first piece of a highlight on the screen's step. */
@@ -206,7 +212,11 @@ function reveal(mark: Mark): HTMLElement | undefined {
     mark.kind === "highlight"
       ? pieceOf(mark.id)
       : paragraphs().find(({ dataset }) => isStopIn({ from: Number(dataset["from"]), to: Number(dataset["to"]) }, mark));
-  if (!element) return undefined;
+  return element && bringUp(element);
+}
+
+/** Opens the fold it is in, gives it the focus and brings it to the middle of the screen. */
+export function bringUp(element: HTMLElement): HTMLElement {
   const fold = element.closest("details");
   if (fold) fold.open = true;
   element.focus({ preventScroll: true });

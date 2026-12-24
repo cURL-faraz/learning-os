@@ -202,3 +202,36 @@ export const mark = pgTable(
     uniqueIndex("mark_one_stop_idx").on(table.learnerId, table.lessonId).where(sql`${table.kind} = 'stop'`),
   ],
 );
+
+/**
+ * A question the learner parked while reading. Like a mark it finds its place by quote (ADR 10); one
+ * about a whole step has no quote. The questions module owns it.
+ */
+export const parkedQuestion = pgTable(
+  "parked_question",
+  {
+    /** Made by the page. */
+    id: uuid("id").primaryKey(),
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    /** The short code by which an answer from outside names it. */
+    ref: text("ref").notNull(),
+    stepTitle: text("step_title").notNull(),
+    quote: text("quote").notNull(),
+    before: text("before").notNull(),
+    after: text("after").notNull(),
+    question: text("question").notNull(),
+    /** In the learner's own words. */
+    ownAnswer: text("own_answer"),
+    /** From the answer provider, as Markdown. Checked, but still only data (ADR 11). */
+    answer: text("answer"),
+    /** Titles, or https links. */
+    sources: jsonb("sources").$type<string[]>(),
+    answeredAt: moment("answered_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("parked_question_lesson_idx").on(table.learnerId, table.lessonId),
+    uniqueIndex("parked_question_ref_idx").on(table.ref),
+  ],
+);

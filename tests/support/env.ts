@@ -12,6 +12,7 @@ export function stubEnv(overrides: Record<string, string | undefined> = {}): voi
     GITHUB_CLIENT_ID: "test-client",
     GITHUB_CLIENT_SECRET: "test-client-secret",
     ALLOWED_GITHUB_ID: LEARNER_GITHUB_ID,
+    ASK_TELEGRAM_CHAT: "",
     VAULT_FOLDER: "fixtures/vault",
     ...overrides,
   };
