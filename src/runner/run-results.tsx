@@ -130,9 +130,9 @@ export function RunDetails({ run, names }: Omit<Props, "timeLimitMs">) {
   );
 }
 
-export const codeBlock = "border-line bg-surface overflow-auto rounded-lg border p-3 font-mono text-sm leading-relaxed";
+const codeBlock = "border-line bg-surface overflow-auto rounded-lg border p-3 font-mono text-sm leading-relaxed";
 
-function Mark({ passed }: { passed: boolean }) {
+export function Mark({ passed }: { passed: boolean }) {
   return (
     <svg viewBox="0 0 20 20" className="mt-1 size-5 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <circle cx="10" cy="10" r="7.5" strokeDasharray={passed ? undefined : "3 3.7"} />

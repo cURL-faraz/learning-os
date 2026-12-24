@@ -1,12 +1,14 @@
 import { eq, sql } from "drizzle-orm";
 import { beforeAll, beforeEach, expect, test } from "vitest";
+import type { Results } from "@/attempts";
 import type { Lesson, Part } from "@/content";
-import { getDb, learner, lessonProgress, openedSolution, questionAnswer, skippedExercise } from "@/db";
+import { exerciseAttempt, getDb, learner, lessonProgress, openedSolution, questionAnswer, skippedExercise } from "@/db";
 import { planSession } from "@/planner";
 import { stubEnv } from "../../tests/support/env";
 import {
   chooseDepth,
   chooseTime,
+  getAttempts,
   getChoices,
   getLessonProgress,
   getProgress,
@@ -465,6 +467,58 @@ test("a stored answer is judged again by the question as it is now", async () =>
   ]);
   const { questions } = await getLessonProgress(me, now);
   expect([...questions].map(([id, { answer }]) => [id, answer?.result])).toEqual([["one", "not-yet"], ["many", "got-it"], ["why", "partly"]]);
+});
+
+const results = (message: string): Results => ({
+  ending: "finished",
+  tests: [{ name: "t", result: { passed: false, message, line: null } }],
+  lastStarted: 0,
+  problem: null,
+});
+
+test("attempts come back newest first, with their code and results", async () => {
+  const hard = lesson(["a"], [exercise("x"), exercise("y")]);
+  // One from before code was saved.
+  await recordAttempt(me, hard, "x", { passed: false, durationMs: 1 });
+  await recordAttempt(me, hard, "x", { passed: false, durationMs: 1, code: "a = 1", results: results("no") });
+  await recordAttempt(me, hard, "y", { passed: true, durationMs: 1, code: "other" });
+  const { attempts, hasMore } = await getAttempts(me, hard, "x");
+  expect(hasMore).toBe(false);
+  expect(attempts).toMatchObject([
+    { passed: false, code: "a = 1", results: results("no") },
+    { passed: false, code: null, results: null },
+  ]);
+  expect(attempts[0]?.attemptedAt).toBeInstanceOf(Date);
+  expect(await getAttempts("somebody-else", hard, "x")).toEqual({ attempts: [], hasMore: false });
+  await expect(getAttempts(me, hard, "gone")).rejects.toThrow('no exercise "gone"');
+});
+
+test("stored results that cannot be read are told apart from none", async () => {
+  const hard = lesson(["a"], [exercise("x")]);
+  await (await getDb()).insert(exerciseAttempt).values({ learnerId: me, lessonId: "l", exerciseId: "x", passed: true, durationMs: 1, code: "a", results: { from: "another version" } });
+  expect((await getAttempts(me, hard, "x")).attempts).toMatchObject([{ passed: true, code: "a", results: "unreadable" }]);
+});
+
+test("an attempt that is sent twice is saved once", async () => {
+  const hard = lesson(["a"], [exercise("x")]);
+  const attempt = { id: crypto.randomUUID(), passed: true, durationMs: 1, code: "a" };
+  await recordAttempt(me, hard, "x", attempt);
+  expect((await recordAttempt(me, hard, "x", attempt)).exercises.get("x")?.state).toBe("passed");
+  expect((await getAttempts(me, hard, "x")).attempts).toHaveLength(1);
+});
+
+test("code and messages with characters that the database refuses are saved", async () => {
+  const hard = lesson(["a"], [exercise("x")]);
+  await recordAttempt(me, hard, "x", { passed: false, durationMs: 1, code: "a = '\0'", results: results("got \0 and \ud800") });
+  expect((await getAttempts(me, hard, "x")).attempts).toMatchObject([{ code: "a = '\uFFFD'", results: results("got \uFFFD and \uFFFD") }]);
+});
+
+test("only the latest attempts are given, and that there are more", async () => {
+  const hard = lesson(["a"], [exercise("x")]);
+  const row = (minute: number) => ({ learnerId: me, lessonId: "l", exerciseId: "x", passed: false, durationMs: 1, code: String(minute), attemptedAt: new Date(2030, 0, 1, 0, minute) });
+  await (await getDb()).insert(exerciseAttempt).values(Array.from({ length: 51 }, (_, minute) => row(minute)));
+  const { attempts, hasMore } = await getAttempts(me, hard, "x");
+  expect([attempts.length, attempts[0]?.code, attempts.at(-1)?.code, hasMore]).toEqual([50, "50", "1", true]);
 });
 
 test("what is not in the lesson is refused and leaves no trace", async () => {

@@ -3,9 +3,10 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireLearner } from "@/auth";
+import { codeSchema, resultsSchema, type AttemptList } from "@/attempts";
 import { getLesson, type Lesson, type Question } from "@/content";
 import { meanings, passStopMark, saveMarks as saveMarksOf } from "@/marks";
-import { LessonChangedError, recordAnswer, recordAttempt, recordSkip, recordSolutionOpened, recordStep, type LessonProgress } from "@/progress";
+import { getAttempts, LessonChangedError, recordAnswer, recordAttempt, recordSkip, recordSolutionOpened, recordStep, type LessonProgress } from "@/progress";
 import { feedbackOn, standingOf, type Feedback } from "./lesson-view";
 import type { Standing } from "./standing";
 
@@ -93,12 +94,25 @@ const exerciseSchema = z.object({ lessonId: id, exerciseId: id, isVisit });
 const attemptSchema = exerciseSchema.extend({
   passed: z.boolean(),
   durationMs: z.number().min(0).max(3_600_000),
+  // A page from before these were saved, still open, sends none of them.
+  id: z.uuid().optional(),
+  code: z.nullish(codeSchema),
+  results: z.nullish(resultsSchema),
 });
 
 export async function saveAttempt(attempt: z.input<typeof attemptSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
-  const { lessonId, exerciseId, passed, durationMs, isVisit } = attemptSchema.parse(attempt);
-  return standingAfter(lessonId, (lesson) => recordAttempt(learner.id, lesson, exerciseId, { passed, durationMs }, { isVisit }));
+  const { lessonId, exerciseId, isVisit, ...run } = attemptSchema.parse(attempt);
+  return standingAfter(lessonId, (lesson) => recordAttempt(learner.id, lesson, exerciseId, run, { isVisit }));
+}
+
+const attemptsSchema = z.object({ lessonId: id, exerciseId: id });
+
+/** The learner's latest attempts, from every device. */
+export async function showAttempts(asked: z.input<typeof attemptsSchema>): Promise<AttemptList | null> {
+  const learner = await requireLearner();
+  const { lessonId, exerciseId } = attemptsSchema.parse(asked);
+  return nullIfChanged(async () => getAttempts(learner.id, await openLesson(lessonId), exerciseId));
 }
 
 export async function saveSolutionOpened(opened: z.input<typeof exerciseSchema>): Promise<Standing | null> {

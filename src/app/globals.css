@@ -47,12 +47,16 @@
   /* The bar with Next stays at the bottom of a lesson. What gets the focus stops above it. */
   :root:has([data-bar]) {
     scroll-padding-bottom: 6rem;
+    /* How high it is, for what stops right above it. */
+    --bar: 4.5625rem;
   }
   :root:has([data-bar] [role="status"] > *) {
     scroll-padding-bottom: 12rem;
+    --bar: 9.125rem;
   }
   :root:has([data-bar] [role="status"] > * + *) {
     scroll-padding-bottom: 16rem;
+    --bar: 12.875rem;
   }
   /* The bar's own buttons always show, so the page need not move for them. */
   [data-bar] * {

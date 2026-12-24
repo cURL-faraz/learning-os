@@ -7,7 +7,7 @@ import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
 import { count } from "@/words";
-import { saveAttempt, saveSkip, saveSolutionOpened } from "./actions";
+import { saveAttempt, saveSkip, saveSolutionOpened, showAttempts } from "./actions";
 import { LessonEnd } from "./lesson-end";
 import type { LessonView, PartView } from "./lesson-view";
 import { MarkList, MarkListButton, MarkMap } from "./marks/mark-map";
@@ -19,6 +19,7 @@ import { openQuestion, QuestionCard, type QuestionState } from "./question-card"
 import { isPageOutdated, type Standing } from "./standing";
 import { StepContent } from "./step-content";
 import { StepRail } from "./step-rail";
+import { Theory } from "./theory";
 import { usePlace } from "./use-place";
 import { useVisual } from "./use-visual";
 
@@ -32,7 +33,7 @@ interface Props {
 }
 
 /** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map; a board's stages move with the lesson. */
-const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [data-scrolls], pre";
+const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [role=tabpanel], [data-scrolls], pre";
 const quiet =
   "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
 
@@ -151,6 +152,12 @@ export function LessonPlayer(props: Props) {
               if (attempt.passed) setDoneHere((all) => ({ ...all, [exercise.id]: "passed" }));
               place.saveWork(() => saveAttempt({ lessonId, exerciseId: exercise.id, isVisit, ...attempt }));
             }}
+            loadAttempts={async () => {
+              const list = await showAttempts({ lessonId, exerciseId: exercise.id });
+              if (!list) place.noteChange();
+              return list;
+            }}
+            theory={<Theory steps={steps.slice(0, step)} onPick={goTo} />}
             onSolutionOpened={() => { place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id, isVisit })); }}
             onSkip={() => {
               setDoneHere((all) => ({ ...all, [exercise.id]: "skipped" }));

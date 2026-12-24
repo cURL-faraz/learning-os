@@ -1,1 +1,1 @@
-export { ExercisePanel, type Attempt } from "./exercise-panel";
+export { ExercisePanel } from "./exercise-panel";
