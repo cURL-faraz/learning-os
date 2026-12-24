@@ -26,6 +26,7 @@ export { ContentError, ContentSourceError, type Problem } from "./problems";
 
 // Markdown that did not come from the vault.
 export { readForeignMarkdown, type ForeignMarkdown } from "./foreign-markdown";
+export { codeBlock, escapeMarkdown, quoteBlock, rewriteMarkdown } from "./write-markdown";
 
 // The shape of content. Quizzes and scenes share these schemas.
 export {
