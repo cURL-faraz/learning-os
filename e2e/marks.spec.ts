@@ -46,12 +46,14 @@ async function select(page: Page, first: string, last = first, isBackward = fals
 
 /** Presses the first line of a highlight, which may have two. */
 async function pressMark(page: Page, words = "", clickCount = 1) {
-  const { x, y } = await page.locator("mark", { hasText: words }).first().evaluate((piece) => {
+  const { x, y } = await placeOfMark(page, words);
+  await page.mouse.click(x, y, { clickCount });
+}
+const placeOfMark = (page: Page, words: string) =>
+   page.locator("mark", { hasText: words }).first().evaluate((piece) => {
     const { x = 0, y = 0, width = 0, height = 0 } = piece.getClientRects()[0] ?? {};
     return { x: x + width / 2, y: y + height / 2 };
   });
-  await page.mouse.click(x, y, { clickCount });
-}
 
 /** Every place on the page that a mark could move, once nothing slides any more. */
 const layout = (page: Page) =>
@@ -386,3 +388,36 @@ for (const [size, viewport] of Object.entries({ phone, wide })) {
     }
   });
 }
+
+test.describe("on a touch screen", () => {
+  test.use({ viewport: phone, hasTouch: true, isMobile: true });
+
+  test("the system's own selection menu keeps its place, and a tap marks the text", async ({ page }) => {
+    await open(page);
+    await page.evaluate(() => {
+      window.addEventListener("contextmenu", (event) => { document.body.dataset["ownMenu"] = event.defaultPrevented ? "stopped" : "free"; });
+    });
+    for (const words of ["Every line looks new", "tell it to a friend."]) {
+      await select(page, words);
+      await expect(menu(page)).toBeVisible();
+      const { text, selected, own } = await page.evaluate(() => {
+        const selection = window.getSelection();
+        const box = ({ top, bottom }: DOMRect) => ({ top, bottom });
+        const ours = document.querySelector("[popover]");
+        if (!selection || !ours) throw new Error("There is no selection or no menu.");
+        selection.anchorNode?.parentElement?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        return { text: selection.toString(), selected: box(selection.getRangeAt(0).getBoundingClientRect()), own: box(ours.getBoundingClientRect()) };
+      });
+      // The selection stays, so the system's menu does too, with room for it above or below.
+      expect(text).toBe(words);
+      expect(Math.max(own.top - selected.bottom, selected.top - own.bottom)).toBeGreaterThan(0);
+      expect(await page.locator("body").getAttribute("data-own-menu")).toBe("free");
+      await menu(page).getByRole("button", { name: "Example" }).tap();
+      await expect(menu(page)).toHaveCount(0);
+    }
+    expect(await looks(page)).toEqual(["example: Every line looks new", "example: tell it to a friend."]);
+    const { x, y } = await placeOfMark(page, "tell it to a friend.");
+    await page.touchscreen.tap(x, y);
+    await expect(menu(page).getByRole("button", { name: "Remove" })).toBeVisible();
+  });
+});

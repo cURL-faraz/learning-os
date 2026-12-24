@@ -196,6 +196,26 @@ function reveal(mark: Mark) {
   if (!element) return;
   const fold = element.closest("details");
   if (fold) fold.open = true;
-  element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
   element.focus({ preventScroll: true });
+  holdInView(element);
+}
+
+/** How long a scene above may take to load and push the text down. */
+const settlingTime = 5000;
+const ownMoves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+/** Keeps it in the middle of the screen while the page still grows, until the learner does anything. */
+function holdInView(element: HTMLElement) {
+  const show = () => { element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); };
+  show();
+  // It also runs once by itself in the next frame, after the router has scrolled a new page to its top.
+  const sizes = new ResizeObserver(show);
+  sizes.observe(document.body);
+  const letGo = () => {
+    sizes.disconnect();
+    window.clearTimeout(timer);
+    for (const move of ownMoves) window.removeEventListener(move, letGo);
+  };
+  const timer = window.setTimeout(letGo, settlingTime);
+  for (const move of ownMoves) window.addEventListener(move, letGo, { passive: true });
 }

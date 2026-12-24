@@ -30,7 +30,9 @@ function Paragraph({ block, marks }: { block: Block; marks: Marks }) {
     if (mark?.place) marks.openMenu({ range: mark.place, mark, rect: () => piece.getBoundingClientRect(), opener: piece, isByKeyboard });
   };
   const onClick = ({ target, detail }: MouseEvent) => {
-    if (!(target instanceof Element) || target.closest("a") || window.getSelection()?.isCollapsed === false) return;
+    // The second press of a double click selects a word. That has a menu of its own.
+    if (detail > 1) marks.closeMenu();
+    if (detail > 1 || !(target instanceof Element) || target.closest("a") || window.getSelection()?.isCollapsed === false) return;
     const piece = target.closest("mark");
     if (piece) openHighlight(piece, detail === 0);
   };
