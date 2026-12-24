@@ -38,7 +38,7 @@ const stepSchema = z.object({
   /** What `note` defines. */
   name: z.nullable(short),
   /** What a function gives back or hands out, or the error. */
-  value: z.nullable(short),
+  value: z.nullable(z.string().check(z.overwrite((value) => value.slice(0, 700)))),
   /** The names of what the call gives, at its start. */
   given: list(short),
   /** The names that got the value they already had. */
@@ -158,7 +158,7 @@ function say(step: TraceStep): string {
   const error = /[.!?…]$/.test(value) ? value : `${value}.`;
   switch (step.what) {
     case "start": {
-      const given = step.variables.filter(({ name }) => step.given.includes(name));
+      const given = step.variables.filter(({ name, isOutside }) => !isOutside && step.given.includes(name));
       if (!given.length) return `${who} starts.`;
       return given.length > 2
         ? `${who} starts with ${step.given.length} values.`
@@ -200,7 +200,11 @@ function sayLine({ variables, gone, kept, note, name, printed }: TraceStep): str
     printed ? sayPrinted(printed) : "",
   ].filter((sentence) => sentence !== "");
   if (said.length) return said.slice(0, 2).join(" ");
-  const still = variables.filter((each) => kept.includes(each.name));
+  // The function's own one, if there is one outside with the same name.
+  const still = kept.flatMap((each) => {
+    const same = variables.filter((variable) => variable.name === each && !variable.isInner);
+    return same.find(({ isOutside }) => !isOutside) ?? same[0] ?? [];
+  });
   if (still.length && still.length < 3) return `${and(still.map((each) => `${each.name} is still ${cut(each.value)}`))}.`;
   if (note) return notes[note];
   if (gone.length) return `${and(gone.slice(0, 4))} ${gone.length > 1 ? "are" : "is"} gone.`;
@@ -209,8 +213,12 @@ function sayLine({ variables, gone, kept, note, name, printed }: TraceStep): str
 
 function sayChanges(variables: readonly Variable[]): string {
   const changes = variables.filter(({ change }) => change !== null);
-  if (changes.length > 2) return `${and([...changes.slice(0, 3).map(variableName), ...(changes.length > 3 ? [`${changes.length - 3} more`] : [])])} changed.`;
-  return changes.length ? `${and(changes.map((each) => (each.change === "inside" ? `${variableName(each)} changed in a part that is not shown` : `${variableName(each)} is now ${cut(each.value)}`)))}.` : "";
+  const nameOf = (changed: Variable) =>
+    changed.isOutside && variables.some(({ name, isOutside }) => !isOutside && name === changed.name)
+      ? `${changed.name} outside the function`
+      : variableName(changed);
+  if (changes.length > 2) return `${and([...changes.slice(0, 3).map(nameOf), ...(changes.length > 3 ? [`${changes.length - 3} more`] : [])])} changed.`;
+  return changes.length ? `${and(changes.map((each) => (each.change === "inside" ? `${nameOf(each)} changed in a part that is not shown` : `${nameOf(each)} is now ${cut(each.value)}`)))}.` : "";
 }
 
 function sayPrinted(printed: string): string {
@@ -219,7 +227,7 @@ function sayPrinted(printed: string): string {
   return `It prints “${cut(first)}”${more.length ? " and more" : ""}.`;
 }
 
-/** What a function gave back or the error's message, if the sentence had no room for all of it. */
-export function wholeValue({ what, note, value }: TraceStep): string | null {
+/** More of what a function gave back or of the error's message, if the sentence had no room for all of it. */
+export function longerValue({ what, note, value }: TraceStep): string | null {
   return value !== null && value.length > VALUE_LIMIT && what !== "leaves" && !(what === "error" && note === "sentence") ? value : null;
 }

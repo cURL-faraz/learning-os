@@ -444,6 +444,29 @@ def f():
         left += 1; right -= 1
     return True
 `, "is_palindrome('Otto!'); is_palindrome('ab')"],
+  "the same names outside and inside": [`
+n = 10
+xs = [9]
+total = 1
+def add(xs, n):
+    global total
+    n = n
+    total = total
+    for x in xs:
+        total += x
+        n -= 1
+    other()
+    return n
+def other():
+    global n
+    n += 1
+    xs.append(n)
+def f():
+    n = add([1, 2], 3)
+    xs = n
+    del n
+    return xs
+`.trimStart(), "f()"],
   "nested comprehensions": [`def f(n):
     grid = [[each * each2 for each in range(n)] for each2 in range(n)]
     flat = [each for eachrow in grid for each in eachrow if each]

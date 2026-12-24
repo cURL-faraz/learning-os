@@ -4,7 +4,7 @@ import type { Call } from "./calls";
 import { CodeLines } from "./code-lines";
 import { QuietButton } from "./quiet-button";
 import type { Loading, RecordedTrace, Runner } from "./runner";
-import { functionName, sayStep, variableName, wholeValue, type TraceStep, type Variable } from "./trace";
+import { functionName, longerValue, sayStep, variableName, type TraceStep, type Variable } from "./trace";
 
 interface Props {
   /** "the solution" or "your code". */
@@ -228,12 +228,12 @@ function CutNote({ trace: { steps, isCut, ending }, timeLimitMs }: { trace: Reco
 function State({ step, printed }: { step: TraceStep; printed: string }) {
   const own = step.variables.filter(({ isOutside }) => !isOutside);
   const outside = step.variables.filter(({ isOutside }) => isOutside);
-  const whole = wholeValue(step);
+  const longer = longerValue(step);
   return (
     <div className="grid grid-cols-1 gap-4 pb-1">
-      {whole !== null && (
-        <Group title={["return", "yield", "spent"].includes(step.what) ? "The whole value" : "The whole message"}>
-          <p className="font-mono text-sm wrap-anywhere whitespace-pre-wrap">{whole}</p>
+      {longer !== null && (
+        <Group title={["return", "yield", "spent"].includes(step.what) ? "More of the value" : "More of the message"}>
+          <p className="font-mono text-sm wrap-anywhere whitespace-pre-wrap">{longer}</p>
         </Group>
       )}
       <Group title="Variables">

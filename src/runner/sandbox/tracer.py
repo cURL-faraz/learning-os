@@ -41,16 +41,17 @@ ITEMS_LIMIT = 20
 DEPTH_LIMIT = 6
 PARTS_LIMIT = 300
 # How much is compared to know whether a value changed, and for how many seconds in all with this limit.
-COMPARED_LIMIT = 20_000
-COMPARED_PARTS_LIMIT = 4_000
+COMPARED_WORK = 100_000
 COMPARED_SECONDS = 2.0
 
-PLAIN = {
+# By id, because comparing a class with another can run code of the learner.
+PLAIN = {id(kind) for kind in (
     float, complex, type(None), type(...), type(NotImplemented), range, decimal.Decimal, fractions.Fraction,
     datetime.date, datetime.datetime, datetime.time, datetime.timedelta, pathlib.PosixPath, pathlib.PurePosixPath, uuid.UUID,
-}
+)}
+ATOMS = {id(kind) for kind in (int, float, complex, bool, type(None), str, bytes)}
 SEQUENCES = {list: "[]", tuple: "()", set: "{}", frozenset: "{}", collections.deque: "[]"}
-VIEWS = (type({}.keys()), type({}.values()), type({}.items()))
+VIEWS = {id(kind) for kind in (type({}.keys()), type({}.values()), type({}.items()))}
 FUNCTIONS = (types.FunctionType, types.BuiltinFunctionType, types.MethodType)
 WAITING = {types.GeneratorType: "generator", types.CoroutineType: "coroutine", types.AsyncGeneratorType: "generator"}
 name_of_type = type.__dict__["__name__"].__get__
@@ -80,70 +81,88 @@ class Digest:
     def __init__(self, value):
         # Without this, nothing may be said about what is not in the text.
         self.is_sure = True
-        self.parts = COMPARED_PARTS_LIMIT
-        self.inside = {}
         started = time.monotonic()
         is_slow = Digest.seconds > COMPARED_SECONDS
-        self.length = COMPARED_LIMIT // 100 if is_slow else COMPARED_LIMIT
-        tokens = []
+        self.work = COMPARED_WORK // 100 if is_slow else COMPARED_WORK
+        # What is inside a value more than once is looked at once.
+        self.known = {}
         try:
-            self.add(value, tokens)
+            self.mark = self.of(value)
         except Exception:
             self.is_sure = False
-        self.mark = hash(tuple(tokens))
+        if not self.is_sure:
+            self.mark = None
         Digest.seconds += time.monotonic() - started
 
-    def add(self, value, tokens):
-        self.parts -= 1
+    def spend(self, work):
+        """Before the work is done, so that no value can take long."""
+        self.work -= work
+        if self.work < 0:
+            raise OverflowError
+
+    def of(self, value):
+        self.spend(20)
         kind = type(value)
-        if self.parts < 0:
-            self.is_sure = False
-            return
-        base = next((b for b in (dict, *SEQUENCES) if issubclass(kind, b)), None)
-        if base and base.__len__(value) > self.length:
-            self.is_sure = False
-            return
-        try:
-            # Fast, exact, and only for values that are Python's own through and through.
-            tokens.append(hash(marshal.dumps(value, 2)))
-            return
-        except ValueError:
-            pass
-        if id(value) in self.inside:
-            tokens.append(("again", self.inside[id(value)]))
-            return
-        self.inside[id(value)] = len(self.inside)
-        tokens.append(name_of_type(kind))
-        if base is dict:
-            for key, item in dict.items(value):
-                self.add(key, tokens)
-                self.add(item, tokens)
-        elif base:
-            for item in base.__iter__(value):
-                self.add(item, tokens)
+        if id(kind) in ATOMS:
+            if kind is str or kind is bytes:
+                # Python keeps the hash of a text, so this is fast the next time.
+                return hash((name_of_type(kind), len(value), hash(value)))
+            self.spend(sys.getsizeof(value) // 8)
+            return hash(marshal.dumps(value, 2))
+        if id(value) not in self.known:
+            # If it comes again before it is done, it holds itself.
+            self.known[id(value)] = len(self.known)
+            self.known[id(value)] = hash((name_of_type(kind), *self.inside(value, kind)))
+        return self.known[id(value)]
+
+    def inside(self, value, kind):
+        marks = []
+        base = base_of(kind)
+        if base:
+            self.spend(base.__len__(value))
+            items = [*dict.keys(value), *dict.values(value)] if base is dict else list(base.__iter__(value))
+            is_set = base is set or base is frozenset
+            marks += [len(items), self.of_all(items, is_set)]
         elif issubclass(kind, int):
-            tokens.append(int.__hash__(value))
+            self.spend(int.bit_length(value) // 64)
+            marks.append((int.bit_length(value), int.__hash__(value)))
         elif issubclass(kind, str):
-            tokens.append(str.__hash__(value))
-        elif kind in PLAIN:
-            tokens.append(repr(value))
+            marks.append((str.__len__(value), str.__hash__(value)))
+        elif kind is bytearray:
+            self.spend(len(value) // 8)
+            marks.append(hash(bytes(value)))
+        elif id(kind) in PLAIN:
+            marks.append(repr(value))
         elif issubclass(kind, io.StringIO):
-            tokens.append(text_of(value))
+            marks.append(text_of(value))
         elif issubclass(kind, BaseException):
-            self.add(BaseException.args.__get__(value), tokens)
+            marks.append(self.of(BaseException.args.__get__(value)))
         elif issubclass(kind, type):
-            tokens.append(id(value))
-            return
+            return [id(value)]
         elif not is_own(kind):
             self.is_sure = False
-            return
         if is_own(kind):
-            self.add(fields_of(value), tokens)
-        tokens.append("end")
+            marks.append(self.of(fields_of(value)))
+        return marks
+
+    def of_all(self, items, is_set):
+        if {*map(id, map(type, items))} <= ATOMS:
+            size = sum(map(sys.getsizeof, items)) // 64
+            if size < self.work:
+                self.spend(size)
+                return hash(marshal.dumps(frozenset(items) if is_set else items, 2))
+        marks = [self.of(item) for item in items]
+        return hash(tuple(sorted(marks) if is_set else marks))
+
+
+def base_of(kind):
+    """Which of Python's own collections it is, or is made from."""
+    return next((base for base in (dict, *SEQUENCES) if issubclass(kind, base)), None)
 
 
 def is_own(kind):
-    return vars_of_class(kind).get("__module__") == "__main__"
+    module = vars_of_class(kind).get("__module__")
+    return type(module) is str and module == "__main__"
 
 
 def text_of(value):
@@ -158,6 +177,8 @@ class Shown:
 
     def __init__(self, value):
         self.parts = PARTS_LIMIT
+        # How far it may walk to the last items.
+        self.steps = 20_000
         self.inside = set()
         try:
             text = self.show(value, 0)
@@ -176,12 +197,13 @@ class Shown:
     def show(self, value, depth):
         self.parts -= 1
         kind = type(value)
-        if kind in PLAIN:
+        if id(kind) in PLAIN:
             return repr(value)
         if kind is bool:
             return "True" if value else "False"
         if issubclass(kind, enum.Enum):
-            return f"{name_of_type(kind)}.{fields_of(value).get('_name_')}"
+            name = fields_of(value).get("_name_")
+            return f"{name_of_type(kind)}.{name if type(name) is str else '…'}"
         if issubclass(kind, int):
             if int.bit_length(value) > 2_000:
                 return f"<a number with about {int(int.bit_length(value) * 0.30103) + 1} digits>"
@@ -194,9 +216,10 @@ class Shown:
             return f"<function {function_name(value)}>"
         if issubclass(kind, type):
             return f"<class {name_of_type(value)}>"
-        if kind in WAITING:
+        waiting = next((name for waits, name in WAITING.items() if kind is waits), None)
+        if waiting:
             code = getattr(value, "gi_code", None) or getattr(value, "cr_code", None) or getattr(value, "ag_code", None)
-            return f"<{WAITING[kind]} {code.co_name.strip('<>')}>" if code.co_name != "<genexpr>" else "<generator>"
+            return f"<{waiting} {code.co_name.strip('<>')}>" if code.co_name != "<genexpr>" else "<generator>"
         if id(value) in self.inside or depth >= DEPTH_LIMIT or self.parts <= 0:
             return "…"
         self.inside.add(id(value))
@@ -217,9 +240,9 @@ class Shown:
         name = name_of_type(kind)
         if issubclass(kind, dict):
             return self.show_dict(value, "" if kind is dict else name, depth)
-        base = next((base for base in SEQUENCES if issubclass(kind, base)), None)
+        base = base_of(kind)
         if base:
-            if base is tuple and (names := vars_of_class(kind).get("_fields")):
+            if base is tuple and type(names := vars_of_class(kind).get("_fields")) is tuple:
                 return self.show_fields(name, dict(zip(names, tuple.__iter__(value))), depth)
             count = base.__len__(value)
             if not count and base in (set, frozenset):
@@ -227,8 +250,8 @@ class Shown:
             opened, closed = SEQUENCES[base]
             inner = ", ".join(self.some(base.__iter__(value), count, lambda item: self.show(item, depth + 1)))
             text = f"{opened}{inner}{',' if base is tuple and count == 1 else ''}{closed}"
-            return text if kind in (list, tuple, set) else f"{name}({text})"
-        if kind in VIEWS:
+            return text if kind is list or kind is tuple or kind is set else f"{name}({text})"
+        if id(kind) in VIEWS:
             return f"{name}([{', '.join(self.some(iter(value), len(value), lambda item: self.show(item, depth + 1)))}])"
         if issubclass(kind, BaseException):
             args = BaseException.args.__get__(value)
@@ -255,8 +278,9 @@ class Shown:
         """The first items and the last three, with how many are between them."""
         if count <= ITEMS_LIMIT:
             return [show(item) if self.parts > 0 else "…" for item in items]
-        # The last ones need a walk past the rest, which is fast enough up to here.
-        last_count = 3 if count <= COMPARED_LIMIT else 0
+        # The last ones need a walk past the rest.
+        last_count = 3 if count <= self.steps else 0
+        self.steps -= count if last_count else 0
         first = list(itertools.islice(items, ITEMS_LIMIT - last_count))
         left_out = count - len(first) - last_count
         last = list(itertools.islice(items, left_out, None)) if last_count else []
@@ -341,7 +365,7 @@ def read_parts(tree):
         for node in list(nodes):
             add(node, parent, where)
             is_text = isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and not may_have_docstring
-            if is_text or isinstance(node, (ast.Pass, ast.Break, ast.Continue)):
+            if is_text or isinstance(node, (ast.Pass, ast.Break, ast.Continue)) or isinstance(node, ast.AnnAssign) and not node.value:
                 # Reading a name that is always there does nothing, but Python has to do it.
                 seen = ast.copy_location(ast.Expr(ast.copy_location(ast.Name("__name__", ast.Load()), node)), node)
                 nodes.insert(nodes.index(node), seen)
@@ -407,8 +431,11 @@ class Running:
         self.at = 0
         # It handed out a value in this part and was told so.
         self.has_waited = False
-        # Python closes a generator that nobody needs any more. That is a step only if code runs then.
+        # Python closes a generator that nobody needs any more. That is a step only if code runs then:
+        # where it waited, and later how it was when another part started.
         self.is_closing = False
+        self.closed_in = None
+        self.closing = None
         # The last step here was about an error.
         self.told_error = False
         # The error came back from a call, and it is not known yet whether this function handles it.
@@ -574,16 +601,19 @@ class Recorder:
     def on_throw(self, frame, now, at, error):
         now.is_closing = type(error) is GeneratorExit
         if now.is_closing:
-            now.part = None
+            now.closed_in, now.part = now.part, None
 
     def on_instruction(self, frame, now, at, _):
         part = now.code.part_at[at]
         if part is now.part and at > now.at:
             now.at = at
             return
-        if now.is_closing and not now.code.is_small:
+        if now.is_closing:
+            if part is now.closed_in:
+                return  # It only passes the error on.
             now.is_closing = False
-            self.add(now, "close", variables=self.look(frame, now), part=part)
+            if not now.code.is_small:
+                now.closing = part, self.look(frame, now)
         if now.part:
             # Back inside the same part: one round of a comprehension, unless the whole part starts again.
             is_round = part is now.part and at > now.started_at
@@ -619,7 +649,7 @@ class Recorder:
 
     def on_unwind(self, frame, now, at, error):
         try:
-            if type(error) in (Cut, GeneratorExit):
+            if type(error) is Cut or type(error) is GeneratorExit:
                 return
             if now.arrived and (self.passed <= 3 or len(self.stack) == 1):
                 self.tell_arrival(frame, now)
@@ -634,7 +664,7 @@ class Recorder:
             del self.running[frame]
 
     def on_raise(self, frame, now, at, error):
-        if type(error) is Cut or type(error) is GeneratorExit and now.is_closing:
+        if type(error) is Cut or type(error) is GeneratorExit and (now.is_closing or now.closing):
             return
         is_loop = now.part and now.part.kind == "AsyncFor"
         if type(error) is StopAsyncIteration and is_loop:
@@ -735,7 +765,9 @@ class Recorder:
         if hidden:
             kept = {id(v) for v in sorted(variables, key=lambda v: v["change"] is None)[:VARIABLE_LIMIT]}
             variables = [v for v in variables if id(v) in kept]
-        return variables, [cut_name(n) for n in (found[1] + outside[1])[:VARIABLE_LIMIT]], hidden
+        gone = [f"{n} inside the function" if n in self.outside else n for n in found[1]]
+        gone += [f"{n} outside the function" if n in own else n for n in outside[1]]
+        return variables, [cut_name(n) for n in gone[:VARIABLE_LIMIT]], hidden
 
     def names_around(self, frame):
         """The learner's own names outside functions, and what is kept on their classes and functions."""
@@ -749,7 +781,7 @@ class Recorder:
                     on_class = vars_of_class(value).items()
                     around |= {f"{name}.{k}": v for k, v in on_class if type(k) is str and not k.startswith("__") and is_plain_member(v)}
             elif kind is types.FunctionType:
-                if value.__module__ == "__main__":
+                if type(value.__module__) is str and value.__module__ == "__main__":
                     around |= {f"{name}.{k}": v for k, v in value.__dict__.items() if type(k) is str and not k.startswith("__")}
             elif not issubclass(kind, FUNCTIONS):
                 around[name] = value
@@ -780,6 +812,11 @@ class Recorder:
         if self.is_skipping:
             self.skipped += 1
             return
+        if now.closing:
+            (closing_part, before), now.closing = now.closing, None
+            printed, self.printed, unprinted, self.unprinted = self.printed, "", self.unprinted, 0
+            self.add(now, "close", before, part=closing_part)
+            self.printed, self.unprinted = printed, unprinted
         part = part or now.part
         found, gone, hidden = variables
         if part:
@@ -879,7 +916,7 @@ def describe_error(error):
     message = f"{name_of_type(kind)}: {text}" if text else name_of_type(kind)
     if plain := in_plain_words(error, message):
         return plain, True
-    return shorten(message, VALUE_LIMIT), False
+    return shorten(message, MESSAGE_LIMIT), False
 
 
 def note_on(part, next_part):
@@ -903,6 +940,12 @@ def note_on(part, next_part):
     }.get(kind, (None, None))[0 if part.has_inside(next_part) else 1]
 
 
+def names_made_by(source):
+    nodes = list(ast.walk(ast.parse(source)))
+    stored = {n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+    return stored | {n.name for n in nodes if isinstance(n, (ast.FunctionDef, ast.ClassDef, ast.ExceptHandler)) and n.name}
+
+
 def trace(code, call, send_line):
     """Records what the learner's code does during `call`, which is one test or one line of code."""
     send = sender(send_line)
@@ -912,6 +955,7 @@ def trace(code, call, send_line):
     register(TEST, call)
     recorder = None
     error = None
+    Digest.seconds = 0.0
     try:
         # As the learner wrote it, so that a mistake is told like everywhere else.
         compile(code, CODE, "exec")
@@ -922,7 +966,7 @@ def trace(code, call, send_line):
         exec(recorder.module, learner)
         recorder.flush()
         # The names that only the test makes are not the learner's.
-        recorder.hidden_names = set(test.co_names) - set(learner)
+        recorder.hidden_names = names_made_by(call) - set(learner)
         recorder.is_setup = False
         recorder.steps = recorder.events = recorder.skipped = recorder.unprinted = 0
         recorder.has_skipped = False

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { loadPyodide, type PyodideAPI } from "pyodide";
 import { beforeAll, expect, test } from "vitest";
-import { collectTrace, sayStep, wholeValue, type Trace, type TraceStep } from "./trace";
+import { collectTrace, sayStep, longerValue, type Trace, type TraceStep } from "./trace";
 
 // The real tracer of the sandbox, in the real Python. Stopping a run needs a browser: e2e/step-through.spec.ts.
 
@@ -442,11 +442,11 @@ test("a case whose condition fails does not fit", () => {
 test("messages, long values and printed text are whole or say what is missing", () => {
   const advice = record("def f():\n    input('?')\n", "f()").steps.at(-1);
   expect(advice && sayStep(advice)).toMatch(/Put th…$/);
-  expect(advice && wholeValue(advice)).toBe("RuntimeError: input() does not work here. Put the value in your code instead.");
+  expect(advice && longerValue(advice)).toBe("RuntimeError: input() does not work here. Put the value in your code instead.");
   expect(story(record("def f():\n    exit()\n", "f()")).at(-1)).toBe("2 Your code called exit(), which ends the program. Remove that call.");
   const { steps } = record("def f():\n    print('x' * 1500)\n    print('y')\n    return 'ab' * 40\n", "f()");
   expect(steps.map(({ printed }) => printed).join("")).toBe(`${"x".repeat(1000)}\n… (501 more characters are not shown) …\ny\n`);
-  expect(steps.slice(-1).map(wholeValue)).toEqual([`'${"ab".repeat(40)}'`]);
+  expect(steps.slice(-1).map(longerValue)).toEqual([`'${"ab".repeat(40)}'`]);
   expect(valueOf(record("def f():\n    s = '👩‍👩‍👧 a\\u200db'\n", "f()").steps.at(-1), "s")).toBe("'👩‍👩‍👧 a\\u200db'");
 });
 
@@ -456,4 +456,69 @@ test("a comprehension's own name does not pass for the function's", () => {
     "2 x is now 5.", "3 x inside the brackets is now 0.", "3 x inside the brackets is now 1.", "3 y is now [0, 1].",
     "4 z is now 0.", "4 z is now 1.", "4 This line ran. Nothing shown here changed.", "5 f gives back 5.",
   ]);
+});
+
+test("a name outside the function is not mixed up with the same name inside", () => {
+  const code = "n = 10\ntokens = ['z']\nx = 1\ndef f(n):\n    n = n\n    return n\ndef merge(tokens, pair):\n    global x\n    x = x\n    n = 0\n    grow()\n    del n\ndef grow():\n    global n\n    n += 1\n";
+  expect(story(record(code, "f(3); merge(['a'], 'b')"))).toEqual([
+    "4 f starts with n = 3.", "5 n is still 3.", "6 f gives back 3.",
+    "7 merge starts with tokens = ['a'] and pair = 'b'.", "9 x is still 1.", "10 n is now 0.",
+    "13 grow starts.", "15 n is now 11.", "15 grow is finished and gives back None.",
+    "11 This line ran. Nothing shown here changed.", "12 n inside the function is gone.", "12 merge is finished and gives back None.",
+  ]);
+  // Only what the test itself makes is left out, not a name that it reads.
+  const made = record("def f():\n    global count\n    count = 1\n", "f(); assert count == 1");
+  expect(story(made)).toContain("3 count is now 1.");
+});
+
+test("a generator or coroutine that is closed without running a line has no step for it", () => {
+  const walk = "def walk(xs):\n    if xs:\n        yield xs[0]\n        yield from walk(xs[1:])\ndef f():\n    n = 0\n    for x in walk([1, 2]):\n        n += 1\n        if n == 2:\n            break\n";
+  expect(story(record(walk, "f()")).slice(-3)).toEqual(["9 The condition is true.", "10 The loop ends here.", "10 f is finished and gives back None."]);
+  const waiting = "class Later:\n    def __await__(self):\n        yield 1\nasync def f():\n    await Later()\n";
+  expect(story(record(waiting, "c = f(); c.send(None); c.close()")).join()).not.toMatch(/last lines|This line ran/);
+});
+
+test("comparing big values that share their parts takes little time", () => {
+  const started = performance.now();
+  const shared = record("def f():\n    a = list(range(20_000))\n    b = [a] * 190\n    b[100] = 0\n    a[9_000] = 0\n    return 1\n", "f()");
+  expect(story(shared).at(-1)).toBe("6 f gives back 1.");
+  const doubled = record("def f():\n    x = [1]\n    for i in range(60):\n        x = [x, x]\n    big = 'a' * 1_000_000\n    many = [big] * 20_000\n    many[500] = 'b'\n    apart = [list(range(20_000)) for i in range(60)]\n    for i in range(100):\n        apart[i % 60][0] += 1\n", "f()");
+  expect(doubled.isCut).toBe(false);
+  expect(performance.now() - started).toBeLessThan(8_000);
+  expect(story(record("def f():\n    a = [[1000] * 100]\n    a[0] = a[0][:]\n    s = {(i, i) for i in range(50)}\n    s = set(list(s)[::-1])\n", "f()"))).toContain("3 This line ran. Nothing shown here changed.");
+});
+
+test("a class with a class of its own runs no code while it is shown", () => {
+  const code = `class Meta(type):
+    def __eq__(self, other):
+        print('eq')
+        return True
+    def __hash__(self):
+        print('hash')
+        return 1
+class Box(metaclass=Meta):
+    def __init__(self):
+        self.x = 1
+class Oops(Exception, metaclass=Meta):
+    @property
+    def __class__(self):
+        print('class')
+        return int
+def f():
+    a = [Box(), {1: Box}]
+    b = Box()
+    raise Oops('no')
+`;
+  const { steps } = record(code, "f()");
+  expect(steps.map(({ printed }) => printed).join("")).toBe("");
+  expect(steps.slice(-1).map(sayStep)).toEqual(["This line stops with Oops: no."]);
+});
+
+test("a condition is told right when only a type hint follows it", () => {
+  expect(story(record("def f(n):\n    if n: x: int\n    return n\n", "f(1)"))[1]).toBe("2 The condition is true.");
+});
+
+test("a long message is told up to where the tests cut it too", () => {
+  const step = record("def f():\n    raise ValueError('ab ' * 100)\n", "f()").steps.at(-1);
+  expect(step && longerValue(step)).toBe(`ValueError: ${"ab ".repeat(100)}`);
 });

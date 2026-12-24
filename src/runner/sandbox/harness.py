@@ -151,13 +151,15 @@ def replaced_builtin(error, message):
 
 def in_plain_words(error, message):
     """A sentence for errors whose own message does not help a beginner."""
-    if isinstance(error, RecursionError):
+    # Not isinstance(), which can ask the learner's own class.
+    kind = type(error)
+    if issubclass(kind, RecursionError):
         return "Your code keeps calling itself and never stops (RecursionError)."
-    if isinstance(error, MemoryError):
+    if issubclass(kind, MemoryError):
         return "Your code asked for more memory than there is here (MemoryError)."
-    if isinstance(error, SystemExit):
+    if issubclass(kind, SystemExit):
         return "Your code called exit(), which ends the program. Remove that call."
-    if isinstance(error, RuntimeError) and "stack switch" in message:
+    if issubclass(kind, RuntimeError) and "stack switch" in message:
         return "This browser cannot pause Python, so asyncio.run() does not work here. Try the newest Chrome or Edge."
     if name := replaced_builtin(error, message):
         return f"You gave the name “{name}” to a value, so Python’s own {name}() is hidden. Choose another name for your value."
