@@ -319,6 +319,9 @@ test("on a phone the marks are a list", async ({ page }) => {
   await page.setViewportSize(phone);
   await open(page);
   const list = page.getByRole("button", { name: /^Marks/ });
+  // It shares the line of the steps, so the lesson starts no lower for it.
+  const steps = page.getByRole("navigation", { name: "Steps" }).getByRole("button");
+  expect((await list.boundingBox())?.y).toBe((await steps.boundingBox())?.y);
   await list.click();
   await expect(page.getByText("No marks yet.")).toBeVisible();
   await putMarks();

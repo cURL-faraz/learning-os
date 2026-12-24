@@ -760,6 +760,9 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
       for (const [index, id] of boards.entries()) {
         await goToStep(page, index + 1);
         const stages = Number((await page.getByText(/^Scene 1 of \d$/).textContent())?.slice(-1));
+        // On a phone the board's words may start behind the bar, and the first press would only bring them up.
+        await page.getByRole("region", { name: /^Board:/ }).evaluate((board) => { board.scrollIntoView({ block: "start" }); });
+        await expect(next(page)).not.toHaveText("See the board");
         for (let at = 1; at <= stages; at++) {
           await expect(stage(page, `${at} of ${stages}`)).toBeVisible();
           await expect.poll(title, `${id}, stage ${at}`).not.toBe("cut");
