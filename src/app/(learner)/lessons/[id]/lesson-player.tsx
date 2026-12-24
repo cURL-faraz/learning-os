@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BoardViewer, nextLabel, unknownMoves, type BoardControls, type BoardMoves } from "@/boards";
+import type { Mark } from "@/marks";
 import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
@@ -9,7 +10,11 @@ import { count } from "@/words";
 import { saveAttempt, saveSkip, saveSolutionOpened, showAttempts } from "./actions";
 import { LessonEnd } from "./lesson-end";
 import type { LessonView, PartView } from "./lesson-view";
-import { Prose } from "./prose";
+import { MarkList, MarkListButton, MarkMap } from "./marks/mark-map";
+import { MarkMenu } from "./marks/mark-menu";
+import { MarkNews } from "./marks/mark-news";
+import { MarkedText } from "./marks/marked-text";
+import { useMarks } from "./marks/use-marks";
 import { openQuestion, QuestionCard, type QuestionState } from "./question-card";
 import { isPageOutdated, type Standing } from "./standing";
 import { StepContent } from "./step-content";
@@ -21,20 +26,21 @@ import { useVisual } from "./use-visual";
 interface Props {
   lesson: LessonView;
   initial: number;
+  marks: Mark[];
   sessionEnd: number | null;
   visitUntil: number | null;
   standing: Standing;
 }
 
-/** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map; a board's stages move with the lesson. */
-const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [role=tabpanel], [data-scrolls], pre";
+/** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map. The menu for marks only covers the lesson. A board's stages move with the lesson. */
+const usesArrows = "[data-scene] [role=group], input, textarea, select, [contenteditable], [role=textbox], [role=slider], [role=tablist], [role=tabpanel], [data-scrolls], pre, [popover]";
 const quiet =
   "border-edge hover:border-focus bg-paper aria-disabled:border-line aria-disabled:text-muted min-h-12 min-w-28 cursor-pointer rounded-lg border px-5 transition-colors aria-disabled:cursor-default";
 
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, sessionEnd, visitUntil, standing: known }] = useState(props);
+  const [{ lesson, initial, sessionEnd, visitUntil, standing: known, marks: savedMarks }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
   const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, visitUntil, standing: known });
@@ -55,6 +61,8 @@ export function LessonPlayer(props: Props) {
     top.current?.scrollIntoView({ block: "start" });
     start.current?.focus({ preventScroll: true });
   }, [moves]);
+  // After the effect above: going to a mark ends at the mark, not at the top of its step.
+  const marks = useMarks({ lessonId: lesson.id, steps, initial: savedMarks, place, isVisit: visitUntil !== null });
 
   // Runs while Next, which is about to go, still has the focus. That would otherwise be lost.
   const keepFocus = useCallback(
@@ -105,10 +113,10 @@ export function LessonPlayer(props: Props) {
   const { id: lessonId } = lesson;
   const { isVisit } = place;
 
-  const showPart = (part: PartView) => {
+  const showPart = (part: PartView, index: number) => {
     switch (part.kind) {
       case "text":
-        return <Prose html={part.html} />;
+        return <MarkedText blocks={marks.text.core[index] ?? []} marks={marks} />;
       case "board":
         return part.result.ok ? (
           <div ref={visual.watch} className="scroll-mt-4">
@@ -178,19 +186,21 @@ export function LessonPlayer(props: Props) {
     // At least as high as the screen below its scroll margin, and with nothing under the bar: so Next is
     // always at the bottom of the screen, however short the step.
     // On a wide screen it starts higher than other pages, so that a board there shows with its words as the lesson opens.
-    <div ref={top} data-wide className="-mb-10 lg:-mt-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
+    <div ref={top} data-wide className="relative -mb-10 lg:-mt-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 sm:mb-10">
         <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{lesson.title}</h1>
-        {isSeen && <StepRail titles={titles} step={step} isDone={standing.isDone} onPick={goTo} />}
+        {isSeen && <StepRail titles={titles} step={step} furthest={place.furthest} onPick={goTo} />}
+        {isSeen && <MarkListButton marks={marks} />}
+        {isSeen && <MarkList marks={marks} />}
         {!moves && (
-          <p className="text-muted w-full">
+          <p className="text-muted order-1 w-full">
             About {count(lesson.timeBox, "minute")} in all. Your place is saved as you go.
           </p>
         )}
       </div>
 
       {isSeen ? (
-        <StepContent key={step} step={current} heading={start} showPart={showPart} hasMoved={moves > 0} />
+        <StepContent key={step} step={current} heading={start} showPart={showPart} hood={<MarkedText blocks={marks.text.underTheHood} marks={marks} />} hasMoved={moves > 0} />
       ) : (
         <div className="mx-auto max-w-[42rem]">
           <h2 ref={start} tabIndex={-1} className="text-3xl font-semibold tracking-tight outline-none">This session ends here.</h2>
@@ -212,6 +222,7 @@ export function LessonPlayer(props: Props) {
 
       <div className="min-h-10 grow" />
       <div data-bar className="bg-paper sticky bottom-0">
+        <MarkNews marks={marks} />
         <Messages place={place} isEndGone={isEndGone} />
         {isSeen && (
           <div className="border-line flex justify-between gap-3 border-t py-3">
@@ -220,6 +231,8 @@ export function LessonPlayer(props: Props) {
           </div>
         )}
       </div>
+      {isSeen && <MarkMap marks={marks} titles={titles} step={step} />}
+      <MarkMenu marks={marks} />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
   date,
@@ -175,3 +176,29 @@ export const learnerChoice = pgTable("learner_choice", {
   minutesDay: date("minutes_day", { mode: "string" }),
   depth: text("depth", { enum: ["job-ready", "deep"] }),
 });
+
+/**
+ * What the learner put on a lesson's text. It finds its place by quote (ADR 10), so the title and the
+ * texts are as they were when it was made. The marks module owns it. A new kind needs no migration.
+ */
+export const mark = pgTable(
+  "mark",
+  {
+    /** Made by the page. */
+    id: uuid("id").primaryKey(),
+    learnerId: learnerId(),
+    lessonId: text("lesson_id").notNull(),
+    kind: text("kind", { enum: ["highlight", "stop"] }).notNull(),
+    /** Only a highlight has one. */
+    meaning: text("meaning", { enum: ["key-idea", "example", "confusing"] }),
+    stepTitle: text("step_title").notNull(),
+    quote: text("quote").notNull(),
+    before: text("before").notNull(),
+    after: text("after").notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    index("mark_lesson_idx").on(table.learnerId, table.lessonId),
+    uniqueIndex("mark_one_stop_idx").on(table.learnerId, table.lessonId).where(sql`${table.kind} = 'stop'`),
+  ],
+);

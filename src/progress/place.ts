@@ -11,13 +11,15 @@ export interface ShownStep {
 
 /** Where to go on in a lesson as it is now. Steps are counted from 0. */
 export interface Place {
-  /** The step to open. A done lesson opens at the beginning. */
+  /** The step to open. A done lesson without a stop mark opens at the beginning. */
   step: number;
   /** The last step with something left to do. */
   lastStep: number;
   /** How many exercises and questions are left once every step was reached. 0 while there are steps to see. */
   exercisesLeft: number;
   questionsLeft: number;
+  /** The step is the one of the stop mark. What is left can be before it. */
+  isAtStop: boolean;
 }
 
 export interface SavedPlace {
@@ -26,6 +28,9 @@ export interface SavedPlace {
   doneAt: Date | null;
 }
 
+/** Of a lesson that has no saved place. */
+export const nowhere: SavedPlace = { trail: [], endTrail: null, doneAt: null };
+
 /** The titles up to and including this step. */
 export function trailTo(lesson: Lesson, step: number): string[] {
   return lesson.steps.slice(0, step + 1).map(({ title }) => title);
@@ -33,19 +38,22 @@ export function trailTo(lesson: Lesson, step: number): string[] {
 
 /**
  * The one rule for where to go on: the step that was left, or, when every step was reached and only
- * exercises or questions are left, the step of the first one.
+ * exercises or questions are left, the step of the first one. The step of the stop mark goes before both.
  */
-export function placeIn(lesson: Lesson, saved: SavedPlace, isLeft: (part: Part) => boolean): Place {
+export function placeIn(lesson: Lesson, saved: SavedPlace, isLeft: (part: Part) => boolean, stopStep: number | undefined): Place {
   const lastStep = lesson.steps.length - 1;
-  if (saved.doneAt) return { step: 0, lastStep, exercisesLeft: 0, questionsLeft: 0 };
+  const isAtStop = stopStep !== undefined;
+  if (saved.doneAt) return { step: stopStep ?? 0, lastStep, exercisesLeft: 0, questionsLeft: 0, isAtStop };
   const left = hasReachedEnd(lesson, saved)
     ? lesson.steps.flatMap(({ core }, step) => core.filter(isLeft).map(({ kind }) => ({ kind, step })))
     : [];
+  const step = stopStep ?? left[0]?.step ?? stepOf(lesson, saved.trail);
   return {
-    step: left[0]?.step ?? stepOf(lesson, saved.trail),
-    lastStep: left.at(-1)?.step ?? lastStep,
+    step,
+    lastStep: Math.max(left.at(-1)?.step ?? lastStep, step),
     exercisesLeft: left.filter(({ kind }) => kind === "exercise").length,
     questionsLeft: left.filter(({ kind }) => kind === "question").length,
+    isAtStop,
   };
 }
 

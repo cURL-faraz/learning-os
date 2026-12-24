@@ -6,12 +6,16 @@ import { slabFaces } from "@/ui";
 interface Props {
   titles: string[];
   step: number;
-  isDone: boolean;
+  /** The last step that was shown so far. */
+  furthest: number;
   onPick: (step: number) => void;
 }
 
-/** Where you are in the lesson. The titles stay folded, so that one step is all there is to read. */
-export function StepRail({ titles, step, isDone, onPick }: Props) {
+/**
+ * Where you are in the lesson. The titles stay folded, so that one step is all there is to read. On a
+ * phone it leaves room for the marks' button, and what opens goes below both.
+ */
+export function StepRail({ titles, step, furthest, onPick }: Props) {
   const [isOpen, setOpen] = useState(false);
   const listId = useId();
   return (
@@ -27,9 +31,9 @@ export function StepRail({ titles, step, isDone, onPick }: Props) {
         aria-expanded={isOpen}
         aria-controls={listId}
         onClick={() => { setOpen(!isOpen); }}
-        className="group hover:text-focus flex min-h-11 max-w-full cursor-pointer items-center gap-3 rounded transition-colors"
+        className="group hover:text-focus flex min-h-11 max-w-full max-sm:max-w-[calc(100%-6.75rem)] cursor-pointer items-center gap-3 rounded transition-colors"
       >
-        <Slabs total={titles.length} step={step} isDone={isDone} />
+        <Slabs total={titles.length} step={step} furthest={furthest} />
         <span className="shrink-0">
           Step {step + 1} of {titles.length}
         </span>
@@ -37,7 +41,7 @@ export function StepRail({ titles, step, isDone, onPick }: Props) {
           <path d="M2 4l4 4 4-4" />
         </svg>
       </button>
-      <ol id={listId} hidden={!isOpen} className="bg-surface border-line w-full gap-x-6 rounded-xl border p-2 not-[[hidden]]:grid sm:grid-cols-2">
+      <ol id={listId} hidden={!isOpen} className="bg-surface border-line order-1 w-full gap-x-6 rounded-xl border p-2 not-[[hidden]]:grid sm:grid-cols-2">
         {isOpen &&
           titles.map((title, index) => (
             <li key={title}>
@@ -64,18 +68,24 @@ const UNIT = 13;
 const SIDE = 0.9;
 const GAP = 1.04;
 
-/** The same slabs as on Today, laid in one straight line. */
-function Slabs({ total, step, isDone }: Pick<Props, "step" | "isDone"> & { total: number }) {
+/**
+ * The same slabs as on Today, laid in one straight line. A step ahead that was seen before lies flat in
+ * light green: it is not lost, and it does not look like a step behind you.
+ */
+function Slabs({ total, step, furthest }: Pick<Props, "step" | "furthest"> & { total: number }) {
   const pitch = 2 * GAP * Math.cos(Math.PI / 6) * UNIT;
   const width = total * pitch;
   return (
     <svg viewBox={`${-pitch / 2} -5 ${width} 18`} width={width} aria-hidden="true" className="min-w-0 shrink">
       {Array.from({ length: total }, (_, index) => {
-        const isAhead = !isDone && index > step;
+        const look = index === step ? "now" : index < step ? "past" : index <= furthest ? "seen" : "ahead";
+        const isAhead = look === "seen" || look === "ahead";
         const faces = slabFaces({ x: index * GAP, y: -index * GAP, side: SIDE, height: isAhead ? 0 : 0.25, unit: UNIT });
-        if (isAhead) return <polygon key={index} points={faces.top} className="stroke-edge fill-surface" />;
+        if (isAhead) {
+          return <polygon key={index} data-look={look} points={faces.top} className={look === "seen" ? "stroke-result fill-result-soft" : "stroke-edge fill-surface"} />;
+        }
         return (
-          <g key={index} className={index === step ? "fill-focus" : "fill-result"}>
+          <g key={index} data-look={look} className={look === "now" ? "fill-focus" : "fill-result"}>
             <polygon points={faces.top} />
             <polygon points={faces.left} className="opacity-70" />
             <polygon points={faces.right} className="opacity-45" />

@@ -211,8 +211,8 @@ test("the whole lesson works with the keyboard alone", async ({ page }) => {
   await expect(stepTitle(page, "Spaces count")).toBeFocused();
   await press("ArrowLeft");
   await expect(stepTitle(page, "Wait your turn")).toBeFocused();
-  // The drawing and the board's three buttons come first.
-  for (let stop = 0; stop < 5; stop++) await press("Tab");
+  // The control of the paragraph, the drawing and the board's three buttons come first.
+  for (let stop = 0; stop < 6; stop++) await press("Tab");
   await expect(page.locator("summary", { hasText: "Under the hood" })).toBeFocused();
   await press("Enter");
   await expect(page.getByText("moves every other item")).toBeVisible();
@@ -760,6 +760,9 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
       for (const [index, id] of boards.entries()) {
         await goToStep(page, index + 1);
         const stages = Number((await page.getByText(/^Scene 1 of \d$/).textContent())?.slice(-1));
+        // On a phone the board's words may start behind the bar, and the first press would only bring them up.
+        await page.getByRole("region", { name: /^Board:/ }).evaluate((board) => { board.scrollIntoView({ block: "start" }); });
+        await expect(next(page)).not.toHaveText("See the board");
         for (let at = 1; at <= stages; at++) {
           await expect(stage(page, `${at} of ${stages}`)).toBeVisible();
           await expect.poll(title, `${id}, stage ${at}`).not.toBe("cut");
@@ -1172,6 +1175,21 @@ test("arrow keys on the zoomed drawing of the whole map move over it, and elsewh
   await expect(stage(page, "2 of 2")).toBeVisible();
   // The button went away with the map, and the focus went to the drawing.
   await expect(drawing).toBeFocused();
+});
+
+test("after going back, the steps seen before stay marked, unlike those behind", async ({ page }) => {
+  const id = "sample-going-back";
+  const steps = ["One", "Two", "Three", "Four"].map((title) => `## ${title}\n\nText.\n`).join("\n");
+  await withVaultFiles(page, sample(id, steps), async () => {
+    await page.goto(`/lessons/${id}`);
+    const looks = () => page.locator("nav[aria-label=Steps] [data-look]").evaluateAll((slabs) => slabs.map((slab) => slab.getAttribute("data-look")));
+    await next(page).click();
+    await next(page).click();
+    await expect(stepTitle(page, "Three")).toBeVisible();
+    await previous(page).click();
+    await expect(stepTitle(page, "Two")).toBeVisible();
+    expect(await looks()).toEqual(["past", "now", "seen", "ahead"]);
+  });
 });
 
 test("in the list of steps every number stays on one line", async ({ page }) => {

@@ -1,6 +1,5 @@
 import type { CSSProperties, ReactNode, Ref } from "react";
 import type { PartView, StepView } from "./lesson-view";
-import { Prose } from "./prose";
 import { elementIdOf } from "./standing";
 
 const beside = "lg:col-start-2 lg:group-has-data-map/step:col-start-1 lg:group-has-data-map/step:max-w-[42rem]";
@@ -8,7 +7,9 @@ const beside = "lg:col-start-2 lg:group-has-data-map/step:col-start-1 lg:group-h
 interface StepContentProps {
   step: StepView;
   heading: Ref<HTMLHeadingElement>;
-  showPart: (part: PartView) => ReactNode;
+  showPart: (part: PartView, index: number) => ReactNode;
+  /** The text under the hood. */
+  hood: ReactNode;
   hasMoved: boolean;
 }
 
@@ -17,7 +18,7 @@ interface StepContentProps {
  * While a board shows its whole map, that takes the full width and the rest goes below it.
  * Without one: a single column that is easy to read. An exercise gets the full width.
  */
-export function StepContent({ step, heading, showPart, hasMoved }: StepContentProps) {
+export function StepContent({ step, heading, showPart, hood, hasMoved }: StepContentProps) {
   const { title, core, underTheHood, sources } = step;
   const hasVisual = core.some(({ kind }) => kind === "board" || kind === "scene");
   const hasExercise = core.some(({ kind }) => kind === "exercise");
@@ -27,7 +28,7 @@ export function StepContent({ step, heading, showPart, hasMoved }: StepContentPr
         <details className="group border-line border-b">
           <Fold name="Under the hood" note={`${underTheHood.readingMinutes} min read`} />
           <div className="pb-5">
-            <Prose html={underTheHood.html} />
+            {hood}
           </div>
         </details>
       )}
@@ -69,7 +70,7 @@ export function StepContent({ step, heading, showPart, hasMoved }: StepContentPr
         const place = hasVisual ? (isVisual ? "lg:col-start-1 lg:row-start-1 lg:row-end-[-1] lg:group-has-data-map/step:row-end-2" : beside) : part.kind === "exercise" ? "max-w-none!" : "";
         return (
           <div key={index} id={elementIdOf(part)} tabIndex={elementIdOf(part) ? -1 : undefined} className={`min-w-0 scroll-mt-4 outline-none ${place}`}>
-            {showPart(part)}
+            {showPart(part, index)}
           </div>
         );
       })}
