@@ -493,6 +493,12 @@ test("attempts come back newest first, with their code and results", async () =>
   await expect(getAttempts(me, hard, "gone")).rejects.toThrow('no exercise "gone"');
 });
 
+test("stored results that cannot be read are told apart from none", async () => {
+  const hard = lesson(["a"], [exercise("x")]);
+  await (await getDb()).insert(exerciseAttempt).values({ learnerId: me, lessonId: "l", exerciseId: "x", passed: true, durationMs: 1, code: "a", results: { from: "another version" } });
+  expect((await getAttempts(me, hard, "x")).attempts).toMatchObject([{ passed: true, code: "a", results: "unreadable" }]);
+});
+
 test("an attempt that is sent twice is saved once", async () => {
   const hard = lesson(["a"], [exercise("x")]);
   const attempt = { id: crypto.randomUUID(), passed: true, durationMs: 1, code: "a" };

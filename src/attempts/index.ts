@@ -43,7 +43,9 @@ export interface Attempt {
   results: Results | null;
 }
 
-export interface SavedAttempt extends Omit<Attempt, "durationMs"> {
+export interface SavedAttempt extends Omit<Attempt, "durationMs" | "results"> {
+  /** Unreadable when another version of the app saved them in a shape this one does not know. */
+  results: Results | "unreadable" | null;
   attemptedAt: Date;
 }
 
@@ -56,13 +58,14 @@ export interface AttemptList {
 
 /** Cuts what a run gave to the size that is kept. Code is never cut: half of it would be worse than none. */
 export function toKeep(code: string, results: Results): Pick<Attempt, "code" | "results"> {
-  const cut = <T extends Results["problem"]>(from: T): T => from && { ...from, message: from.message?.slice(0, MESSAGE_LIMIT) ?? null };
+  // By name, because what a run gives also has Python's full message.
+  const cut = ({ message, line }: NonNullable<Results["problem"]>) => ({ message: message?.slice(0, MESSAGE_LIMIT) ?? null, line });
   return {
     code: code.length > CODE_LIMIT ? null : code,
     results: {
       ...results,
-      tests: results.tests.slice(0, TESTS_LIMIT).map(({ name, result }) => ({ name: name.slice(0, NAME_LIMIT), result: cut(result) })),
-      problem: cut(results.problem),
+      tests: results.tests.slice(0, TESTS_LIMIT).map(({ name, result }) => ({ name: name.slice(0, NAME_LIMIT), result: result && { passed: result.passed, ...cut(result) } })),
+      problem: results.problem && cut(results.problem),
     },
   };
 }

@@ -16,7 +16,7 @@ export async function getAttempts(learnerId: string, lesson: Lesson, exerciseId:
     .orderBy(desc(attemptedAt), desc(id))
     .limit(SHOWN + 1);
   return {
-    attempts: rows.slice(0, SHOWN).map((row) => ({ ...row, results: resultsSchema.safeParse(row.results).data ?? null })),
+    attempts: rows.slice(0, SHOWN).map((row) => ({ ...row, results: row.results === null ? null : (resultsSchema.safeParse(row.results).data ?? ("unreadable" as const)) })),
     hasMore: rows.length > SHOWN,
   };
 }

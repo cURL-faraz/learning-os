@@ -15,6 +15,10 @@ test("whatever a run gave, what is kept fits the limits", () => {
   expect(resultsSchema.safeParse(results).success).toBe(false);
   expect(resultsSchema.parse(kept.results)).toEqual(kept.results);
   expect(kept.code).toBe("a = 1");
+  // A run has it for each failure.
+  const detail = "Traceback";
+  const run = { ...results, tests: [{ name: "t", result: { ...failed, detail } }], problem: { message: "m", line: null, detail } };
+  expect(JSON.stringify(toKeep("a", run))).not.toContain(detail);
 });
 
 test("code over the limit is left out whole", () => {
