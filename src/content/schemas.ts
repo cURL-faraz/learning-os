@@ -208,19 +208,22 @@ export const lessonHeaderSchema = z.strictObject({
   timeBox: minutes,
   difficulty,
   outcome: line,
+  /** What to remember, for the lesson's cheat sheet. */
+  keyPoints: z.array(line.max(200)).min(3).max(7).optional(),
   sources: z.array(sourceSchema),
 });
 
 /** What the file's header may hold. Obsidian writes `tags` and `aliases`; the app has no use for them. */
 export const lessonFrontmatterSchema = lessonHeaderSchema
   .extend({ tags: z.unknown().optional(), aliases: z.unknown().optional() })
-  .transform(({ id, title, summary, timeBox, difficulty, outcome, sources }) => ({
+  .transform(({ id, title, summary, timeBox, difficulty, outcome, keyPoints, sources }) => ({
     id,
     title,
     summary,
     timeBox,
     difficulty,
     outcome,
+    ...(keyPoints && { keyPoints }),
     sources,
   }));
 

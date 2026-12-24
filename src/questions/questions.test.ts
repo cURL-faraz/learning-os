@@ -149,6 +149,7 @@ test("an answer is taken in, corrected, and stands beside the learner's own", as
     ownAnswer: "My words",
     answer: {
       html: '<p dir="auto">Because of <strong>order</strong>.</p>\n',
+      markdown: "Because of **order**.",
       sources: [{ title: "The Sample Handbook", url: null }, { title: sources[1], url: sources[1] }],
     },
   });
@@ -240,9 +241,15 @@ test("hidden signs and a huge table that got saved anyway are not shown", async 
   const { eq } = await import("drizzle-orm");
   const save = async (answer: string) => (await getDb()).update(parkedQuestion).set({ answer, sources: ["A\u202ebook"] }).where(eq(parkedQuestion.ref, ref));
   await save("a&#x202e;b&#8203;c\u3164d");
-  expect((await only()).answer).toEqual({ html: '<p dir="auto">abcd</p>\n', sources: [{ title: "Abook", url: null }] });
+  expect((await only()).answer).toMatchObject({ html: '<p dir="auto">abcd</p>\n', sources: [{ title: "Abook", url: null }] });
   await save(`|${"a|".repeat(600)}\n|${"-|".repeat(600)}\n${"|\n".repeat(700)}`);
   const { html = "" } = (await only()).answer ?? {};
   expect(html.length).toBeLessThan(10_000);
   expect(html).not.toContain("<table");
+});
+
+test("an answer with a Templater command is refused", async () => {
+  const ref = await parkNew(me, "l", about("queue"));
+  for (const answer of ["Run <%* x %>", "`<% x %>`"]) expect(await takeAnswer(me, file(ref, { answer })), answer).toMatchObject({ ok: false });
+  expect((await only()).answer).toBeNull();
 });

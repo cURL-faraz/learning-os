@@ -97,3 +97,39 @@
     }
   }
 }
+
+@media print {
+  @page {
+    margin: 16mm;
+  }
+  :root {
+    font-size: 85%;
+  }
+  body {
+    font-size: 10.5pt;
+    line-height: 1.45;
+  }
+  h1 {
+    font-size: 20pt;
+  }
+  /* A heading stays with what comes after it, and a short piece on one page. */
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+  li,
+  blockquote,
+  pre,
+  tr {
+    break-inside: avoid;
+  }
+  p {
+    orphans: 3;
+    widows: 3;
+  }
+  /* Paper does not scroll. */
+  .prose pre code {
+    white-space: pre-wrap;
+  }
+}

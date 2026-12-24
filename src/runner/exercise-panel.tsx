@@ -24,7 +24,7 @@ const CodeEditor = dynamic(() => import("./code-editor").then((module) => module
   loading: () => <div className="border-edge bg-surface h-52 rounded-lg border" />,
 });
 
-type TabId = "description" | "theory" | "solution" | "attempts";
+type TabId = "description" | "theory" | "solution" | "attempts" | "notes";
 
 interface Props {
   exercise: Exercise;
@@ -34,6 +34,8 @@ interface Props {
   loadAttempts?: () => Promise<AttemptList | null>;
   /** What to read before the exercise. Without it, there is no tab for it. */
   theory?: ReactNode;
+  /** Where the learner writes about the lesson. Without it, there is no tab for it. */
+  notes?: ReactNode;
   /** The first time the solution is opened here. */
   onSolutionOpened?: () => void;
   /** "Skip for now". Without it, the exercise cannot be skipped. */
@@ -54,7 +56,7 @@ interface Props {
  * and whichever side is shorter stays at the top, so the editor stays in sight.
  */
 export function ExercisePanel(props: Props) {
-  const { exercise, onAttempt, loadAttempts, theory, onSolutionOpened, onSkip, state = "left", timeLimitMs = 10_000 } = props;
+  const { exercise, onAttempt, loadAttempts, theory, notes: ownNotes, onSolutionOpened, onSkip, state = "left", timeLimitMs = 10_000 } = props;
   const { title, prompt, tests, hints, solution } = exercise;
   const names = tests.map(({ name }) => name);
 
@@ -300,6 +302,7 @@ export function ExercisePanel(props: Props) {
         />
       ),
     },
+    ...(ownNotes === undefined ? [] : [{ id: "notes" as const, name: "Notes", content: ownNotes }]),
   ];
 
   return (

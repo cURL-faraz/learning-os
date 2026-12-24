@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import type { Mark, Meaning } from "@/marks";
+import { meaningNames } from "@/words";
 
-export const meaningNames: Record<Meaning, string> = { "key-idea": "Key idea", example: "Example", confusing: "Confusing" };
+export { meaningNames };
 export const meaningList = Object.keys(meaningNames) as Meaning[];
 
 export const nameOf = (mark: Mark) => (mark.kind === "stop" ? "You stopped here" : meaningNames[mark.meaning]);

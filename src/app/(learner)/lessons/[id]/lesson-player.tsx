@@ -1,13 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { BoardViewer, nextLabel, unknownMoves, type BoardControls, type BoardMoves } from "@/boards";
 import type { Mark } from "@/marks";
+import type { OwnNotes } from "@/notes";
 import type { ParkedQuestion } from "@/questions";
 import { ExercisePanel } from "@/runner";
 import { SceneView } from "@/scenes";
 import { PrimaryButton, PrimaryLink } from "@/ui";
 import { count } from "@/words";
+import { OwnNotesField } from "../../notes/own-notes-field";
+import { useOwnNotes } from "../../notes/use-own-notes";
 import { saveAttempt, saveSkip, saveSolutionOpened, showAttempts } from "./actions";
 import { LessonEnd } from "./lesson-end";
 import type { LessonView, PartView } from "./lesson-view";
@@ -34,6 +38,7 @@ interface Props {
   initial: number;
   marks: Mark[];
   parkedQuestions: ParkedQuestion[];
+  ownNotes: OwnNotes;
   /** Who can be asked, or null when questions are only parked. */
   askName: string | null;
   sessionEnd: number | null;
@@ -74,6 +79,10 @@ export function LessonPlayer(props: Props) {
   const marks = useMarks({ lessonId: lesson.id, steps, initial: savedMarks, place, isVisit: visitUntil !== null });
   const parked = useParked({ lesson, initial: parkedQuestions, place, marks });
   const entries = entriesOf(marks, parked);
+  const notes = useOwnNotes(lesson.id, props.ownNotes);
+  const { beforeOpenAgain } = place;
+  const { save: saveNotes } = notes;
+  useEffect(() => beforeOpenAgain(saveNotes), [beforeOpenAgain, saveNotes]);
 
   // Runs while Next, which is about to go, still has the focus. That would otherwise be lost.
   const keepFocus = useCallback(
@@ -169,6 +178,12 @@ export function LessonPlayer(props: Props) {
               return list;
             }}
             theory={<Theory steps={steps.slice(0, step)} onPick={goTo} />}
+            notes={
+              <div className="grid grid-cols-1 gap-3">
+                <OwnNotesField notes={notes} />
+                <Link href={`/notes/${lessonId}`} className="hover:text-focus inline-flex min-h-11 items-center underline underline-offset-4">See the cheat sheet</Link>
+              </div>
+            }
             onSolutionOpened={() => { place.saveWork(() => saveSolutionOpened({ lessonId, exerciseId: exercise.id, isVisit })); }}
             onSkip={() => {
               setDoneHere((all) => ({ ...all, [exercise.id]: "skipped" }));

@@ -20,8 +20,20 @@ export async function getMarks(learnerId: string, lesson: Lesson): Promise<Mark[
     .select()
     .from(mark)
     .where(and(eq(mark.learnerId, learnerId), eq(mark.lessonId, lesson.id)))
-    .orderBy(mark.createdAt);
-  if (!rows.length) return [];
+    .orderBy(mark.createdAt, mark.id);
+  return rows.length ? readRows(rows, lesson) : [];
+}
+
+/** All the learner's marks by lesson id, also those of lessons that `readLessons` does not give. These have no place. */
+export async function getAllMarks(learnerId: string, readLessons: (ids: string[]) => Promise<ReadonlyMap<string, Lesson>>): Promise<ReadonlyMap<string, Mark[]>> {
+  const db = await getDb();
+  const rows = await db.select().from(mark).where(eq(mark.learnerId, learnerId)).orderBy(mark.createdAt, mark.id);
+  const byLesson = Map.groupBy(rows, ({ lessonId }) => lessonId);
+  const lessons = await readLessons([...byLesson.keys()]);
+  return new Map([...byLesson].map(([id, own]) => [id, readRows(own, lessons.get(id) ?? { steps: [] })]));
+}
+
+function readRows(rows: (typeof mark.$inferSelect)[], lesson: Pick<Lesson, "steps">): Mark[] {
   const find = finderFor(lesson);
   const marks = rows.map(({ id, kind, meaning, stepTitle, quote, before, after }): Mark => {
     const anchor = { id, stepTitle, quote, before, after, place: find({ stepTitle, quote, before, after }) };
@@ -86,4 +98,4 @@ export async function passStopMark(learnerId: string, lesson: Lesson, shown: { i
 }
 
 /** Finds quotes in the text of a lesson, as a learner sees it. */
-export const finderFor = ({ steps }: Lesson) => quoteFinder(steps.map((step) => ({ title: step.title, text: readText(step).text })));
+export const finderFor = ({ steps }: Pick<Lesson, "steps">) => quoteFinder(steps.map((step) => ({ title: step.title, text: readText(step).text })));

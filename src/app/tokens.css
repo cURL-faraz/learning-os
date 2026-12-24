@@ -49,3 +49,14 @@
   --color-piece-4: light-dark(#bfeee0, #0d4a40);
   --color-piece-4-side: light-dark(#3fb598, #2a9a80);
 }
+
+/* On paper: black on white, whatever theme is on the screen. */
+@media print {
+  :root:root,
+  :root[data-theme] {
+    color-scheme: light;
+    --color-paper: #ffffff;
+    --color-ink: #000000;
+    --color-muted: #333333;
+  }
+}

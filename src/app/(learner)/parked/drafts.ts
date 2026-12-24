@@ -1,4 +1,4 @@
-// What the learner typed in about a question and has not saved. It is kept in this browser until it is
+// What the learner typed in, about a question or as their own notes, and has not saved. It is kept in this browser until it is
 // saved or thrown away, whatever happens to the field. Where the storage is full, blocked or missing, it
 // lives as long as the page, and the browser asks before that goes.
 
@@ -12,7 +12,7 @@ const draftSchema = z.object({
   /** What it belongs to: a place in a lesson, or a question. */
   place: z.string(),
   words: z.string(),
-  /** What was saved when the learner began to write. */
+  /** What was saved when the learner began to write. For own notes its version. */
   seen: z.nullable(z.string()),
   at: z.number(),
   /** What was sent to be parked. The reply can get lost, so it may be saved already. */
@@ -27,9 +27,13 @@ export const placeOf = {
   park: ({ lessonId, quote: { stepTitle, quote, before, after } }: About) => JSON.stringify(["park", lessonId, stepTitle, before, quote, after]),
   reword: (questionId: string) => `reword ${questionId}`,
   answer: (questionId: string) => `answer ${questionId}`,
+  notes: (lessonId: string) => `notes ${lessonId}`,
 };
 /** The question that a new wording or an answer is for. */
 export const questionOf = ({ place }: Draft) => /^(?:reword|answer) (.+)$/.exec(place)?.[1];
+
+/** The lesson that own notes are on. */
+export const notesLessonOf = ({ place }: Draft) => /^notes (.+)$/.exec(place)?.[1];
 
 const prefix = "parked-draft:";
 /** Changes with every log out. It holds no words. */
@@ -39,6 +43,8 @@ const listeners = new Set<() => void>();
 /** This page's copy. Null until something asks for it. */
 let drafts: Map<string, Draft> | null = null;
 let list: readonly Draft[] = none;
+/** Those about questions. */
+let parked: readonly Draft[] = none;
 /** Those written on this page. */
 const own = new Set<string>();
 /** Those that the storage did not take. */
@@ -85,7 +91,10 @@ function all(): Map<string, Draft> {
   sort();
   return drafts;
 }
-const sort = () => { list = [...(drafts ?? new Map<string, Draft>()).values()].sort((a, b) => b.at - a.at); };
+function sort() {
+  list = [...(drafts ?? new Map<string, Draft>()).values()].sort((a, b) => b.at - a.at);
+  parked = list.filter((draft) => notesLessonOf(draft) === undefined);
+}
 function tell() {
   sort();
   for (const listener of listeners) listener();
@@ -128,7 +137,20 @@ export const findDraft = (place: string, id?: string): Draft | undefined => {
 
 /** What a field knows of its own draft: the words it read or wrote last. They are empty once it dropped it. */
 export type Known = Pick<Draft, "id" | "words" | "sent"> | null;
-const isOwn = (known: Known): known is NonNullable<Known> => known !== null && (all().get(known.id)?.words ?? "") === known.words;
+const isOwn = (known: Known): known is NonNullable<Known> => known !== null && (readNow(known.id)?.words ?? "") === known.words;
+/** As it is stored at this moment. The browser tells of another tab's change only later. */
+function readNow(id: string): Draft | undefined {
+  if (!unstored.has(id) && !isEnded()) {
+    try {
+      const draft = parse(localStorage.getItem(prefix + id));
+      if (draft) all().set(id, draft);
+      else all().delete(id);
+    } catch {
+      // Then this page's copy is all there is.
+    }
+  }
+  return all().get(id);
+}
 
 /**
  * Keeps the words, and gives what the field knows now. When another tab wrote in the same draft or
@@ -172,7 +194,7 @@ export function renewDraft(known: NonNullable<Known>): NonNullable<Known> {
 
 /** Once it is saved or thrown away. What another tab wrote in it since stays. */
 export function dropDraft(known: Known) {
-  if (!known || all().get(known.id)?.words !== known.words) return;
+  if (!known || readNow(known.id)?.words !== known.words) return;
   remove(known.id);
   tell();
 }
@@ -238,5 +260,13 @@ const snapshot = () => {
   return list;
 };
 
-/** All of them, the latest first. None while the page comes from the server. */
-export const useDrafts = () => useSyncExternalStore(listen, snapshot, () => none);
+/** Those about questions, the latest first. None while the page comes from the server. */
+export const useDrafts = () => useSyncExternalStore(listen, () => { all(); return parked; }, () => none);
+
+/** The own notes that are not saved, the latest first. */
+export const notesDrafts = (): readonly Draft[] => snapshot().filter((draft) => notesLessonOf(draft) !== undefined);
+/** The same for one lesson, with those that other tabs left since this page read them. */
+export function readNotesDrafts(lessonId: string): readonly Draft[] {
+  readAgain();
+  return list.filter((draft) => draft.place === placeOf.notes(lessonId));
+}

@@ -48,7 +48,7 @@ export function Tabs<Id extends string>({ label, tabs, selected, onSelect, child
         aria-label={label}
         onKeyDown={onKeyDown}
         onBlur={({ currentTarget, relatedTarget }) => { if (!currentTarget.contains(relatedTarget)) setFocused(null); }}
-        className="border-line flex flex-wrap gap-x-2.5 border-b sm:gap-x-4"
+        className="border-line flex flex-wrap gap-x-2 border-b sm:gap-x-4"
       >
         {tabs.map(({ id, name }) => (
           <button
@@ -61,7 +61,7 @@ export function Tabs<Id extends string>({ label, tabs, selected, onSelect, child
             tabIndex={id === (focused ?? selected) ? 0 : -1}
             onFocus={() => { setFocused(id); }}
             onClick={() => { onSelect(id); }}
-            className="text-muted hover:text-ink aria-selected:border-focus aria-selected:text-ink -mb-px min-h-12 min-w-11 cursor-pointer border-b-2 border-transparent text-[0.9375rem] font-medium transition-colors focus-visible:-outline-offset-2"
+            className="text-muted hover:text-ink aria-selected:border-focus aria-selected:text-ink -mb-px min-h-12 min-w-11 cursor-pointer border-b-2 border-transparent text-sm font-medium transition-colors focus-visible:-outline-offset-2 sm:text-[0.9375rem]"
           >
             {name}
           </button>

@@ -463,6 +463,17 @@ test("a problem never quotes a whole file", () => {
   expect(problems[0]?.message.length).toBeLessThan(400);
 });
 
+test("key points are optional, and are 3 to 7 short sentences", () => {
+  const withPoints = (points: string[]) => parseLesson(header.replace("sources:", `keyPoints: ${JSON.stringify(points)}\nsources:`) + "## Step\n\nText.", file);
+  expect(lessonOf("## Step\n\nText.").keyPoints).toBeUndefined();
+  expect(withPoints(["One.", "Two.", "x".repeat(200)])).toMatchObject({ problems: [], value: { keyPoints: ["One.", "Two.", "x".repeat(200)] } });
+  for (const points of [[], ["One.", "Two."], Array.from({ length: 8 }, () => "Point."), ["One.", "Two.", "x".repeat(201)], ["One.", "Two.", " "]]) {
+    const [problem] = withPoints(points).problems;
+    expect(problem).toMatchObject({ severity: "error", file });
+    expect(problem?.message).toContain("keyPoints");
+  }
+});
+
 test("an exercise may name the call to step through, if the solution defines what it calls", () => {
   const lesson = (call: string) => `${header}\n## Step\n\n${fence("exercise", `id: e\ntitle: T\nprompt: P\nstarter: ''\ntests:\n  - { name: n, code: c }\nsolution: "def f(n): return n"\ntrace: ${call}`)}`;
   expect(parseLesson(lesson("f(2)"), file).problems).toEqual([]);

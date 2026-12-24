@@ -50,6 +50,13 @@
       "when": 1798120909358,
       "tag": "0006_parked_question",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798123071486,
+      "tag": "0007_own_notes",
+      "breakpoints": true
     }
   ]
 }

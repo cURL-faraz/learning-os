@@ -243,6 +243,11 @@ async function read(tx: Tx, learnerId: string, lesson: Lesson): Promise<LessonPr
   };
 }
 
+/** The learner's latest answer to every question of these lessons, by question id. */
+export async function getAnswers(learnerId: string, lessons: Iterable<Lesson>): Promise<ReadonlyMap<string, QuestionProgress>> {
+  return readQuestions(await getDb(), learnerId, [...lessons]);
+}
+
 /** The one place that says what is left and what is to review (ADR 9). */
 export async function readWork(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work> {
   return {
@@ -302,7 +307,7 @@ async function readQuestions(tx: Tx, learnerId: string, lessons: Lesson[]): Prom
     .selectDistinctOn([questionId], { questionId, response, result })
     .from(questionAnswer)
     .where(and(eq(questionAnswer.learnerId, learnerId), inArray(questionId, questions.map(({ id }) => id))))
-    .orderBy(questionId, desc(answeredAt));
+    .orderBy(questionId, desc(answeredAt), desc(questionAnswer.id));
   const latest = new Map(rows.map((row) => [row.questionId, row]));
   return new Map<string, QuestionProgress>(
     questions.map((question) => {

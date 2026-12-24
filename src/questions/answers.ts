@@ -2,12 +2,14 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { readForeignMarkdown } from "@/content";
 import { getDb, parkedQuestion } from "@/db";
-import { withoutHidden } from "./hidden";
+import { withoutHidden } from "@/text";
 
 /** An answer from the provider, ready to show. */
 export interface Answer {
   /** Safe HTML without links. */
   html: string;
+  /** As it was sent. It is data from outside: only `rewriteMarkdown` may put it in a file. */
+  markdown: string;
   sources: { title: string; url: string | null }[];
 }
 
@@ -44,6 +46,8 @@ const answerSchema = z.strictObject({
   question: z.string().max(5000),
   answer: line(4000)
     .refine((text) => text.trim() !== "", "is empty")
+    // The Templater plugin runs what stands in it, also in code.
+    .refine((text) => !text.includes("<%"), "has a template command")
     .superRefine((text, context) => {
       const { html, words, hasLink, hasHtml } = readForeignMarkdown(text);
       if (html.length > longestHtml) context.addIssue({ code: "custom", message: "has a table that is too large" });
@@ -88,6 +92,7 @@ export function showAnswer(answer: string, sources: readonly string[]): Answer {
   return {
     // After decoding, so nothing hides behind an entity.
     html: withoutHidden(html.length > longestHtml ? `<p dir="auto">${escapeHtml(answer.slice(0, 4000))}</p>` : html),
+    markdown: withoutHidden(answer),
     sources: sources.map((source) => ({ title: withoutHidden(source), url: httpsUrl(source) })),
   };
 }

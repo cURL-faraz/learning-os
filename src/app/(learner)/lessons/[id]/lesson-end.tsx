@@ -112,6 +112,7 @@ function Done({ lesson, standing }: Pick<Props, "lesson" | "standing">) {
           {toReview.length > 0 && (
             <Link href="/review" className="inline-flex min-h-12 items-center underline underline-offset-4">Go to Review</Link>
           )}
+          <Link href={`/notes/${lesson.id}`} className="inline-flex min-h-12 items-center underline underline-offset-4">See the cheat sheet</Link>
         </div>
       </div>
       <PathAhead slabs={Array.from({ length: Math.min(lesson.steps.length, 6) }, () => "past" as const)} className="hidden max-h-44 w-40 sm:block" />
