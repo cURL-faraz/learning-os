@@ -35,6 +35,9 @@ const quote = (words: string) => quoteAt("One", text, text.indexOf(words), text.
 const reading = (...lessons: Lesson[]) => (ids: string[]) => Promise.resolve(new Map(lessons.filter(({ id }) => ids.includes(id)).map((lesson) => [lesson.id, lesson])));
 const appUrl = "https://notes.example.test";
 
+/** The latest one counts, and the clock counts in milliseconds. */
+const nextMoment = () => new Promise((resolve) => setTimeout(resolve, 3));
+
 let me = "";
 let count = 0;
 beforeAll(async () => {
@@ -61,6 +64,7 @@ async function learn() {
   await recordAnswer(me, lesson, { questionId: "known", response: ["left"] });
   await recordAnswer(me, lesson, { questionId: "missed", response: ["left"] });
   await recordAttempt(me, lesson, "take", { id: randomUUID(), passed: true, durationMs: 1, code: "first_try()", results: null });
+  await nextMoment();
   await recordAttempt(me, lesson, "take", { id: randomUUID(), passed: true, durationMs: 1, code: "my_code()", results: null });
   await recordAttempt(me, lesson, "take", { id: randomUUID(), passed: false, durationMs: 1, code: "broken()", results: null });
   await recordAttempt(me, lesson, "opened", { id: randomUUID(), passed: false, durationMs: 1, code: "not_yet()", results: null });
@@ -131,6 +135,7 @@ test("only started lessons have a sheet, the last one first, and nobody else's",
   expect(await getCheatSheets(me, reading(lesson))).toEqual([]);
   expect(await getCheatSheet(me, "queues", reading(lesson))).toBeNull();
   await recordStep(me, lesson, { index: 0, title: "One", isSeen: true });
+  await nextMoment();
   await recordStep(me, { ...lesson, id: "stacks" }, { index: 0, title: "One", isSeen: true });
   await saveOwnNotes(me, "emptied", { text: " \n", version: 0 });
   expect((await getCheatSheets(me, reading(lesson))).map(({ lessonId }) => lessonId)).toEqual(["stacks", "queues"]);
