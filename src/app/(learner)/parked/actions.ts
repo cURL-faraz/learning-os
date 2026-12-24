@@ -11,6 +11,7 @@ import {
   rewordQuestion as reword,
   type Handoff,
 } from "@/questions";
+import { syncSoon } from "@/sync";
 import { readLessonsIfPossible } from "../learning-state";
 import { longestAnswer, longestQuestion } from "./limits";
 
@@ -36,6 +37,7 @@ const parkSchema = z.object({
 /** Saves the question first, whatever comes after. The lesson may have been edited since: it keeps its own words. */
 export async function parkQuestion(parked: z.input<typeof parkSchema>): Promise<{ ref: string; handoff: Handoff | null }> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { lessonId, ask, ...question } = parkSchema.parse(parked);
   const ref = await park(learner.id, lessonId, question);
   return { ref, handoff: ask ? await handOff(learner.id, question.id) : null };
@@ -72,6 +74,7 @@ const rewordSchema = z.object({ id, question: questionText });
 
 export async function rewordQuestion(changed: z.input<typeof rewordSchema>): Promise<boolean> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { id, question } = rewordSchema.parse(changed);
   return reword(learner.id, id, question);
 }
@@ -80,6 +83,7 @@ const removeSchema = z.object({ id });
 
 export async function removeQuestion(removed: z.input<typeof removeSchema>): Promise<boolean> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   return remove(learner.id, removeSchema.parse(removed).id);
 }
 
@@ -88,6 +92,7 @@ const answerSchema = z.object({ id, answer: z.string().trim().min(1).max(longest
 /** The learner answers a question in their own words. */
 export async function answerQuestion(answered: z.input<typeof answerSchema>): Promise<boolean> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { id, answer } = answerSchema.parse(answered);
   return answerInOwnWords(learner.id, id, answer);
 }

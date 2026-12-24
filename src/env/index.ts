@@ -132,17 +132,45 @@ const vaultSchema = z
     };
   });
 
+const syncSchema = z
+  .object({
+    VAULT_REPOSITORY: optional(z.string()),
+    NOTES_WRITE_TOKEN: optional(z.string().regex(/^\w+$/, "must be one GitHub token")),
+    EXCHANGE_REPOSITORY: optional(z.string().regex(/^[\w.-]+\/[\w.-]+$/, "must look like owner/name")),
+  })
+  .transform(({ VAULT_REPOSITORY, NOTES_WRITE_TOKEN, EXCHANGE_REPOSITORY }, ctx) => {
+    const refuse = (name: string, message: string) => {
+      ctx.addIssue({ code: "custom", path: [name], message });
+      return z.NEVER;
+    };
+    if (!NOTES_WRITE_TOKEN) {
+      return EXCHANGE_REPOSITORY ? refuse("NOTES_WRITE_TOKEN", "is missing. EXCHANGE_REPOSITORY cannot be used without it") : null;
+    }
+    if (!VAULT_REPOSITORY && !EXCHANGE_REPOSITORY) {
+      return refuse("NOTES_WRITE_TOKEN", "is set, but neither VAULT_REPOSITORY nor EXCHANGE_REPOSITORY is");
+    }
+    if (EXCHANGE_REPOSITORY && EXCHANGE_REPOSITORY.toLowerCase() === VAULT_REPOSITORY?.toLowerCase()) {
+      return refuse("EXCHANGE_REPOSITORY", "must be another repository than VAULT_REPOSITORY");
+    }
+    return { token: NOTES_WRITE_TOKEN, exchange: EXCHANGE_REPOSITORY ?? null };
+  });
+
 /** Where the vault is read from. */
 export type VaultSettings = NonNullable<z.infer<typeof vaultSchema>>;
 /** `vault` is null until one is connected; everything else works without it. */
-export type Env = z.infer<typeof schema> & { vault: VaultSettings | null };
+export type Env = z.infer<typeof schema> & {
+  vault: VaultSettings | null;
+  /** For writing notes to the vault and for the exchange (ADR 11). Null: the app does neither. */
+  sync: z.infer<typeof syncSchema>;
+};
 
 /** Parses the variables of `base` and of the vault, and names every bad one in a single error. */
 function parse<T>(base: z.ZodType<T>, values: NodeJS.ProcessEnv, failure: string) {
   const settings = base.safeParse(values);
   const vault = vaultSchema.safeParse(values);
-  if (settings.success && vault.success) return { ...settings.data, vault: vault.data };
-  const issues = [...(settings.error?.issues ?? []), ...(vault.error?.issues ?? [])];
+  const sync = syncSchema.safeParse(values);
+  if (settings.success && vault.success && sync.success) return { ...settings.data, vault: vault.data, sync: sync.data };
+  const issues = [...(settings.error?.issues ?? []), ...(vault.error?.issues ?? []), ...(sync.error?.issues ?? [])];
   throw new Error(`${failure}\n${issues.map(({ path, message }) => `  ${path.join(".")}: ${message}`).join("\n")}`);
 }
 

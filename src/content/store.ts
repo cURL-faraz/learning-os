@@ -124,13 +124,17 @@ const storedSchema = z.object({
   files: z.array(z.tuple([z.string(), z.string()])),
   unreadable: z.array(z.tuple([z.string(), z.enum(unreadableReasons)])),
   ignored: z.array(z.string()),
+  notes: z.array(z.tuple([z.string(), z.string()])),
+  unreadNotes: z.array(z.string()),
 });
 
-function writeFiles({ files, unreadable, ignored }: Snapshot): string {
+function writeFiles({ files, unreadable, ignored, notes, unreadNotes }: Snapshot): string {
   const stored: z.input<typeof storedSchema> = {
     files: [...files],
     unreadable: [...unreadable],
     ignored: [...ignored],
+    notes: [...notes],
+    unreadNotes: [...unreadNotes],
   };
   return JSON.stringify(stored);
 }
@@ -148,6 +152,8 @@ async function readSnapshot(source: string): Promise<Snapshot | undefined> {
       files: new Map(stored.files),
       unreadable: new Map(stored.unreadable),
       ignored: stored.ignored,
+      notes: new Map(stored.notes),
+      unreadNotes: stored.unreadNotes,
     }
   );
 }
@@ -171,6 +177,19 @@ export async function getLesson(id: string): Promise<Lesson | undefined> {
 export async function getBoard(id: string): Promise<Board | undefined> {
   return (await currentForRequest())?.vault.board(id);
 }
+
+/** What the learner wrote in `Notes/Mine/` of the vault: path to text, and the files that could not be taken over. */
+export async function getVaultNotes(): Promise<{ notes: ReadonlyMap<string, string>; unread: readonly string[] }> {
+  if (!(await currentForRequest())) return { notes: new Map(), unread: [] };
+  const { notes, unreadNotes } = shared.learningOsVault?.snapshot ?? {};
+  return { notes: notes ?? new Map<string, string>(), unread: unreadNotes ?? [] };
+}
+
+/**
+ * The vault as it is stored now, not as it was when this request began. For work that goes on after a
+ * response. Null when no vault is connected.
+ */
+export const getLatestVault = async (): Promise<Pick<Vault, "lesson" | "roadmaps"> | null> => (await loadCurrent())?.vault ?? null;
 
 /** Null when no vault is connected. */
 export async function getContentStatus(): Promise<ContentStatus | null> {

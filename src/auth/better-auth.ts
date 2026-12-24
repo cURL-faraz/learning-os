@@ -21,6 +21,18 @@ function isAllowed(account: { providerId: string; accountId: string }): boolean 
   return allowed !== null && account.providerId === "github" && account.accountId === allowed;
 }
 
+/** The learner, for work that no login session starts, such as GitHub's webhook. Null before the first login. */
+export async function findLearnerId(): Promise<string | null> {
+  const allowed = getEnv().ALLOWED_GITHUB_ID;
+  if (allowed === null) return null;
+  const db = await getDb();
+  const [found] = await db
+    .select({ id: loginAccount.userId })
+    .from(loginAccount)
+    .where(and(eq(loginAccount.providerId, "github"), eq(loginAccount.accountId, allowed)));
+  return found?.id ?? null;
+}
+
 /** ADR 4: does this row belong to the one allowed GitHub account, right now? */
 export async function ownsAllowedAccount(learnerId: string): Promise<boolean> {
   const allowed = getEnv().ALLOWED_GITHUB_ID;

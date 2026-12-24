@@ -236,6 +236,40 @@ export const parkedQuestion = pgTable(
   ],
 );
 
+/**
+ * What the app knows of its files in the two private repositories (ADR 11), so that it asks GitHub only
+ * when something may differ. The sync module owns both tables. Deleting their rows loses nothing: the
+ * files are compared with the repository again.
+ */
+export const syncState = pgTable(
+  "sync_state",
+  {
+    learnerId: learnerId(),
+    kind: text("kind", { enum: ["notes", "due", "answers"] }).notNull(),
+    repository: text("repository").notNull(),
+    /** By path: the hash of a file that was written, or what became of one that was read. The sync module checks it. */
+    files: jsonb("files").$type<unknown>(),
+    /** The last time everything was as it should be. Null: look again at the next chance. */
+    checkedAt: moment("checked_at"),
+    /** The last commit the app made. */
+    writtenAt: moment("written_at"),
+    /** In plain words. Null after a try that worked. */
+    failure: text("failure"),
+    /** After a failure: not before this moment. */
+    retryAt: moment("retry_at"),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.kind, table.repository] })],
+);
+
+/** Only one server instance syncs at a time. What others ask meanwhile is remembered here. */
+export const syncRun = pgTable("sync_run", {
+  learnerId: learnerId().primaryKey(),
+  askedAt: moment("asked_at").notNull(),
+  holder: uuid("holder"),
+  /** A holder that ended early is not waited for longer than this. */
+  heldUntil: moment("held_until"),
+});
+
 /** What the learner wrote on a lesson's cheat sheet, as Markdown. The notes module owns it. */
 export const ownNotes = pgTable(
   "own_notes",

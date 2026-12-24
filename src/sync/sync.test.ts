@@ -1,0 +1,426 @@
+import { createHmac, randomUUID } from "node:crypto";
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
+import { getDb, learner, loginAccount, questionAnswer, syncRun, syncState, vaultSnapshot } from "@/db";
+import { saveOwnNotes } from "@/notes";
+import { recordStep } from "@/progress";
+import { answerInOwnWords, getAllQuestions, parkQuestion } from "@/questions";
+import { stubEnv } from "../../tests/support/env";
+import { FakeGitHubApi, FakeRepository, type Files } from "../../tests/support/fake-github-api";
+import { getSyncStatus, sync } from "./index";
+import { mayWrite } from "./paths";
+import { openRepository } from "./repository";
+
+const background: (() => Promise<void>)[] = [];
+vi.mock("next/server", () => ({ after: (work: () => Promise<void>) => background.push(work) }));
+
+const realFetch = globalThis.fetch;
+const secret = "s".repeat(32);
+const lessonId = "how-queues-work";
+const noteFile = `Notes/Auto/${lessonId}.md`;
+const atOnce = { quietMs: 0, longestMs: 0 };
+
+let github: FakeGitHubApi;
+let vault: FakeRepository;
+let exchange: FakeRepository;
+let log: MockInstance<typeof console.error>;
+let me = "";
+let count = 0;
+
+async function fixtureVault(): Promise<Files> {
+  const files: Files = {};
+  for (const entry of await readdir("fixtures/vault", { recursive: true, withFileTypes: true })) {
+    const file = path.join(entry.parentPath, entry.name);
+    if (entry.isFile()) files[path.relative("fixtures/vault", file)] = await readFile(file);
+  }
+  return files;
+}
+const settings = (overrides: Record<string, string> = {}) => {
+  stubEnv({
+    VAULT_FOLDER: "", VAULT_REPOSITORY: "someone/vault", VAULT_READ_TOKEN: github.token, VAULT_WEBHOOK_SECRET: secret,
+    NOTES_WRITE_TOKEN: github.token, EXCHANGE_REPOSITORY: "someone/exchange", ...overrides,
+  });
+};
+/** The settings are read once per process. */
+vi.mock("@/env", async (load) => {
+  const real = await load<typeof import("@/env")>();
+  return { ...real, getEnv: () => (globalThis as { testEnv?: () => unknown }).testEnv?.() ?? real.getEnv() };
+});
+
+beforeEach(async () => {
+  vault = new FakeRepository({ ...(await fixtureVault()), "Notes/Mine/own.md": "Mine", "README.md": "Hello" });
+  exchange = new FakeRepository({ "SCHEMA.md": "The format", "quizzes/2027-01-05.yaml": "a quiz" });
+  github = new FakeGitHubApi({ "someone/vault": vault, "someone/exchange": exchange });
+  await github.start();
+  vi.stubGlobal("fetch", github.fetchFrom(realFetch));
+  log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  background.length = 0;
+  settings();
+  await freshEnv();
+  delete (globalThis as { learningOsVault?: unknown }).learningOsVault;
+  const db = await getDb();
+  await db.delete(vaultSnapshot);
+  await db.delete(learner);
+  me = `syncer-${++count}`;
+  await db.insert(learner).values({ id: me, name: "Learner", email: `${me}@example.test` });
+  await db.insert(loginAccount).values({ id: randomUUID(), providerId: "github", accountId: "1001", userId: me });
+});
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await github.stop();
+});
+
+/** Reads the settings as they are stubbed now. */
+async function freshEnv() {
+  vi.resetModules();
+  const { getEnv } = await vi.importActual<typeof import("@/env")>("@/env");
+  (globalThis as { testEnv?: () => unknown }).testEnv = getEnv;
+}
+
+async function lesson() {
+  const { getLesson } = await import("@/content");
+  const found = await getLesson(lessonId);
+  if (!found) throw new Error("no lesson");
+  return found;
+}
+const start = async () => recordStep(me, await lesson(), { index: 0, title: (await lesson()).steps[0]?.title ?? "", isSeen: true });
+const park = (question: string) => parkQuestion(me, lessonId, { id: randomUUID(), stepTitle: "x", quote: "", before: "", after: "", question });
+const run = () => sync(me, atOnce);
+/** So that what failed is tried again, and what was checked is checked again. */
+async function later() {
+  await (await getDb()).update(syncState).set({ retryAt: null, checkedAt: null });
+}
+const due = () => JSON.parse(exchange.files["due.json"] ?? "null") as { updatedAt: string; taught: { lesson: string; nodes: string[]; keyPoints: string[] }[]; weak: string[]; parked: { ref: string; lesson: string; question: string }[] };
+const answerFile = (ref: string, more = "answer: First come, first served.") => `version: 1\nref: ${ref}\nlesson: ${lessonId}\nquestion: Why?\n${more}\n`;
+const answers = async () => (await getAllQuestions(me, () => Promise.resolve(new Map()))).map(({ answer }) => answer?.markdown ?? null);
+const writes = () => github.requests.filter((request) => !request.startsWith("GET"));
+
+describe("which paths may be written", () => {
+  test("cheat sheets in the vault and due.json in the exchange", () => {
+    expect(mayWrite("vault", "Notes/Auto/how-queues-work.md")).toBe(true);
+    expect(mayWrite("exchange", "due.json")).toBe(true);
+  });
+
+  const tricks = [
+    "", "Notes/Auto/", "Notes/Auto/.md", "Notes/Auto/../Mine/a.md", "Notes/Auto/..", "Notes/Auto/../../Lessons/a/lesson.md", "Notes/Auto/a/../../Mine/b.md",
+    "Notes/Auto/a/b.md", "Notes/Auto//a.md", "/Notes/Auto/a.md", "./Notes/Auto/a.md", "Notes/./Auto/a.md", "Notes\\Auto\\a.md", "Notes/Auto/a\\b.md",
+    "Notes/Mine/a.md", "Notes/a.md", "notes/auto/a.md", "Lessons/a/lesson.md", "Roadmaps/a.yaml", "Boards/a.board.yaml", ".github/workflows/a.yml", ".obsidian/app.json",
+    "Notes/Auto/a.md\n", "\nNotes/Auto/a.md", "x\nNotes/Auto/a.md", "Notes/Auto/a.md\0", "Notes/Auto/%2e%2e/a.md", "Notes/Auto/a b.md", "Notes/Auto/A.md", "Notes/Auto/a..md",
+    "Notes/Auto/-a.md", "Notes/Auto/a-.md", "Notes/Auto/a.md.exe", "Notes/Auto/a.yaml", "Notes/Auto/ａ.md", "Notes/Auto/سلام.md", `Notes/Auto/${"a".repeat(300)}.md`, "due.json",
+  ];
+  test.each(tricks)("not %j in the vault", async (trick) => {
+    expect(mayWrite("vault", trick)).toBe(false);
+    const repository = openRepository({ target: "vault", repository: "someone/vault", branch: "main", token: github.token });
+    await expect(repository.write([{ path: noteFile, text: "fine" }, { path: trick, text: "gone" }], "m")).rejects.toThrow("may not write");
+    expect(github.requests).toEqual([]);
+  });
+  test.each([noteFile, "SCHEMA.md", "check/check.ts", "quizzes/2027-01-05.yaml", "questions/2027-01-05-ab.yaml", "x/due.json", "./due.json", "DUE.json", "due.json/x", "due.json\n"])("not %j in the exchange", (trick) => {
+    expect(mayWrite("exchange", trick)).toBe(false);
+  });
+
+  test("a link or a file in the way is not replaced", async () => {
+    vault.push({ "Notes/Auto": { linkTo: "../Lessons" } });
+    await start();
+    await run();
+    expect(vault.history).toEqual(["Someone else", "Someone else"]);
+    expect((await getSyncStatus(me)).notes?.failure).toContain("Move it away");
+  });
+});
+
+describe("writing", () => {
+  test("a cheat sheet and what is due, each in one commit, with every other file as it was", async () => {
+    await start();
+    const ref = await park("Why is\u200b a queue\u00a0fair? می‌شود");
+    const before = vault.files;
+    await run();
+    expect(vault.history).toEqual(["Update the cheat sheets", "Someone else"]);
+    expect(vault.files).toEqual({ ...before, [noteFile]: expect.stringContaining("Learning OS writes this file") as string });
+    expect(exchange.history).toEqual(["Update what is due", "Someone else"]);
+    expect(due()).toEqual({
+      version: 1,
+      updatedAt: expect.any(String) as string,
+      taught: [expect.objectContaining({ lesson: lessonId, nodes: ["queues"] })],
+      weak: [],
+      parked: [{ ref, lesson: lessonId, question: "Why is a queue fair? می‌شود" }],
+    });
+    expect(due().taught[0]?.keyPoints.length).toBeGreaterThan(0);
+    expect(await getSyncStatus(me)).toMatchObject({ notes: { writtenAt: expect.any(Date) as Date, failure: null }, exchange: { failure: null, refused: [] } });
+  });
+
+  test("nothing new asks GitHub nothing, and after a while only looks", async () => {
+    await start();
+    await run();
+    github.requests.length = 0;
+    await run();
+    expect(github.requests).toEqual([]);
+    await later();
+    await run();
+    expect(github.requests).not.toEqual([]);
+    expect(writes()).toEqual([]);
+    expect([vault.history.length, exchange.history.length]).toEqual([2, 2]);
+  });
+
+  test("an answer that is not right makes its nodes weak; an answered question is no longer parked", async () => {
+    await start();
+    const id = randomUUID();
+    await parkQuestion(me, lessonId, { id, stepTitle: "x", quote: "", before: "", after: "", question: "Why?" });
+    await (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId, questionId: "queue-order", nodeIds: ["queues"], response: ["x"], result: "not-yet" });
+    await run();
+    expect(due()).toMatchObject({ weak: ["queues"], parked: [{ question: "Why?" }] });
+    await answerInOwnWords(me, id, "Because.");
+    await run();
+    expect(due()).toMatchObject({ weak: ["queues"], parked: [], taught: [] });
+  });
+
+  test("a push by someone else in between loses nothing on either side", async () => {
+    await start();
+    let pushes = 0;
+    github.before = (request) => {
+      if (request.startsWith("PATCH /repos/someone/vault") && pushes < 2) vault.push({ [`Notes/Mine/${++pushes}.md`]: "Written meanwhile" });
+      return undefined;
+    };
+    await run();
+    expect(vault.history).toEqual(["Update the cheat sheets", "Someone else", "Someone else", "Someone else"]);
+    expect(vault.files).toMatchObject({ "Notes/Mine/1.md": "Written meanwhile", "Notes/Mine/2.md": "Written meanwhile", [noteFile]: expect.any(String) as string });
+  });
+
+  test("an edit by hand in Notes/Auto is overwritten when it is looked at again", async () => {
+    await start();
+    await run();
+    const text = vault.files[noteFile];
+    vault.push({ [noteFile]: "By hand" });
+    await later();
+    await run();
+    expect(vault.files[noteFile]).toBe(text);
+  });
+
+  test("a lesson with a mistake in it keeps its file", async () => {
+    await start();
+    await run();
+    const text = vault.files[noteFile];
+    vault.push({ [`Lessons/${lessonId}/lesson.md`]: "broken" });
+    const { refreshContent } = await import("@/content");
+    await refreshContent();
+    await saveOwnNotes(me, lessonId, { text: "More", version: 0 });
+    await run();
+    expect(vault.files[noteFile]).toBe(text);
+  });
+
+  test("a vault that cannot be read changes no file", async () => {
+    await start();
+    await run();
+    const files = vault.files;
+    await (await getDb()).delete(vaultSnapshot);
+    delete (globalThis as { learningOsVault?: unknown }).learningOsVault;
+    github.before = (request) => (request.includes("someone/vault") ? { status: 500 } : undefined);
+    await later();
+    await run();
+    expect(vault.files).toEqual(files);
+    expect(due().taught).toEqual([]);
+    expect((await getSyncStatus(me)).notes?.failure).toContain("GitHub refused");
+  });
+});
+
+describe("never lost, never twice", () => {
+  test("a run that ended halfway is made up for by the next one", async () => {
+    await start();
+    const db = await getDb();
+    // What an instance leaves that was stopped at work.
+    await db.insert(syncRun).values({ learnerId: me, askedAt: new Date(), holder: randomUUID(), heldUntil: new Date(Date.now() + 60_000) });
+    await run();
+    expect(vault.history).toHaveLength(1);
+    await db.update(syncRun).set({ heldUntil: new Date(Date.now() - 1) });
+    await run();
+    expect(vault.history).toHaveLength(2);
+  });
+
+  test("a change during a run is written by the instance that runs", async () => {
+    await start();
+    let isAsked = false;
+    github.before = (request) => {
+      if (request.startsWith("PATCH /repos/someone/exchange") && !isAsked) {
+        isAsked = true;
+        background.push(async () => {
+          await saveOwnNotes(me, lessonId, { text: "Written later", version: 0 });
+          await run();
+        });
+        void background.pop()?.();
+      }
+      return undefined;
+    };
+    await run();
+    await vi.waitFor(() => { expect(vault.files[noteFile]).toContain("Written later"); });
+  });
+
+  test("many chances at once make one commit", async () => {
+    await start();
+    await Promise.all(Array.from({ length: 6 }, () => sync(me, { quietMs: 50, longestMs: 1000 })));
+    expect([vault.history.length, exchange.history.length]).toEqual([2, 2]);
+  });
+});
+
+describe("when GitHub does not help", () => {
+  const answers = {
+    down: { status: 503 }, expired: { status: 401 }, forbidden: { status: 403 }, gone: { status: 404 }, moved: { status: 301, headers: { location: "https://example.test/" } },
+    limited: { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + 1800) } }, slower: { status: 429, headers: { "retry-after": "900" } }, odd: { status: 200, body: "?" },
+  };
+  test.each([
+    ["down", "status 503"], ["expired", "wrong or has expired"], ["forbidden", "no access"], ["gone", "no access"], ["moved", "new name"], ["limited", "tries again later"], ["slower", "tries again later"], ["odd", "unexpected answer"],
+  ] as const)("%s: the app says so, waits, and goes on when it can", async (kind, words) => {
+    await start();
+    github.before = () => answers[kind];
+    await run();
+    const status = await getSyncStatus(me);
+    expect(status.notes?.failure).toContain(words);
+    expect(status.exchange?.failure).toContain(words);
+    expect(JSON.stringify([status, log.mock.calls])).not.toContain(github.token);
+    github.requests.length = 0;
+    await run();
+    expect(github.requests).toEqual([]);
+    const [row] = await (await getDb()).select().from(syncState);
+    if (kind === "limited" || kind === "slower") expect(row?.retryAt?.getTime()).toBeGreaterThan(Date.now() + 800_000);
+    github.before = undefined;
+    await later();
+    await run();
+    expect(vault.files[noteFile]).toBeDefined();
+    expect(await getSyncStatus(me)).toMatchObject({ notes: { failure: null }, exchange: { failure: null } });
+  });
+
+  test("no connection: the token is in no message", async () => {
+    await start();
+    vi.stubGlobal("fetch", () => Promise.reject(new Error(`Bearer ${github.token}`)));
+    await run();
+    expect((await getSyncStatus(me)).notes?.failure).toContain("could not be reached");
+    expect(JSON.stringify(await (await getDb()).select().from(syncState))).not.toContain(github.token);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(github.token);
+  });
+
+  test("a protected branch is not tried for ever", async () => {
+    await start();
+    github.before = (request) => (request.startsWith("PATCH") ? { status: 422 } : undefined);
+    await run();
+    expect((await getSyncStatus(me)).notes?.failure).toContain("protected");
+  });
+});
+
+describe("answers from the exchange", () => {
+  test("a good one is taken in once, and a corrected one again", async () => {
+    await start();
+    const ref = await park("Why?");
+    const file = `questions/2027-01-05-${ref}.yaml`;
+    exchange.push({ [file]: answerFile(ref) });
+    await run();
+    expect(await answers()).toEqual(["First come, first served."]);
+    expect(due().parked).toEqual([]);
+    expect(vault.files[noteFile]).toContain("First come, first served");
+    exchange.push({ [file]: answerFile(ref, "answer: Better.") });
+    await later();
+    github.requests.length = 0;
+    await run();
+    expect(await answers()).toEqual(["Better."]);
+    expect(github.requests.filter((request) => request.includes("exchange/git/blobs/")).length).toBeLessThanOrEqual(2);
+  });
+
+  const hostile: [string, (ref: string) => Files][] = [
+    ["an anchor", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: &a hi\nsources: [*a]") })],
+    ["a tag", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: !!str secret-words") })],
+    ["a field twice", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: secret-words\nanswer: b") })],
+    ["an unknown field", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: a\nsecret-words: b") })],
+    ["__proto__", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: a\n__proto__: { ref: b }") })],
+    ["a link", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: See https://secret-words.test") })],
+    ["HTML", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: <img src=secret-words>") })],
+    ["a directive", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: `%YAML 1.1\n---\n${answerFile(ref)}` })],
+    ["two documents", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: `${answerFile(ref)}---\na: b\n` })],
+    ["deep nesting", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, `answer: ${"[".repeat(7000)}`) })],
+    ["too much", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, `answer: ${"secret-words ".repeat(2000)}`) })],
+    ["no text", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: new Uint8Array([0xff, 0xfe, 0x00]) })],
+    ["another ref than its name", (ref) => ({ [`questions/2027-01-05-zz.yaml`]: answerFile(ref) })],
+    ["a ref nobody asked", () => ({ [`questions/2027-01-05-zz.yaml`]: answerFile("zz") })],
+    ["no real date", (ref) => ({ [`questions/2027-02-31-${ref}.yaml`]: answerFile(ref) })],
+    ["another folder", (ref) => ({ [`questions/x/2027-01-05-${ref}.yaml`]: answerFile(ref) })],
+    ["a link to a file", (ref) => ({ [`questions/2027-01-05-${ref}.yaml`]: { linkTo: "../due.json" } })],
+  ];
+  test.each(hostile)("%s changes nothing and is reported without its words", async (_, files) => {
+    await start();
+    const ref = await park("Why?");
+    exchange.push(files(ref));
+    await run();
+    expect(await answers()).toEqual([null]);
+    const refused = (await getSyncStatus(me)).exchange?.refused ?? [];
+    expect(refused).toHaveLength(1);
+    expect(refused[0]?.file).toMatch(/^questions\//);
+    expect(refused[0]?.reason).not.toBe("");
+    expect(JSON.stringify([refused, log.mock.calls])).not.toContain("secret-words");
+    // Its neighbours still count.
+    exchange.push({ [`questions/2027-01-06-${ref}.yaml`]: answerFile(ref) });
+    await later();
+    await run();
+    expect(await answers()).toEqual(["First come, first served."]);
+  });
+
+  test("a name with signs that turn text around is shown without them", async () => {
+    exchange.push({ [`questions/\u202e\n${"x".repeat(200)}.yaml`]: "x" });
+    await run();
+    const [refused] = (await getSyncStatus(me)).exchange?.refused ?? [];
+    expect(refused?.file).toMatch(/^questions\/��x+…$/);
+  });
+});
+
+describe("the webhook", () => {
+  const push = async (repository: string, paths: string[], { key = secret, ref = "refs/heads/main" } = {}) => {
+    const { POST } = await import("@/app/api/content/webhook/route" as string) as { POST: (request: Request) => Promise<Response> };
+    const after = (repository === "someone/vault" ? vault : exchange).head;
+    const body = JSON.stringify({ ref, after, repository: { full_name: repository }, commits: [{ added: paths, modified: [], removed: [] }] });
+    const response = await POST(new Request("http://localhost/api/content/webhook", {
+      method: "POST", body, headers: { "x-github-event": "push", "x-hub-signature-256": `sha256=${createHmac("sha256", key).update(body).digest("hex")}` },
+    }));
+    return { status: response.status, body: (await response.json()) as unknown };
+  };
+
+  test("the app's own commits start nothing", async () => {
+    await start();
+    await run();
+    github.requests.length = 0;
+    expect(await push("someone/vault", [noteFile])).toEqual({ status: 200, body: { refreshed: false } });
+    expect(await push("someone/exchange", ["due.json"])).toEqual({ status: 200, body: { accepted: false } });
+    expect(background).toEqual([]);
+    expect(github.requests).toEqual([]);
+  });
+
+  test("an answer that arrives is read again, although it was read just now", async () => {
+    await start();
+    const ref = await park("Why?");
+    await run();
+    exchange.push({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref) });
+    expect(await push("Someone/Exchange", [`questions/2027-01-05-${ref}.yaml`])).toEqual({ status: 200, body: { accepted: true } });
+    expect(background).toHaveLength(1);
+    // Even when that work never ran, the next chance has it.
+    await run();
+    expect(await answers()).toEqual(["First come, first served."]);
+  });
+
+  test("a push to the vault reads it, and brings the notes up to date", async () => {
+    await start();
+    expect(await push("someone/vault", ["Lessons/x/lesson.md", noteFile])).toMatchObject({ status: 200, body: { refreshed: true } });
+    expect(background).toHaveLength(1);
+  });
+
+  test("a wrong signature, another repository and another branch do nothing", async () => {
+    expect((await push("someone/exchange", ["questions/a"], { key: "x".repeat(32) })).status).toBe(401);
+    expect((await push("other/repository", ["questions/a"])).status).toBe(404);
+    expect(await push("someone/exchange", ["questions/a"], { ref: "refs/heads/draft" })).toEqual({ status: 200, body: { accepted: false } });
+    expect(background).toEqual([]);
+  });
+});
+
+test("without the settings nothing is asked, stored or written", async () => {
+  settings({ NOTES_WRITE_TOKEN: "", EXCHANGE_REPOSITORY: "" });
+  await freshEnv();
+  await start();
+  github.requests.length = 0;
+  await run();
+  expect(github.requests).toEqual([]);
+  expect(await (await getDb()).select().from(syncRun)).toEqual([]);
+  expect(await getSyncStatus(me)).toEqual({ notes: null, exchange: null });
+});
