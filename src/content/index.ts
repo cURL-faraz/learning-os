@@ -5,13 +5,15 @@ import "server-only";
 export {
   getBoard,
   getContentStatus,
+  getLatestVault,
   getLesson,
   getRoadmap,
   getRoadmaps,
+  getVaultNotes,
   refreshContent,
   type ContentStatus,
 } from "./store";
-export { receivePush } from "./webhook";
+export { receivePush, type ForeignPush } from "./webhook";
 export type { Board } from "./vault";
 
 // Checking content, for the check command and tests.

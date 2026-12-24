@@ -72,7 +72,7 @@ export function githubSource(options: { repository: string; branch: string; toke
       const listing = await getJson("the file list", `git/trees/${commit.commit.tree.sha}?recursive=1`, treeSchema);
       if (listing.truncated) throw new ContentSourceError(`The ${name} has too many files to list.`);
 
-      const known = new Map([...(previous?.files.values() ?? [])].map((text) => [blobHash(text), text]));
+      const known = new Map([...(previous?.files.values() ?? []), ...(previous?.notes.values() ?? [])].map((text) => [blobHash(text), text]));
       const draft = new SnapshotDraft(name);
       // Mode 100… is a regular file; links and submodules are left out. The list has each file's
       // size, so one that is too large is refused before it is downloaded.

@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { logOut, requireLearner } from "@/auth";
+import { syncSoon } from "@/sync";
 import { parseTheme, THEME_COOKIE, ThemeChoice } from "@/ui";
 import { DayKeeper } from "./day-keeper";
 import { LogOut } from "./log-out";
@@ -10,7 +11,9 @@ import { getToday } from "./today";
 
 // Layouts do not protect the pages inside them: every page calls the guard as well.
 export default async function LearnerLayout({ children }: { children: ReactNode }) {
-  await requireLearner();
+  const { id } = await requireLearner();
+  // Also makes up for what an earlier request could not finish.
+  syncSoon(id);
   const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
   return (
     <>

@@ -28,6 +28,8 @@ const appServer = (name: string, port: number, vault: string) => ({
     VAULT_REPOSITORY: "",
     VAULT_READ_TOKEN: "",
     VAULT_WEBHOOK_SECRET: "",
+    NOTES_WRITE_TOKEN: "",
+    EXCHANGE_REPOSITORY: "",
     // A made-up name. The tests answer for it: nothing goes to Telegram.
     ASK_TELEGRAM_CHAT: "sample_answers_bot",
     SHOW_EXAMPLES: "yes",

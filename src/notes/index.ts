@@ -6,4 +6,5 @@ export { getCheatSheet, getCheatSheets, getNoteFiles, type ReadLessons } from ".
 export { makeCheatSheet, type CheatSheet, type SheetInput } from "./sheet";
 export { cheatSheetMarkdown } from "./markdown";
 export { textsOf, type NoteText, type PartName } from "./entries";
+export { getOwnFile, getOwnFiles, textOfFile, type OwnFile } from "./own-files";
 export { getOwnNotes, saveOwnNotes, type OwnNotes } from "./own-notes";

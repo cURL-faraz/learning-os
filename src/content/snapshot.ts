@@ -12,6 +12,10 @@ export interface Snapshot {
   unreadable: ReadonlyMap<string, (typeof unreadableReasons)[number]>;
   /** Files that look like content but are not where, or named as, the app expects. Not every one, if there are many. */
   ignored: readonly string[];
+  /** What the learner wrote in `Notes/Mine/`, as path to text. It is not lesson content, and never keeps that from being read. */
+  notes: ReadonlyMap<string, string>;
+  /** Files in `Notes/Mine/` that are too large, not text, or too many. */
+  unreadNotes: readonly string[];
 }
 
 /** Where vault files are read from. A failure is always a `ContentSourceError`, never fewer files. */
@@ -23,12 +27,15 @@ export interface ContentSource {
 }
 
 export const vaultFolders = ["Roadmaps", "Lessons", "Boards"];
+export const notesFolder = "Notes";
 
 // Parsing takes time in proportion to size, on the server and while the learner waits. Text is
 // written by hand and stays far below its limit; a generated board can reach 1 MB.
 const MAX_TEXT_KB = 256;
 const MAX_SVG_KB = 1536;
 const MAX_VAULT_MB = 30;
+const MAX_NOTES_MB = 5;
+const MAX_NOTES = 1000;
 
 export const maxKilobytes = (path: string) => (path.endsWith(".svg") ? MAX_SVG_KB : MAX_TEXT_KB);
 
@@ -36,6 +43,9 @@ export const maxKilobytes = (path: string) => (path.endsWith(".svg") ? MAX_SVG_K
 function isContentPath(path: string): boolean {
   return /^(Roadmaps\/[^/]+\.yaml|Lessons\/[^/]+\/lesson\.md|Boards\/[^/]+\.(board\.yaml|light\.svg|dark\.svg))$/.test(path);
 }
+
+/** Not in hidden folders, where Obsidian keeps its own files. */
+const isOwnNote = (path: string) => /^Notes\/Mine\/(?!\.)([^/]+\/(?!\.))*[^/]+\.md$/i.test(path);
 
 /** Someone probably meant this file to be read: it is of the right kind, in or near the right folder. */
 function looksLikeContent(path: string): boolean {
@@ -53,13 +63,18 @@ export class SnapshotDraft {
   readonly #files = new Map<string, string>();
   readonly #unreadable = new Map<string, (typeof unreadableReasons)[number]>();
   readonly #ignored: string[] = [];
+  readonly #notes = new Map<string, string>();
+  readonly #unreadNotes = new Set<string>();
   #totalBytes = 0;
+  #noteBytes = 0;
+  #noteCount = 0;
 
   /** `name` is the source, for messages. */
   constructor(readonly name: string) {}
 
   /** Decides from path and size whether a file is worth reading, and remembers why if not. */
   wants(path: string, bytes: number): boolean {
+    if (isOwnNote(path)) return this.#wantsNote(path, bytes);
     if (!isContentPath(path)) {
       if (looksLikeContent(path)) this.#ignored.push(path);
       return false;
@@ -74,7 +89,28 @@ export class SnapshotDraft {
     return true;
   }
 
+  #wantsNote(path: string, bytes: number): boolean {
+    const fits = bytes <= MAX_TEXT_KB * 1024 && this.#noteBytes + bytes <= MAX_NOTES_MB * 1024 * 1024 && this.#noteCount < MAX_NOTES;
+    if (fits) {
+      this.#noteBytes += bytes;
+      this.#noteCount += 1;
+    } else this.#unreadNotes.add(path);
+    return fits;
+  }
+
+  #addNote(path: string, content: Uint8Array | string): void {
+    try {
+      this.#notes.set(path, typeof content === "string" ? content : new TextDecoder("utf-8", { fatal: true }).decode(content));
+    } catch {
+      this.#unreadNotes.add(path);
+    }
+  }
+
   add(path: string, content: Uint8Array | string): void {
+    if (isOwnNote(path)) {
+      this.#addNote(path, content);
+      return;
+    }
     if (typeof content === "string") {
       this.#files.set(path, content);
       return;
@@ -102,13 +138,17 @@ export class SnapshotDraft {
     const byPath = <T>(entries: Map<string, T>) => [...entries].sort(([a], [b]) => (a < b ? -1 : 1));
     const files = byPath(this.#files);
     const unreadable = byPath(this.#unreadable);
+    const notes = byPath(this.#notes);
+    const unreadNotes = [...this.#unreadNotes].sort();
     // One more than is shown, so that it is known when some are left out.
     const ignored = this.#ignored.sort().slice(0, MAX_PROBLEMS + 1);
     return {
-      version: typeof version === "string" ? version : version(JSON.stringify([files, unreadable, ignored])),
+      version: typeof version === "string" ? version : version(JSON.stringify([files, unreadable, ignored, notes, unreadNotes])),
       files: new Map(files),
       unreadable: new Map(unreadable),
       ignored,
+      notes: new Map(notes),
+      unreadNotes,
     };
   }
 }
