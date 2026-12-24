@@ -68,7 +68,7 @@ function Sheet({ sheet, ownNotes }: { sheet: CheatSheet; ownNotes: ReactNode }) 
                   {entries.map(({ id, quote, step }) => (
                     <li key={id} id={id} className="scroll-mt-6">
                       <blockquote dir="auto" className="border-edge border-s-2 ps-4 whitespace-pre-wrap">{quote}</blockquote>
-                      <div className="ps-4">{place(step)}</div>
+                      <div className="ps-[calc(1rem+2px)]">{place(step)}</div>
                     </li>
                   ))}
                 </ul>
@@ -82,9 +82,9 @@ function Sheet({ sheet, ownNotes }: { sheet: CheatSheet; ownNotes: ReactNode }) 
 
       {(questions.length > 0 || openQuestions > 0) && (
         <Part id="questions" name="Questions" isEmpty={questions.length === 0}>
-          <div className="grid grid-cols-1 gap-8">
+          <div className="grid grid-cols-1 gap-8 print:block print:space-y-5">
             {questions.map(({ id, question, quote, ownAnswer, answer, step }) => (
-              <section key={id} id={id} className="grid scroll-mt-6 grid-cols-1 gap-3">
+              <section key={id} id={id} className="grid scroll-mt-6 grid-cols-1 gap-3 print:break-inside-avoid">
                 <h3 dir="auto" className="text-lg leading-snug font-semibold whitespace-pre-wrap">{question}</h3>
                 {quote && <blockquote dir="auto" className="text-muted border-line line-clamp-3 border-s-2 ps-3">{quote}</blockquote>}
                 {ownAnswer !== null && <Named name="Your answer"><p dir="auto" className="whitespace-pre-wrap">{ownAnswer}</p></Named>}
@@ -117,9 +117,9 @@ function Sheet({ sheet, ownNotes }: { sheet: CheatSheet; ownNotes: ReactNode }) 
 
       {toReview.length > 0 && (
         <Part id="to-review" name="Answers to review">
-          <div className="grid grid-cols-1 gap-8">
+          <div className="grid grid-cols-1 gap-8 print:block print:space-y-5">
             {toReview.map(({ id, prompt, result, response, answer, explanation, step }) => (
-              <section key={id} id={id} className="grid scroll-mt-6 grid-cols-1 gap-3">
+              <section key={id} id={id} className="grid scroll-mt-6 grid-cols-1 gap-3 print:break-inside-avoid">
                 <h3 dir="auto" className="text-lg leading-snug font-semibold whitespace-pre-wrap">{prompt}</h3>
                 <Named name="The answer"><Texts texts={answer} /></Named>
                 <p dir="auto" className="whitespace-pre-wrap">{explanation}</p>
@@ -133,9 +133,9 @@ function Sheet({ sheet, ownNotes }: { sheet: CheatSheet; ownNotes: ReactNode }) 
 
       {code.length > 0 && (
         <Part id="your-code" name="Your code">
-          <div className="grid grid-cols-1 gap-8">
+          <div className="grid grid-cols-1 gap-8 print:block print:space-y-5">
             {code.map(({ id, title, code, step }) => (
-              <section key={id} id={id} className="scroll-mt-6">
+              <section key={id} id={id} className="scroll-mt-6 print:break-inside-avoid">
                 <h3 dir="auto" className="mb-3 text-lg leading-snug font-semibold">{title}</h3>
                 <CodeLines code={code} />
                 {place(step)}

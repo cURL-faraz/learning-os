@@ -102,8 +102,12 @@
   @page {
     margin: 16mm;
   }
+  :root {
+    font-size: 85%;
+  }
   body {
     font-size: 10.5pt;
+    line-height: 1.45;
   }
   h1 {
     font-size: 20pt;

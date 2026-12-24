@@ -87,6 +87,11 @@ test("a cheat sheet has all that the learner did, and the place of each", async 
     code: [{ title: "Take the next one", code: "my_code()", step: 1 }],
   });
   expect(await getCheatSheets(me, reading(lesson))).toEqual([sheet]);
+  // The search reads what is shown, not its Markdown.
+  const texts = sheet ? textsOf(sheet) : [];
+  expect(texts.map(({ part }) => part)).toEqual(["Outcome", "Key point", "Key point", "Key point", "Highlight", "Highlight", "Own notes", "Question", "Answer to review", "Code"]);
+  expect(texts.find(({ part }) => part === "Own notes")?.text.trim()).toBe("Remember the shop.");
+  expect(texts.find(({ part }) => part === "Question")?.text).toContain("Yes, by order.");
 });
 
 test("what was not answered, passed or got wrong gives nothing away, in no form", async () => {

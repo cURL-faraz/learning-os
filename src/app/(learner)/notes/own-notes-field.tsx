@@ -27,7 +27,7 @@ export function OwnNotesField({ notes, ref }: { notes: OwnNotesState; ref?: Ref<
         aria-invalid={state === "too-long" || undefined}
         onChange={({ target }) => { write(target.value); }}
         onBlur={() => void save()}
-        className="bg-surface border-edge max-h-[60dvh] min-h-40 w-full resize-none rounded-lg border px-3 py-2 field-sizing-content"
+        className="bg-surface border-edge max-h-[60dvh] min-h-40 w-full resize-none rounded-lg border px-3 py-2 field-sizing-content focus-visible:-outline-offset-2"
       />
       <p id={`${id}-state`} className="text-muted text-sm">
         {state === "saving" ? "Saving…" : state === "saved" ? (hasSaved ? "Saved." : "Saves by itself. You can use Markdown.") : "Not saved."}
