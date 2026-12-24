@@ -74,7 +74,7 @@ export function MarkListButton({ marks }: { marks: Marks }) {
 
 export function MarkList({ marks }: { marks: Marks }) {
   return (
-    <div id={listId} hidden={!marks.isListOpen} className="bg-surface border-line w-full rounded-xl border p-2 sm:hidden">
+    <div id={listId} hidden={!marks.isListOpen} className="bg-surface border-line order-1 w-full rounded-xl border p-2 sm:hidden">
       {marks.isListOpen && marks.marks.length === 0 && <p className="text-muted px-3 py-2">No marks yet. Select some text, or press the dots beside a paragraph.</p>}
       <ul>
         {(marks.isListOpen ? marks.marks : []).map((mark) => (

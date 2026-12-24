@@ -13,6 +13,13 @@
       transform: translateX(16px);
     }
   }
+  /* What stands at the edge of the screen waits there meanwhile, or the page would scroll sideways. */
+  --animate-stay-in: stay-in 180ms ease-out;
+  @keyframes stay-in {
+    from {
+      transform: translateX(-16px);
+    }
+  }
 }
 
 @layer base {
@@ -31,6 +38,10 @@
   /* A lesson puts a visual and its text side by side. */
   :root:has([data-wide]) {
     --page: 80rem;
+  }
+
+  .animate-step-in [data-gutter] {
+    animation: var(--animate-stay-in);
   }
 
   /* The bar with Next stays at the bottom of a lesson. What gets the focus stops above it. */

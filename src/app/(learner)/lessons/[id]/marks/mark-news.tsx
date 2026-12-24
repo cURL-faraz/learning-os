@@ -34,7 +34,7 @@ export function MarkNews({ marks }: { marks: Marks }) {
   }, []);
 
   return (
-    <div ref={box} role="status" className="pointer-events-none absolute inset-x-0 bottom-full grid justify-items-center gap-2 pb-2">
+    <div ref={box} aria-live="polite" className="pointer-events-none absolute inset-x-0 bottom-full grid justify-items-center gap-2 pb-2">
       {isUnsaved && (
         <div className="bg-surface border-boundary pointer-events-auto flex items-center gap-3 rounded-xl border py-1 pr-2 pl-4 shadow-lg">
           <span>Your marks could not be saved.</span>

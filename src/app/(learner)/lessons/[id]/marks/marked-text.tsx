@@ -54,12 +54,13 @@ function Paragraph({ block, marks }: { block: Block; marks: Marks }) {
         <>
           <span className="sr-only select-none">You stopped here.</span>
           <span aria-hidden="true" className="border-focus pointer-events-none absolute inset-x-0 -bottom-2.25 border-t-2 border-dashed" />
-          <span aria-hidden="true" className="pointer-events-none absolute -right-5 -bottom-4 sm:-right-6"><MarkIcon look="stop" /></span>
+          <span aria-hidden="true" data-gutter className="pointer-events-none absolute -right-5 -bottom-4 sm:-right-6"><MarkIcon look="stop" /></span>
         </>
       )}
       {hasControl && (
         <button
           type="button"
+          data-gutter
           title="Mark this paragraph"
           aria-label={`Mark the paragraph “${start.length > 40 ? `${start.slice(0, 40)}…` : start}”`}
           aria-haspopup="dialog"

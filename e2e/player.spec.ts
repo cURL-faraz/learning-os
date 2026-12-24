@@ -211,8 +211,8 @@ test("the whole lesson works with the keyboard alone", async ({ page }) => {
   await expect(stepTitle(page, "Spaces count")).toBeFocused();
   await press("ArrowLeft");
   await expect(stepTitle(page, "Wait your turn")).toBeFocused();
-  // The drawing and the board's three buttons come first.
-  for (let stop = 0; stop < 5; stop++) await press("Tab");
+  // The control of the paragraph, the drawing and the board's three buttons come first.
+  for (let stop = 0; stop < 6; stop++) await press("Tab");
   await expect(page.locator("summary", { hasText: "Under the hood" })).toBeFocused();
   await press("Enter");
   await expect(page.getByText("moves every other item")).toBeVisible();

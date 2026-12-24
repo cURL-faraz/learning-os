@@ -182,10 +182,11 @@ export function LessonPlayer(props: Props) {
     <div ref={top} data-wide className="relative -mb-10 lg:-mt-10 flex min-h-[calc(100dvh-1rem)] scroll-mt-4 flex-col wrap-anywhere sm:-mb-16">
       <div className="mb-8 flex flex-wrap items-center justify-between gap-x-8 gap-y-2 sm:mb-10">
         <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{lesson.title}</h1>
-        {isSeen && <StepRail titles={titles} step={step} isDone={standing.isDone} onPick={goTo} beside={<MarkListButton marks={marks} />} />}
+        {isSeen && <StepRail titles={titles} step={step} isDone={standing.isDone} onPick={goTo} />}
+        {isSeen && <MarkListButton marks={marks} />}
         {isSeen && <MarkList marks={marks} />}
         {!moves && (
-          <p className="text-muted w-full">
+          <p className="text-muted order-1 w-full">
             About {count(lesson.timeBox, "minute")} in all. Your place is saved as you go.
           </p>
         )}

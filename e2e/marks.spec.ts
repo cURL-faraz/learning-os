@@ -50,7 +50,8 @@ async function pressMark(page: Page, words = "", clickCount = 1) {
   await page.mouse.click(x, y, { clickCount });
 }
 const placeOfMark = (page: Page, words: string) =>
-   page.locator("mark", { hasText: words }).first().evaluate((piece) => {
+  page.locator("mark", { hasText: words }).first().evaluate((piece) => {
+    piece.scrollIntoView({ block: "center" });
     const { x = 0, y = 0, width = 0, height = 0 } = piece.getClientRects()[0] ?? {};
     return { x: x + width / 2, y: y + height / 2 };
   });
@@ -90,7 +91,7 @@ test("a selection is highlighted, changed, removed and put back, and it is there
   await choose(page, "Remove");
   await expect(page.locator("mark")).toHaveCount(0);
   await expect.poll(saved).toEqual([]);
-  await expect(page.getByRole("status").filter({ hasText: "Highlight removed." })).toBeVisible();
+  await expect(page.getByText("Highlight removed.")).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator("mark")).toHaveCount(1);
   await expect.poll(saved).toHaveLength(1);
@@ -342,7 +343,7 @@ test("a mark that cannot be saved stays on the screen and says so, and goes in w
   await expect(page.locator("mark")).toHaveCount(1);
   await shoot(page, "wide-failed");
   await page.unroute("**/lessons/**");
-  await page.getByRole("status").filter({ hasText: "Your marks" }).getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("Your marks could not be saved.")).toHaveCount(0);
   await expect.poll(async () => (await saved()).length).toBe(1);
 });
@@ -419,5 +420,6 @@ test.describe("on a touch screen", () => {
     const { x, y } = await placeOfMark(page, "tell it to a friend.");
     await page.touchscreen.tap(x, y);
     await expect(menu(page).getByRole("button", { name: "Remove" })).toBeVisible();
+    await shoot(page, "touch-highlight");
   });
 });
