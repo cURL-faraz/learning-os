@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import type { Lesson } from "@/content";
 import { getDb, parkedQuestion } from "@/db";
 import { finderFor } from "@/marks";
@@ -53,7 +53,7 @@ export async function getQuestions(learnerId: string, lesson: Lesson): Promise<P
     .select()
     .from(parkedQuestion)
     .where(and(eq(parkedQuestion.learnerId, learnerId), eq(parkedQuestion.lessonId, lesson.id)))
-    .orderBy(parkedQuestion.createdAt);
+    .orderBy(parkedQuestion.createdAt, parkedQuestion.id);
   if (!rows.length) return [];
   const find = findIn(lesson);
   return rows.map((row) => read(row, find));
@@ -62,7 +62,7 @@ export async function getQuestions(learnerId: string, lesson: Lesson): Promise<P
 /** Every parked question, oldest first, also those of lessons that cannot be read. */
 export async function getAllQuestions(learnerId: string, readLessons: ReadLessons): Promise<ParkedQuestion[]> {
   const db = await getDb();
-  const rows = await db.select().from(parkedQuestion).where(eq(parkedQuestion.learnerId, learnerId)).orderBy(parkedQuestion.createdAt);
+  const rows = await db.select().from(parkedQuestion).where(eq(parkedQuestion.learnerId, learnerId)).orderBy(parkedQuestion.createdAt, parkedQuestion.id);
   return readAll(rows, readLessons);
 }
 
@@ -95,15 +95,28 @@ const newRef = () => `q${Array.from({ length: 5 }, () => refSigns[randomInt(refS
 /** As it is saved: without control characters, which the database refuses, and with one kind of line end. */
 const clean = (text: string) => text.toWellFormed().replace(/\r\n?/g, "\n").replace(/(?![\n\t])\p{Cc}/gu, "").trim();
 
-/** Parks a question and gives its ref. Parking the same one again only changes its words. */
-export async function parkQuestion(learnerId: string, lessonId: string, input: QuestionInput): Promise<string> {
+/**
+ * Parks a question and gives its ref. Parking the same one again gives the same ref. `sent` is what was sent
+ * under this id before, when the reply got lost: the new words may then take the place of those. Gives null
+ * when other words are there, or when it is answered: then nothing is written, and it needs an id of its own.
+ */
+export async function parkQuestion(learnerId: string, lessonId: string, input: QuestionInput, sent?: string | null): Promise<string | null> {
   const { id, stepTitle, quote, before, after } = input;
   const question = clean(input.question);
   if (!question) throw new Error("A question needs words.");
   const db = await getDb();
   for (let tries = 0; tries < 5; tries++) {
-    const [known] = await db.update(parkedQuestion).set({ question }).where(mine(learnerId, id)).returning({ ref: parkedQuestion.ref });
-    if (known) return known.ref;
+    const [known] = await db.select().from(parkedQuestion).where(mine(learnerId, id));
+    if (known?.question === question) return known.ref;
+    if (known) {
+      if (typeof sent !== "string") return null;
+      const [changed] = await db
+        .update(parkedQuestion)
+        .set({ question })
+        .where(and(mineAndOpen(learnerId, id), eq(parkedQuestion.question, clean(sent))))
+        .returning({ ref: parkedQuestion.ref });
+      return changed?.ref ?? null;
+    }
     const [parked] = await db
       .insert(parkedQuestion)
       .values({ id, learnerId, lessonId, ref: newRef(), stepTitle, quote, before, after, question })
@@ -119,12 +132,15 @@ const isOpen = and(isNull(parkedQuestion.answer), isNull(parkedQuestion.ownAnswe
 const mine = (learnerId: string, id: string) => and(eq(parkedQuestion.id, id), eq(parkedQuestion.learnerId, learnerId));
 const mineAndOpen = (learnerId: string, id: string) => and(mine(learnerId, id), isOpen);
 
-/** Changes the words of an open question. Gives false when it is not open any more, or gone. */
-export async function rewordQuestion(learnerId: string, id: string, words: string): Promise<boolean> {
+/**
+ * Changes the words of an open question. `seen` is how it read when the learner began to change it. Gives
+ * false when it reads otherwise by now, is not open any more, or is gone: then nothing is written.
+ */
+export async function rewordQuestion(learnerId: string, id: string, words: string, seen: string): Promise<boolean> {
   const question = clean(words);
   if (!question) throw new Error("A question needs words.");
   const db = await getDb();
-  return (await db.update(parkedQuestion).set({ question }).where(mineAndOpen(learnerId, id)).returning({ id: parkedQuestion.id })).length > 0;
+  return (await db.update(parkedQuestion).set({ question }).where(and(mineAndOpen(learnerId, id), inArray(parkedQuestion.question, [clean(seen), question]))).returning({ id: parkedQuestion.id })).length > 0;
 }
 
 /** Removes an open question. Gives false when it is answered: then it stays. */
@@ -134,10 +150,16 @@ export async function removeQuestion(learnerId: string, id: string): Promise<boo
   return (await db.select({ id: parkedQuestion.id }).from(parkedQuestion).where(mine(learnerId, id))).length === 0;
 }
 
-/** Saves the learner's own answer, or a better one. It stands beside an answer from the provider. Gives false when the question is gone. */
-export async function answerInOwnWords(learnerId: string, id: string, words: string): Promise<boolean> {
+/**
+ * Saves the learner's own answer, or a better one. It stands beside an answer from the provider. `seen` is
+ * their answer when they began to write, or null. Gives false when there is another one by now, or the
+ * question is gone: then nothing is written.
+ */
+export async function answerInOwnWords(learnerId: string, id: string, words: string, seen: string | null): Promise<boolean> {
   const ownAnswer = clean(words);
   if (!ownAnswer) throw new Error("An answer needs words.");
   const db = await getDb();
-  return (await db.update(parkedQuestion).set({ ownAnswer }).where(mine(learnerId, id)).returning({ id: parkedQuestion.id })).length > 0;
+  // The same words again are a second try whose first answer got lost on the way.
+  const isAsSeen = or(eq(parkedQuestion.ownAnswer, ownAnswer), seen === null ? isNull(parkedQuestion.ownAnswer) : eq(parkedQuestion.ownAnswer, clean(seen)));
+  return (await db.update(parkedQuestion).set({ ownAnswer }).where(and(mine(learnerId, id), isAsSeen)).returning({ id: parkedQuestion.id })).length > 0;
 }

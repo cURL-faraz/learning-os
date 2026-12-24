@@ -58,6 +58,8 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
   const { step, moves } = place;
   const [marks, setMarks] = useState(initial);
   const [menuAt, setMenu] = useState<{ target: MenuTarget; moves: number } | null>(null);
+  const movesNow = useRef(moves);
+  useEffect(() => { movesNow.current = moves; }, [moves]);
   const [news, setNews] = useState<{ text: string; before: Mark[] | null; about?: Range | undefined; moves: number } | null>(null);
   const [isUnsaved, setUnsaved] = useState(false);
   const [isListOpen, setListOpen] = useState(false);
@@ -189,7 +191,8 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
     isListOpen,
     setListOpen,
     news: news?.moves === moves ? news : null,
-    say: (text: string) => { setNews({ text, before: null, moves }); },
+    /** Also for what comes late, when the learner is at another step. */
+    say: (text: string) => { setNews({ text, before: null, moves: movesNow.current }); },
     clearNews: () => { setNews(null); },
     undo: () => { if (news?.before) change(news.before, "Undone.", { canUndo: false }); },
     isUnsaved,

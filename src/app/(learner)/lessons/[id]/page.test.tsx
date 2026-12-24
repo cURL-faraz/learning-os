@@ -231,8 +231,7 @@ test("without a chat, nothing offers to ask, and asking still parks the question
   expect(JSON.stringify((await ReviewPage()).props)).toContain('"askName":null');
   const { ParkedCard } = await import("../../parked/parked-card");
   const question = { ...parked, ref: "q7f3a2", step: 0, range: null, ownAnswer: null, answer: null };
-  const draft = { setDraft: vi.fn(), hasDraft: () => false, saveDraft: () => Promise.resolve(true), clear: vi.fn() };
-  const text = renderToStaticMarkup(<ParkedCard question={question} askName={null} onChange={vi.fn()} onSend={vi.fn()} draft={draft} />);
+  const text = renderToStaticMarkup(<ParkedCard question={question} askName={null} onChange={vi.fn()} onSend={vi.fn()} />);
   expect(text).toContain("Why?");
   expect(text).toContain("Answer it myself");
   expect(text).not.toMatch(/Telegram|Ask/);
@@ -258,6 +257,6 @@ test("a question that is empty or far too long is refused, and one that is gone 
   await expect(parkQuestion({ ...parked, question: "x".repeat(1001), ask: false })).rejects.toThrow("Too big");
   await expect(parkQuestion({ ...parked, quote: "x".repeat(20_001), ask: false })).rejects.toThrow("Too big");
   expect(await askQuestion({ id: parked.id })).toBeNull();
-  expect(await rewordQuestion({ id: parked.id, question: "How?" })).toBe(false);
-  expect(await answerQuestion({ id: parked.id, answer: "So" })).toBe(false);
+  expect(await rewordQuestion({ id: parked.id, question: "How?", seen: "Why?" })).toEqual({ isSaved: false, now: null });
+  expect(await answerQuestion({ id: parked.id, answer: "So", seen: null })).toEqual({ isSaved: false, now: null });
 });

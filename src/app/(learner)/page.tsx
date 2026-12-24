@@ -9,6 +9,7 @@ import { countQuestions } from "@/questions";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
 import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
+import { Again } from "./again";
 import { getLearningState, getToReview, type LearningState, type NoRoadmap } from "./learning-state";
 import { ChangeTime, TimeQuestion } from "./time-choice";
 
@@ -17,10 +18,11 @@ export const metadata: Metadata = { title: "Today" };
 export default async function TodayPage() {
   const { id } = await requireLearner();
   const [state, toReview, parked] = [await getLearningState(id), await getToReview(id), await countQuestions(id)];
+  const done = state.kind === "ready" ? doneLessons(state) : [];
   return (
     <>
       <ToDoNow state={state} />
-      <Again toReview={toReview ?? []} parked={parked} done={state.kind === "ready" ? doneLessons(state) : []} />
+      <Again toReview={toReviewText(toReview ?? [], parked)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
     </>
   );
 }
@@ -89,42 +91,33 @@ function doneLessons({ lessons, progress }: LearningState): Lesson[] {
 
 const DONE_SHOWN = 3;
 
-/** What to come back to. It stays quiet: the next lesson is the main thing on Today. */
-function Again({ toReview, parked, done }: { toReview: ReviewItem[]; parked: { open: number; answered: number }; done: Lesson[] }) {
-  const hasReview = toReview.length + parked.open + parked.answered > 0;
-  if (!hasReview && !done.length) return null;
+/** What is on Review, in words. Null when there is nothing. */
+function toReviewText(toReview: ReviewItem[], parked: { open: number; answered: number }): string | null {
+  if (toReview.length + parked.open + parked.answered === 0) return null;
   const amountOf = (kind: ReviewItem["kind"]) => toReview.filter((item) => item.kind === kind).length;
   const left = [...amounts(amountOf("exercise"), amountOf("question")), ...(parked.open ? [count(parked.open, "parked question")] : [])];
+  return left.length ? listOf(left) : "Your answered questions";
+}
+
+/** What to come back to stays quiet: the next lesson is the main thing on Today. */
+function DoneLessons({ done }: { done: Lesson[] }) {
   return (
-    <div className="border-line mt-12 grid gap-x-12 gap-y-8 border-t pt-8 md:grid-cols-2">
-      {hasReview && (
-        <section aria-labelledby="to-review">
-          <h2 id="to-review" className="text-lg font-semibold">To review</h2>
-          <div className="mt-1 flex min-h-11 flex-wrap items-center justify-between gap-x-6">
-            <span>{left.length ? listOf(left) : "Your answered questions"}</span>
-            <Link href="/review" className={quietLink}>Go to Review</Link>
-          </div>
-        </section>
+    <section aria-labelledby="done">
+      <h2 id="done" className="text-lg font-semibold">Done lessons</h2>
+      <ul role="list" className="mt-1">
+        {done.slice(0, DONE_SHOWN).map(({ id, title }) => (
+          <li key={id} className="flex min-h-11 flex-wrap items-center justify-between gap-x-6">
+            <span id={`done-${id}`} dir="auto">{title}</span>
+            <Link id={`open-${id}`} href={`/lessons/${id}`} aria-labelledby={`open-${id} done-${id}`} className={quietLink}>
+              Review lesson
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {done.length > DONE_SHOWN && (
+        <Link href="/roadmap" className={quietLink}>See all on the roadmap</Link>
       )}
-      {done.length > 0 && (
-        <section aria-labelledby="done">
-          <h2 id="done" className="text-lg font-semibold">Done lessons</h2>
-          <ul role="list" className="mt-1">
-            {done.slice(0, DONE_SHOWN).map(({ id, title }) => (
-              <li key={id} className="flex min-h-11 flex-wrap items-center justify-between gap-x-6">
-                <span id={`done-${id}`} dir="auto">{title}</span>
-                <Link id={`open-${id}`} href={`/lessons/${id}`} aria-labelledby={`open-${id} done-${id}`} className={quietLink}>
-                  Review lesson
-                </Link>
-              </li>
-            ))}
-          </ul>
-          {done.length > DONE_SHOWN && (
-            <Link href="/roadmap" className={quietLink}>See all on the roadmap</Link>
-          )}
-        </section>
-      )}
-    </div>
+    </section>
   );
 }
 

@@ -77,7 +77,7 @@ export function LessonPlayer(props: Props) {
   }, [moves]);
   // After the effect above: going to a mark ends at the mark, not at the top of its step.
   const marks = useMarks({ lessonId: lesson.id, steps, initial: savedMarks, place, isVisit: visitUntil !== null });
-  const parked = useParked({ lessonId: lesson.id, initial: parkedQuestions, title: titles[step] ?? "", place, marks });
+  const parked = useParked({ lesson, initial: parkedQuestions, place, marks });
   const entries = entriesOf(marks, parked);
   const notes = useOwnNotes(lesson.id, ownNotes);
   const { beforeOpenAgain } = place;

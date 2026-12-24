@@ -15,7 +15,10 @@ export interface AskedQuestion {
 /** The learner has to send the question: it is typed in at this address, and here to copy. */
 export interface Handoff {
   url: string;
+  /** All of it, however long. */
   text: string;
+  /** Less than that is typed in, because an address cannot be so long. */
+  isShortened: boolean;
 }
 
 /** Who answers a question. It gets one that is parked already, so nothing is lost when it fails. */

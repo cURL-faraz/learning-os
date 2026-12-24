@@ -40,12 +40,26 @@ export function entriesOf(marks: Marks, parked: Parked): Entry[] {
       words: question.question,
       pick: (button) => {
         marks.setListOpen(false);
-        parked.goTo(question, button);
+        parked.goTo({ question }, button);
+      },
+    },
+  }));
+  const drafts = parked.drafts.map((placed): { at: number; entry: Entry } => ({
+    at: placed.range?.from ?? Infinity,
+    entry: {
+      id: placed.draft.id,
+      step: placed.step,
+      look: "question",
+      name: "Question, not parked yet",
+      words: placed.draft.words,
+      pick: (button) => {
+        marks.setListOpen(false);
+        parked.goTo({ draft: placed }, button);
       },
     },
   }));
   const orderOf = (step: number | null) => step ?? Infinity;
-  return [...own, ...questions]
+  return [...own, ...questions, ...drafts]
     .sort((a, b) => (a.entry.step === b.entry.step ? (a.at === b.at ? 0 : a.at - b.at) : orderOf(a.entry.step) - orderOf(b.entry.step)))
     .map(({ entry }) => entry);
 }
