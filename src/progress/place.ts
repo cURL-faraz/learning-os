@@ -28,6 +28,12 @@ export interface SavedPlace {
   doneAt: Date | null;
 }
 
+/** What a lesson's row has before the learner goes to a step. `furthestTrail` is null in one from before it was kept. */
+export interface Trails {
+  trail: string[];
+  furthestTrail: string[] | null;
+}
+
 /** Of a lesson that has no saved place. */
 export const nowhere: SavedPlace = { trail: [], endTrail: null, doneAt: null };
 
@@ -64,13 +70,20 @@ export function hasReachedEnd(lesson: Lesson, { endTrail }: Pick<SavedPlace, "en
 
 /**
  * What to save when the learner goes to a shown step. A step that is gone never counts as the end, and
- * its number only counts when it is not before the place already saved.
+ * its number only counts when it is not before the place already saved. The furthest step never goes back.
  */
 export function goTo(
   lesson: Lesson,
   { index, title, isSeen }: ShownStep,
-  savedTrail: string[],
-): { trail: string[]; endTrail?: string[] } {
+  saved: Trails,
+): { trail: string[]; furthestTrail: string[]; endTrail?: string[] } {
+  const place = placeAt(lesson, { index, title, isSeen }, saved.trail);
+  const furthest = saved.furthestTrail ?? saved.trail;
+  const isFurther = isSeen && stepOf(lesson, place.trail) >= stepOf(lesson, furthest);
+  return { ...place, furthestTrail: isFurther ? place.trail : furthest };
+}
+
+function placeAt(lesson: Lesson, { index, title, isSeen }: ShownStep, savedTrail: string[]): { trail: string[]; endTrail?: string[] } {
   const last = lesson.steps.length - 1;
   const found = findStep(lesson, title);
   if (found === undefined) {

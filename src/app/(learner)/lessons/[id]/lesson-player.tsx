@@ -36,6 +36,8 @@ import { useVisual } from "./use-visual";
 interface Props {
   lesson: LessonView;
   initial: number;
+  /** The furthest step that was seen before. */
+  furthest: number;
   marks: Mark[];
   parkedQuestions: ParkedQuestion[];
   ownNotes: OwnNotes;
@@ -54,10 +56,10 @@ const quiet =
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, sessionEnd, visitUntil, standing: known, marks: savedMarks, parkedQuestions, askName }] = useState(props);
+  const [{ lesson, initial, furthest, sessionEnd, visitUntil, standing: known, marks: savedMarks, parkedQuestions, askName }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
-  const place = usePlace({ lessonId: lesson.id, titles, step: initial, sessionEnd, visitUntil, standing: known });
+  const place = usePlace({ lessonId: lesson.id, titles, step: initial, furthest, sessionEnd, visitUntil, standing: known });
   const { step, isSeen, moves, isLast, standing, goTo, goOn, goBack } = place;
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
 

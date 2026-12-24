@@ -47,6 +47,7 @@ export default async function LessonPage({ params, searchParams }: {
       parkedQuestions={questions}
       ownNotes={ownNotes}
       askName={getAnswerProvider()?.name ?? null}
+      furthest={progress.furthestStep}
       visitUntil={visited === null ? null : progress.savedStep}
       sessionEnd={readSessionEnd(until, progress)}
       standing={standingOf(progress)}

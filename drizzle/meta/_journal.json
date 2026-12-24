@@ -57,6 +57,13 @@
       "when": 1798123071486,
       "tag": "0007_own_notes",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798136323247,
+      "tag": "0008_furthest_step",
+      "breakpoints": true
     }
   ]
 }
