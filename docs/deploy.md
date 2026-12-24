@@ -101,6 +101,53 @@ Do this when your vault is a private GitHub repository. Until then the app runs 
 
 When the token expires, the app keeps the last content it read and says so on the Roadmap screen.
 
+## Notes in Obsidian, and the exchange
+
+Do this after the vault is connected. Without it the app works as before, and Notes says **Your notes are not in Obsidian yet**. The app writes only `Notes/Auto/` in the vault and `due.json` in the exchange ([ADR 11](adr/0011-writing-to-the-private-repos.md)).
+
+1. On GitHub: your picture > **Settings** > **Developer settings** > **Personal access tokens** > **Fine-grained tokens** > **Generate new token**. This is a second token: keep the read token as it is.
+2. Under **Repository access** choose **Only select repositories** and pick two: the vault and the exchange.
+3. Under **Permissions** add **Contents** with **Read and write** access, and nothing else. Copy the token.
+4. In the Vercel project, open **Environment Variables** and add these for **Production** only:
+
+| Name | Value |
+|---|---|
+| `NOTES_WRITE_TOKEN` | The token from step 3 |
+| `EXCHANGE_REPOSITORY` | The exchange as `owner/name`. Leave it out to have only the notes |
+
+5. Redeploy, as in step 6 above.
+6. In the exchange repository: **Settings** > **Webhooks** > **Add webhook**, with the same address, content type and secret as for the vault. If you no longer have the secret, make a new one and put it in both webhooks and in `VAULT_WEBHOOK_SECRET`, then redeploy. Without this webhook answers still arrive, up to 15 minutes later and only while you use the app.
+7. Open the app, wait a minute, and open Notes. At the bottom it says when your notes were last written.
+
+If the exchange or the vault protects its `main` branch, the app must be allowed to push to it.
+
+When the token expires, Notes says so. Nothing is lost: the notes are in the database, and are written once a new token is there.
+
+### On the Mac
+
+This keeps the vault folder that Obsidian opens the same as the one on GitHub. It uses the git login that is already on the Mac.
+
+It sends **everything** in the folder to GitHub, also `.obsidian`, except what the file `.gitignore` in the vault names. These lines belong there:
+
+```
+.obsidian/workspace*.json
+.trash/
+.DS_Store
+.obsidian/plugins/*/data.json
+```
+
+The first one changes at every click. The last one holds the settings of plugins, and some plugins keep an API key there. A file that GitHub already has stays there, also in its history: replace a key that was sent.
+
+1. In Terminal, go to the vault folder and run `git push`. If it asks for a password or fails, solve that first: the job cannot answer questions.
+2. Go to the folder of this repository and run, with the path of your vault: `scripts/vault-sync install <vault folder>`. If lines are missing in `.gitignore`, it installs and sends nothing. It shows the lines and the files that would be sent, and prints the command that adds the lines and goes on (`install --add-ignores`). Otherwise it syncs once and says how that went.
+3. Is the vault in Documents, on the Desktop or in iCloud Drive? Then macOS asks whether `bash` may read that folder, or refuses without asking. If the log says that it may not, allow `/bin/bash` in **System Settings > Privacy & Security > Full Disk Access**, or better, move the vault to your home folder.
+
+It then syncs every two minutes. When the same lines were changed on both sides, or a file on the Mac would be replaced, it stops, changes nothing, and writes **Vault sync stopped.md** in the vault with what to do. It does the same when git itself stops working, which can happen after an update of macOS, and when GitHub could not be reached for three days.
+
+To see whether it works and when the last good sync was, run the `status` command that the installation prints: `"$HOME/Library/Application Support/Learning OS/vault-sync" status`. Use it after you move the vault, because then there is no place for that file; install it again with the new folder.
+
+To end it, run the same command with `uninstall` instead of `status`. After an update of the script, install it again.
+
 ## What happens on each deployment
 
 - **Only `main` is deployed.** Branches that contain `vercel.json` get no preview: without a login there is nothing to see. The database variables are for Production only, so a preview started by hand cannot reach your data.

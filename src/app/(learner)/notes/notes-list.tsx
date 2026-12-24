@@ -7,18 +7,21 @@ import type { NoteText } from "@/notes";
 import { hasWord, markWords, prepare, showWords, wordsOf, type Piece } from "@/search";
 import { count } from "@/words";
 
-interface SheetTexts {
-  lessonId: string;
+interface Sheet {
+  /** Its page. */
+  href: string;
   title: string;
   tally: string;
   texts: NoteText[];
+  /** From Obsidian, and not about one lesson. */
+  isFile?: boolean;
 }
 
 /** Shown for one lesson. The cheat sheet itself has the rest. */
 const mostShown = 3;
 
-/** All cheat sheets, and a search over everything in them. */
-export function NotesList({ sheets }: { sheets: SheetTexts[] }) {
+/** All cheat sheets and own files, and a search over everything in them. */
+export function NotesList({ sheets }: { sheets: Sheet[] }) {
   // In the address, so that Back from a cheat sheet finds the search as it was.
   const [query, setQuery] = useState(useSearchParams().get("q") ?? "");
   const words = wordsOf(useDeferredValue(query));
@@ -32,7 +35,7 @@ export function NotesList({ sheets }: { sheets: SheetTexts[] }) {
   };
 
   const found = ready.flatMap((sheet) => {
-    // Every word has to be somewhere in the lesson. A text with more of them comes first.
+    // Every word has to be somewhere in it. A text with more of them comes first.
     if (!words.every((word) => hasWord(sheet.title, word) || sheet.texts.some(({ ready }) => hasWord(ready, word)))) return [];
     const hits = words.length
       ? sheet.texts
@@ -57,12 +60,12 @@ export function NotesList({ sheets }: { sheets: SheetTexts[] }) {
         />
       </label>
       <p role="status" className="text-muted mt-3 min-h-6">
-        {words.length > 0 && (found.length ? `Found in ${count(found.length, "lesson")}.` : "Nothing found. Try fewer words.")}
+        {words.length > 0 && (found.length ? `Found in ${count(found.length, sheets.some(({ isFile }) => isFile) ? "note" : "lesson")}.` : "Nothing found. Try fewer words.")}
       </p>
       <ul className="divide-line mt-3 divide-y">
-        {found.map(({ lessonId, title, tally, hits }) => (
-          <li key={lessonId} className="py-4 wrap-anywhere">
-            <Link href={`/notes/${lessonId}`} dir="auto" className="hover:text-focus block min-h-11 py-2 text-lg leading-snug font-semibold underline underline-offset-4 transition-colors">
+        {found.map(({ href, title, tally, hits }) => (
+          <li key={href} className="py-4 wrap-anywhere">
+            <Link href={href} dir="auto" className="hover:text-focus block min-h-11 py-2 text-lg leading-snug font-semibold underline underline-offset-4 transition-colors">
               <Pieces pieces={markWords(title, words)} />
             </Link>
             {!words.length && tally && <p className="text-muted">{tally}</p>}
@@ -70,7 +73,7 @@ export function NotesList({ sheets }: { sheets: SheetTexts[] }) {
               <ul className="mt-1 grid grid-cols-1 gap-1">
                 {hits.slice(0, mostShown).map(({ id, part, ready }, index) => (
                   <li key={index}>
-                    <Link href={`/notes/${lessonId}#${id}`} className="hover:bg-surface -mx-3 block min-h-11 rounded-lg px-3 py-2 transition-colors">
+                    <Link href={`${href}#${id}`} className="hover:bg-surface -mx-3 block min-h-11 rounded-lg px-3 py-2 transition-colors">
                       <span className="text-muted block text-sm">{part}</span>
                       <span dir="auto" className="block"><Pieces pieces={showWords(ready, words)} /></span>
                     </Link>
@@ -78,7 +81,7 @@ export function NotesList({ sheets }: { sheets: SheetTexts[] }) {
                 ))}
               </ul>
             )}
-            {hits.length > mostShown && <p className="text-muted mt-1 text-sm">And {hits.length - mostShown} more on this cheat sheet.</p>}
+            {hits.length > mostShown && <p className="text-muted mt-1 text-sm">And {hits.length - mostShown} more on this page.</p>}
           </li>
         ))}
       </ul>

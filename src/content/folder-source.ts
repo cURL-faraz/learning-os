@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { ContentSourceError } from "./problems";
-import { SnapshotDraft, vaultFolders, type ContentSource } from "./snapshot";
+import { notesFolder, SnapshotDraft, vaultFolders, type ContentSource } from "./snapshot";
 
 /** In any case, so that a folder with a wrong name can be pointed out. */
-const isVaultFolder = (name: string) => vaultFolders.some((folder) => folder.toLowerCase() === name.toLowerCase());
+const isVaultFolder = (name: string) => [...vaultFolders, notesFolder].some((folder) => folder.toLowerCase() === name.toLowerCase());
 
 /** Reads the vault from disk. Links are not followed, so a link cannot lead outside the vault. */
 export function folderSource(folder: string): ContentSource {

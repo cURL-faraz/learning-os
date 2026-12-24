@@ -117,6 +117,27 @@ test("the vault can be a GitHub repository, on main unless told otherwise", asyn
   });
 });
 
+test.each([
+  [{}, null],
+  [{ NOTES_WRITE_TOKEN: "token_2" }, { token: "token_2", exchange: null }],
+  [{ NOTES_WRITE_TOKEN: "token_2", EXCHANGE_REPOSITORY: "someone/exchange" }, { token: "token_2", exchange: "someone/exchange" }],
+])("writing notes and the exchange are optional: %j", async (values, sync) => {
+  expect((await load({ ...github, ...values })).sync).toEqual(sync);
+});
+
+test.each([
+  [{ EXCHANGE_REPOSITORY: "someone/exchange" }, "NOTES_WRITE_TOKEN: is missing"],
+  [{ NOTES_WRITE_TOKEN: "to ken" }, "NOTES_WRITE_TOKEN: must be one GitHub token"],
+  [{ NOTES_WRITE_TOKEN: "token_2", EXCHANGE_REPOSITORY: "exchange" }, "EXCHANGE_REPOSITORY: must look like owner/name"],
+  [{ NOTES_WRITE_TOKEN: "token_2", EXCHANGE_REPOSITORY: "Someone/Vault" }, "EXCHANGE_REPOSITORY: must be another repository"],
+  [{ NOTES_WRITE_TOKEN: "token_2", EXCHANGE_REPOSITORY: "someone/exchange", VAULT_FOLDER: "fixtures/vault", VAULT_REPOSITORY: "", VAULT_READ_TOKEN: "", VAULT_WEBHOOK_SECRET: "" }, "NOTES_WRITE_TOKEN: needs a vault on GitHub"],
+  [{ NOTES_WRITE_TOKEN: "token_2", VAULT_REPOSITORY: "", VAULT_READ_TOKEN: "", VAULT_WEBHOOK_SECRET: "" }, "NOTES_WRITE_TOKEN: needs a vault on GitHub"],
+])("%j is refused with the fix, and without the token", async (values, fix) => {
+  const error = await load({ ...github, ...values }).catch((caught: unknown) => String(caught));
+  expect(error).toContain(fix);
+  expect(error).not.toMatch(/token_2|to ken/);
+});
+
 test("the vault is optional", async () => {
   expect((await load({ VAULT_FOLDER: undefined })).vault).toBeNull();
   expect((await load({ VAULT_FOLDER: "", VAULT_REPOSITORY: "", VAULT_READ_TOKEN: "" })).vault).toBeNull();

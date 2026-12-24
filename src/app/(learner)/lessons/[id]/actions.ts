@@ -7,11 +7,13 @@ import { codeSchema, resultsSchema, type AttemptList } from "@/attempts";
 import { getLesson, type Lesson, type Question } from "@/content";
 import { meanings, passStopMark, saveMarks as saveMarksOf } from "@/marks";
 import { getAttempts, LessonChangedError, recordAnswer, recordAttempt, recordSkip, recordSolutionOpened, recordStep, type LessonProgress } from "@/progress";
+import { syncSoon } from "@/sync";
 import { feedbackOn, standingOf, type Feedback } from "./lesson-view";
 import type { Standing } from "./standing";
 
 // Each action checks who asks first, and reads the lesson itself: the page only names things. What the
 // page names may be gone, because the lesson was edited while it was open. Then the action gives null.
+// `syncSoon` works after the response, so it finds what the action saved.
 
 const id = z.string().max(300);
 /** The learner came from Review to one thing, and is not working on the lesson. */
@@ -29,6 +31,7 @@ const placeSchema = z.object({
 /** Remembers where the learner is in a lesson. */
 export async function savePlace(place: z.input<typeof placeSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { lessonId, step, isOpening, isVisit } = placeSchema.parse(place);
   const standing = await standingAfter(lessonId, async (lesson) => {
     const progress = await recordStep(learner.id, lesson, step, { isVisit });
@@ -52,6 +55,7 @@ const marksSchema = z.object({ lessonId: id, save: z.array(markSchema).max(1000)
 /** Saves what changed in the learner's marks. The lesson may have been edited since: a mark keeps its own words. */
 export async function saveMarks(change: z.input<typeof marksSchema>): Promise<void> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { lessonId, save, remove } = marksSchema.parse(change);
   await saveMarksOf(learner.id, lessonId, { save, remove });
 }
@@ -80,6 +84,7 @@ export type AnswerInput = z.input<typeof answerSchema>;
 
 export async function saveAnswer(answer: AnswerInput): Promise<{ feedback: Feedback; standing: Standing } | null> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { lessonId, questionId, response, selfRating, isVisit } = answerSchema.parse(answer);
   return nullIfChanged(async () => {
     const lesson = await openLesson(lessonId);
@@ -102,6 +107,7 @@ const attemptSchema = exerciseSchema.extend({
 
 export async function saveAttempt(attempt: z.input<typeof attemptSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { lessonId, exerciseId, isVisit, ...run } = attemptSchema.parse(attempt);
   return standingAfter(lessonId, (lesson) => recordAttempt(learner.id, lesson, exerciseId, run, { isVisit }));
 }
@@ -117,6 +123,7 @@ export async function showAttempts(asked: z.input<typeof attemptsSchema>): Promi
 
 export async function saveSolutionOpened(opened: z.input<typeof exerciseSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { lessonId, exerciseId, isVisit } = exerciseSchema.parse(opened);
   return standingAfter(lessonId, (lesson) => recordSolutionOpened(learner.id, lesson, exerciseId, { isVisit }));
 }
@@ -124,6 +131,7 @@ export async function saveSolutionOpened(opened: z.input<typeof exerciseSchema>)
 /** From "Skip for now". */
 export async function saveSkip(skipped: z.input<typeof exerciseSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
+  syncSoon(learner.id);
   const { lessonId, exerciseId, isVisit } = exerciseSchema.parse(skipped);
   return standingAfter(lessonId, (lesson) => recordSkip(learner.id, lesson, exerciseId, { isVisit }));
 }

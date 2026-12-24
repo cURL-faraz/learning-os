@@ -329,3 +329,28 @@ describe("the push webhook", () => {
     expect((await app.receivePush(push())).status).toBe(404);
   });
 });
+
+describe("what the learner wrote in Notes/Mine", () => {
+  test("comes with its path, is no lesson content, and leaves with its file", async () => {
+    const mine = { "Notes/Mine/a.md": "A", "Notes/Mine/Week 1/یادداشت.md": "B" };
+    const others = { "Notes/Mine/.trash/c.md": "C", "Notes/Mine/d.png": "D", "Notes/Auto/e.md": "E", "Notes/f.md": "F" };
+    github.push({ ...roadmap("First"), ...mine, ...others });
+    const app = await onGitHub();
+    expect(Object.fromEntries((await app.getVaultNotes()).notes)).toEqual(mine);
+    expect((await statusOf(app)).problems).toEqual([]);
+    github.push({ ...roadmap("First"), "Notes/Mine/a.md": "A2" });
+    await app.refreshContent();
+    expect([...(await app.getVaultNotes()).notes]).toEqual([["Notes/Mine/a.md", "A2"]]);
+    // Another instance has them from the database.
+    expect([...(await (await onGitHub()).getVaultNotes()).notes]).toEqual([["Notes/Mine/a.md", "A2"]]);
+  });
+
+  test("too much of it never keeps lessons from being read", async () => {
+    const large = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [`Notes/Mine/${index}.md`, "x".repeat(200_000)]));
+    const app = await newInstance({ VAULT_FOLDER: await writeVault({ ...roadmap("Good"), ...large, "Notes/Mine/huge.md": "x".repeat(300_000), "Notes/Mine/binary.md": new Uint8Array([0xff]) }) });
+    expect(await titles(app)).toEqual(["Good"]);
+    const { notes, unread } = await app.getVaultNotes();
+    expect(notes.size + unread.length).toBe(32);
+    expect(unread).toEqual(expect.arrayContaining(["Notes/Mine/binary.md", "Notes/Mine/huge.md"]));
+  });
+});

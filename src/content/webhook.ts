@@ -9,10 +9,31 @@ import { refreshContent } from "./store";
 const MAX_BODY_BYTES = 4_000_000;
 const RETRY_AFTER_MS = 1_000;
 /** `after` is the commit the branch now points to. */
-const pushSchema = z.object({ ref: z.string(), after: z.string().optional() });
+const paths = z.array(z.string()).default([]);
+const pushSchema = z.object({
+  ref: z.string(),
+  after: z.string().optional(),
+  repository: z.object({ full_name: z.string() }).optional(),
+  commits: z.array(z.object({ added: paths, modified: paths, removed: paths })).catch([]),
+});
+
+/** A signed push to a repository that is not the vault. */
+export interface ForeignPush {
+  repository: string;
+  ref: string;
+  /** Every path that a commit in it names. */
+  paths: string[];
+}
+interface PushOptions {
+  /** Takes a push to another repository. Null when that one is not known either. */
+  onOther?: (push: ForeignPush) => Promise<Response | null>;
+  /** After the vault was read again. */
+  onRefresh?: () => Promise<void>;
+}
+
 
 /** Answers GitHub's push webhook. Public, so nothing happens before the signature is checked. */
-export async function receivePush(request: Request): Promise<Response> {
+export async function receivePush(request: Request, { onOther, onRefresh }: PushOptions = {}): Promise<Response> {
   const { vault } = getEnv();
   if (vault?.kind !== "github") return Response.json({ error: "Not found." }, { status: 404 });
 
@@ -25,7 +46,15 @@ export async function receivePush(request: Request): Promise<Response> {
   if (request.headers.get("x-github-event") !== "push") return Response.json({ refreshed: false });
   const push = pushSchema.safeParse(parseJson(body.toString("utf8"))).data;
   if (!push) return Response.json({ error: "This is not a push in JSON." }, { status: 400 });
+  const repository = push.repository?.full_name.toLowerCase();
+  const changed = push.commits.flatMap(({ added, modified, removed }) => [...added, ...modified, ...removed]);
+  if (repository !== undefined && repository !== vault.repository.toLowerCase()) {
+    return (await onOther?.({ repository, ref: push.ref, paths: changed })) ?? Response.json({ error: "This repository is not connected." }, { status: 404 });
+  }
   if (push.ref !== `refs/heads/${vault.branch}`) return Response.json({ refreshed: false });
+
+  // The app reads nothing in this folder. It writes there itself, and that must not start it again.
+  if (changed.length && changed.every((path) => path.startsWith("Notes/Auto/"))) return Response.json({ refreshed: false });
 
   // GitHub lists this answer next to the delivery, so it says what happened, without lesson content.
   try {
@@ -38,6 +67,7 @@ export async function receivePush(request: Request): Promise<Response> {
     if (!status) return Response.json({ refreshed: false });
     const { version, failure, problems } = status;
     if (failure && version !== push.after) return Response.json({ error: failure }, { status: 502 });
+    await onRefresh?.();
     return Response.json({ refreshed: true, version, problems: problems.length });
   } catch (error) {
     if (!(error instanceof ContentSourceError)) throw error;
