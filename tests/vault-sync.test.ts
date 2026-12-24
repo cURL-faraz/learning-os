@@ -1,5 +1,5 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -158,9 +158,14 @@ test("a history that is not the same is never forced together", () => {
 
 test("a second one waits for its turn, and one that was cut off does not block", () => {
   write(vault, "Notes/Mine/b.md", "b");
-  write(vault, ".git/learning-os-sync.lock/pid", String(process.pid));
+  write(root, "bin/vault-sync", "#!/bin/bash\nsleep 60 & wait\n");
+  chmodSync(`${root}/bin/vault-sync`, 0o755);
+  const running = spawn(`${root}/bin/vault-sync`, { env: environment(), detached: true });
+  write(vault, ".git/learning-os-sync.lock/pid", String(running.pid));
   expect(once().output).toContain("Another sync is running");
-  write(vault, ".git/learning-os-sync.lock/pid", "99999999");
+  if (running.pid) process.kill(-running.pid);
+  // Its number belongs to another program by now.
+  write(vault, ".git/learning-os-sync.lock/pid", String(process.pid));
   expect(once().status).toBe(0);
   expect(onGitHub("Notes/Mine/b.md")).toBe("b");
   expect(has(vault, ".git/learning-os-sync.lock")).toBe(false);
@@ -175,17 +180,188 @@ test("a folder that is not the vault is refused and stays as it was", () => {
   expect(run(["once"]).status).toBe(1);
 });
 
+test("a file that git ignores is never replaced by one from GitHub", () => {
+  write(vault, ".gitignore", "Private/\nHidden\nPlain\n");
+  once();
+  write(vault, "Private/x.md", "only here");
+  write(vault, "Hidden", "a file where a folder comes");
+  write(vault, "Plain/deep/y.md", "a folder where a file comes");
+  git(other, "pull", "--quiet");
+  for (const name of ["Private/x.md", "Hidden/z.md", "Plain"]) write(other, name, "outside");
+  git(other, "add", "--force", "--all");
+  git(other, "commit", "--quiet", "-m", "Forced");
+  git(other, "push", "--quiet");
+  expect(once().status).toBe(1);
+  expect([read(vault, "Private/x.md"), read(vault, "Hidden"), read(vault, "Plain/deep/y.md")]).toEqual(["only here", "a file where a folder comes", "a folder where a file comes"]);
+  for (const name of ["Private/x.md", "Hidden", "Plain/deep/y.md"]) expect(read(vault, notice)).toContain(`- ${name}\n`);
+  for (const name of ["Private", "Hidden", "Plain"]) rmSync(path.join(vault, name), { recursive: true });
+  expect(once().status).toBe(0);
+  expect([read(vault, "Private/x.md"), has(vault, notice)]).toEqual(["outside", false]);
+});
+
+test.runIf(process.platform === "darwin")("an ignored file in other capitals is not replaced either", () => {
+  write(vault, ".gitignore", "private/\n");
+  once();
+  write(vault, "private/x.md", "only here");
+  git(other, "pull", "--quiet");
+  git(other, "config", "core.ignorecase", "false");
+  write(other, "Private/X.md", "outside");
+  git(other, "add", "--force", "--all");
+  git(other, "commit", "--quiet", "-m", "Forced");
+  git(other, "push", "--quiet");
+  expect(once().status).toBe(1);
+  expect(read(vault, "private/x.md")).toBe("only here");
+});
+
+test("two names that are one on a Mac stop it before one text replaces the other", () => {
+  write(vault, "Notes/b.md", "mine");
+  // Straight into the repository, because a Mac cannot hold both.
+  const blob = execFileSync("git", ["-C", other, "hash-object", "-w", "--stdin"], { env: environment(), input: "theirs", encoding: "utf8" }).trim();
+  git(other, "update-index", "--add", "--cacheinfo", `100644,${blob},Notes/B.md`);
+  git(other, "commit", "--quiet", "-m", "Capitals");
+  git(other, "push", "--quiet");
+  for (let times = 0; times < 2; times++) {
+    expect(once().status).toBe(1);
+    expect(read(vault, notice)).toMatch(/- Notes\/B\.md\n- Notes\/b\.md/);
+    expect([read(vault, "Notes/b.md"), onGitHub("Notes/B.md")]).toEqual(["mine", "theirs"]);
+  }
+  rmSync(path.join(vault, "Notes/b.md"));
+  write(vault, "Notes/c.md", "mine");
+  expect(once().status).toBe(0);
+  expect([onGitHub("Notes/B.md"), onGitHub("Notes/c.md")]).toEqual(["theirs", "mine"]);
+});
+
+const lasting: [string, () => void, RegExp][] = [
+  ["a lock that a crash left", () => { write(vault, ".git/index.lock", ""); }, /rm ".*\.git\/index\.lock"/],
+  ["a file nobody may read", () => { chmodSync(path.join(vault, "Notes/Mine/b.md"), 0o000); }, /b\.md/],
+  ["line ends that git refuses", () => { git(vault, "config", "core.autocrlf", "input"); git(vault, "config", "core.safecrlf", "true"); write(vault, "Notes/Mine/b.md", "a\r\nb\r\n"); }, /CRLF/],
+  ["a filter that is not there", () => { git(vault, "config", "filter.odd.clean", "no-such-program"); git(vault, "config", "filter.odd.required", "true"); write(vault, ".gitattributes", "*.md filter=odd\n"); }, /no-such-program|filter/],
+];
+test.skipIf(process.getuid?.() === 0).each(lasting)("%s is logged at once and told when it lasts", (_, spoil, words) => {
+  write(vault, "Notes/Mine/b.md", "b");
+  spoil();
+  const first = once();
+  expect(first.status).toBe(0);
+  expect(first.output).toMatch(/Git (could|says)/);
+  expect(has(vault, notice)).toBe(false);
+  expect(once({ VAULT_SYNC_PATIENCE_SECONDS: "0" }).status).toBe(1);
+  expect(read(vault, notice)).toMatch(words);
+  if (has(vault, ".git/index.lock")) {
+    rmSync(path.join(vault, ".git/index.lock"));
+    expect(once().status).toBe(0);
+    expect(has(vault, notice)).toBe(false);
+    expect(has(vault, ".git/learning-os-sync.since-changes")).toBe(false);
+  }
+});
+
+test("a date in the future and a file that is always being written do not hold it up", () => {
+  write(vault, "Notes/Mine/b.md", "b");
+  const future = new Date(Date.now() + 86_400_000);
+  utimesSync(path.join(vault, "Notes/Mine/b.md"), future, future);
+  expect(once({ VAULT_SYNC_QUIET_SECONDS: "60" }).status).toBe(0);
+  expect(onGitHub("Notes/Mine/b.md")).toBe("b");
+  write(vault, "Notes/Mine/c.md", "c");
+  once({ VAULT_SYNC_QUIET_SECONDS: "60" });
+  expect(has(other, "Notes/Mine/c.md")).toBe(false);
+  once({ VAULT_SYNC_QUIET_SECONDS: "60", VAULT_SYNC_PATIENCE_SECONDS: "0" });
+  expect(onGitHub("Notes/Mine/c.md")).toBe("c");
+});
+
+test("a repository inside the vault is named, unless git ignores it", () => {
+  const inside = path.join(vault, "Projects/tool");
+  mkdirSync(inside, { recursive: true });
+  git(inside, "init", "--quiet");
+  expect(once().status).toBe(1);
+  expect(read(vault, notice)).toContain("inside the vault: Projects/tool");
+  write(inside, "a.md", "a");
+  git(inside, "add", "-A");
+  git(inside, "commit", "--quiet", "-m", "Inside");
+  expect(once().status).toBe(1);
+  write(vault, ".gitignore", "Projects/\n");
+  expect(once().status).toBe(0);
+  expect(git(`${root}/github.git`, "ls-tree", "-r", "main")).not.toContain("160000");
+});
+
+test("the learner's own git settings do not change what it does", () => {
+  for (const [name, value] of [["status.showUntrackedFiles", "no"], ["merge.ff", "only"], ["branch.main.mergeOptions", "--squash --no-commit"], ["commit.gpgSign", "true"], ["merge.autoStash", "true"]] as const) git(vault, "config", name, value);
+  write(vault, "Notes/Mine/b.md", "b");
+  pushFromOutside("Notes/Auto/x.md", "x");
+  expect(once().status).toBe(0);
+  expect([onGitHub("Notes/Mine/b.md"), read(vault, "Notes/Auto/x.md")]).toEqual(["b", "x"]);
+  expect(git(vault, "rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(3);
+});
+
+test("a merge that is opened while it works is never committed", () => {
+  write(vault, "Notes/Mine/a.md", "one\nMac\nthree\n");
+  git(vault, "commit", "--quiet", "-am", "Mine");
+  pushFromOutside("Notes/Mine/a.md", "one\noutside\nthree\n");
+  git(vault, "fetch", "--quiet");
+  write(vault, "Notes/Mine/b.md", "b");
+  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  // The learner starts it just when the script has looked and goes on to take in the changes.
+  write(root, "bin/git", `#!/bin/bash\ncase " $* " in *" add --all "*) "${real}" -C "${vault}" merge -q origin/main >/dev/null 2>&1 ;; esac\nexec "${real}" "$@"\n`);
+  chmodSync(`${root}/bin/git`, 0o755);
+  const before = git(vault, "rev-parse", "HEAD");
+  expect(once().status).toBe(1);
+  expect(git(vault, "rev-parse", "HEAD")).toBe(before);
+  expect(has(vault, ".git/MERGE_HEAD")).toBe(true);
+  for (const step of ["git add -A", "git commit --no-edit", "git merge --abort", "deleted the file"]) expect(read(vault, notice)).toContain(step);
+});
+
+test.each([
+  ["The requested URL returned error: 503", 0, null], ["ssh: connect to host x port 22: No route to host", 0, null], ["Operation too slow. Less than 1000 bytes/sec", 0, null],
+  ["remote: error: GH006: Protected branch update failed", 1, "a rule of the repository"], ["! [remote rejected] main -> main (push declined due to repository rule violations)", 1, "a rule of the repository"],
+  ["remote: Permission denied (publickey)", 1, "did not accept the login"], ["something new", 1, "could not exchange"],
+])("git says %j", (words, status, told) => {
+  write(root, "bin/git-remote-odd", `#!/bin/sh\necho '${words}' >&2\nexit 128\n`);
+  chmodSync(`${root}/bin/git-remote-odd`, 0o755);
+  git(vault, "remote", "set-url", "origin", "odd://x");
+  expect(once().status).toBe(status);
+  if (told) expect(read(vault, notice)).toContain(told);
+  else expect(has(vault, notice)).toBe(false);
+});
+
+test("a slow line is given up", () => {
+  const real = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  write(root, "bin/git", `#!/bin/bash\ncase " $* " in *" fetch "*) echo "$GIT_SSH_COMMAND $*" >>"${root}/fetch.log" ;; esac\nexec "${real}" "$@"\n`);
+  chmodSync(`${root}/bin/git`, 0o755);
+  once();
+  git(vault, "config", "core.sshCommand", "ssh -i key");
+  once();
+  const [plain, own] = readFileSync(`${root}/fetch.log`, "utf8").split("\n");
+  expect(plain).toMatch(/^ssh -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=15 .*http\.lowSpeedLimit=1000 -c http\.lowSpeedTime=30/);
+  expect(own).toMatch(/^ssh -i key -o BatchMode=yes/);
+});
+
 test.runIf(process.platform === "darwin")("install describes the job and starts it; uninstall takes both away", () => {
   const plist = `${root}/Library/LaunchAgents/learning-os.vault-sync.plist`;
   const copy = `${root}/Library/Application Support/Learning OS/vault-sync`;
-  expect(run(["install", vault]).status).toBe(0);
+  write(vault, "Notes/Mine/first.md", "first");
+  const installed = run(["install", process.platform === "darwin" ? vault.toUpperCase().replace(root.toUpperCase(), root) : vault], { VAULT_SYNC_QUIET_SECONDS: "0" });
+  expect(installed.status).toBe(0);
+  expect(installed.output).toContain("A first sync went well");
+  for (const line of [".obsidian/workspace.json", ".trash/", ".DS_Store", "API key"]) expect(installed.output).toContain(line);
+  expect(onGitHub("Notes/Mine/first.md")).toBe("first");
   const job = JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", plist], { encoding: "utf8" })) as Record<string, unknown>;
   expect(job).toMatchObject({ Label: "learning-os.vault-sync", ProgramArguments: ["/bin/bash", copy, "once", vault], StartInterval: 120, RunAtLoad: true });
   expect(Object.keys(job["EnvironmentVariables"] as object)).toEqual(["PATH"]);
   write(vault, "Notes/Mine/b.md", "b");
   expect(spawnSync("/bin/bash", [copy, "once", vault], { env: environment() }).status).toBe(0);
   expect(onGitHub("Notes/Mine/b.md")).toBe("b");
+  expect(run(["status"])).toMatchObject({ status: 0, output: expect.stringContaining("Nothing is in its way") as string });
+  // From the copy itself, as an update would do it.
+  expect(spawnSync("/bin/bash", [copy, "install", vault], { env: environment() }).status).toBe(0);
+  const log = `${root}/Library/Logs/learning-os.vault-sync.log`;
+  writeFileSync(log, "2027-01-05 10:00:00 line\n".repeat(600));
+  once();
+  expect(readFileSync(log, "utf8").split("\n")).toHaveLength(201);
+  const moved = `${vault} moved`;
+  renameSync(vault, moved);
+  expect(run(["status"])).toMatchObject({ status: 1, output: expect.stringContaining("If the vault has moved") as string });
+  renameSync(moved, vault);
+  write(vault, notice, "# Vault sync stopped\n");
   expect(run(["uninstall"]).status).toBe(0);
-  expect([existsSync(plist), existsSync(copy)]).toEqual([false, false]);
-  expect(readFileSync(`${root}/launchctl.log`, "utf8")).toMatch(/^bootout gui\/\d+\/learning-os\.vault-sync\nbootstrap gui\/\d+ .*\nbootout /);
+  expect([plist, copy, log, path.dirname(copy), path.join(vault, notice)].filter((name) => existsSync(name))).toEqual([]);
+  expect(readFileSync(`${root}/launchctl.log`, "utf8")).toMatch(/^bootout gui\/\d+\/learning-os\.vault-sync\nbootstrap gui\/\d+ .*\nprint .*\nbootout /);
+  expect(run(["status"])).toMatchObject({ status: 1, output: "Not installed on this Mac.\n" });
 });

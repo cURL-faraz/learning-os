@@ -399,7 +399,7 @@ describe("answers from the exchange", () => {
     exchange.push({ [`questions/2027-01-05-${bad}.yaml`]: answerFile(bad), [`questions/2027-01-06-${good}.yaml`]: answerFile(good) });
     failOn = bad;
     await run();
-    expect(await answers()).toEqual([null, "First come, first served."]);
+    expect((await answers()).filter(Boolean)).toEqual(["First come, first served."]);
     expect((await getSyncStatus(me)).exchange).toMatchObject({ failure: null, refused: [{ file: `questions/2027-01-05-${bad}.yaml`, reason: "The app could not take it in. It tries again" }] });
     expect(JSON.stringify(log.mock.calls)).not.toContain("secret-words");
     failOn = undefined;
