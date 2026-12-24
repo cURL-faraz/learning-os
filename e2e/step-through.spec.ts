@@ -92,6 +92,10 @@ test("the solution is walked with the keys, the buttons and the slider, both way
     const before = page.url();
     await openSolution(page);
     await expect(button(page, "Next")).toBeFocused();
+    // Deep lines stand as far in as they are written: line 14 four characters further than line 13.
+    const starts = await dialog(page).locator("pre > span > span:last-child").evaluateAll((lines) => lines.map((line) => parseFloat(getComputedStyle(line).paddingLeft)));
+    const [first = 0, second = 0, inner = 0, deep = 0] = [starts[0], starts[1], starts[12], starts[13]];
+    expect(deep - inner).toBeCloseTo(second - first, 1);
     await page.keyboard.press("ArrowRight");
     await expect(said(page)).toContainText("result is now [].");
     await expect(dialog(page).locator("[aria-current]")).toContainText("result = []");

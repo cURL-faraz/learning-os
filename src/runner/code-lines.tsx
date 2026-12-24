@@ -34,7 +34,7 @@ export function CodeLines({ code, current, isNumbered = false }: Props) {
             </span>
             <span aria-hidden="true" className={`text-right select-none ${isCurrent ? "text-ink font-semibold" : "text-muted"}`}>{number}</span>
             {/* The spaces at the start are padding here: in a narrow box a line could break right after them. */}
-            <span className="block min-w-0" style={{ paddingLeft: inset, textIndent: "-2ch" }}>
+            <span className="block min-w-0" style={{ paddingLeft: `${Math.min(start, 32) + 2}ch`, textIndent: "-2ch" }}>
               {line === "" ? <br /> : line.trimStart()}
             </span>
           </span>
