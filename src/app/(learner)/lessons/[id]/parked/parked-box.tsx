@@ -96,7 +96,7 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
             />
           ))}
           {!box.handoff && (
-            <div className="border-line flex flex-wrap justify-between gap-2 border-t pt-2">
+            <div className={`border-line flex-wrap justify-between gap-2 border-t pt-2 flex ${box.more ? "" : "group-has-[form]/cards:hidden"}`}>
               {box.more ? (
                 <button
                   type="button"
