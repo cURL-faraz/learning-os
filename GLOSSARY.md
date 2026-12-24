@@ -29,6 +29,14 @@ One term per concept. Use these words in code, UI, tests and prompts.
 | **Session** | What Today proposes for the time available | plan, sprint |
 | **Time box** | The minutes a lesson is meant to take | duration, estimate |
 | **Parked question** | A doubt saved for later without leaving the lesson | todo, flag |
+| **Ask** | Park a question and hand it to the answer provider at once | chat, prompt |
+| **Mark** | What the learner put on a lesson's text: a highlight, a stop mark or a parked question | annotation |
+| **Highlight** | Marked text with a meaning: Key idea, Example or Confusing | selection |
+| **Stop mark** | "I stopped here" after a paragraph. One per lesson; the lesson opens there | bookmark |
+| **Quote** | The marked text as saved, with some text around it, to find it again (ADR 10) | position, offset |
+| **Trace** | The recorded steps of one run, shown line by line in the **step-through** | debugger, replay |
+| **Cheat sheet** | The page of notes the app writes for a lesson | summary, auto-note |
+| **Own notes** | What the learner writes: on a cheat sheet, or in `Notes/Mine/` | comments |
 | **Vault** | The private Obsidian repo that owns lessons, boards and roadmaps | content repo, CMS |
 | **Exchange** | The private repo where quizzes and answers arrive | inbox, queue |
 | **Content source** | Where the app reads vault files from: a folder or GitHub | loader, provider |
