@@ -568,11 +568,18 @@ test("when only exercises are left, a stop mark after them still gives a range t
   const withExercise = { ...plain, steps: [{ ...first, core: [exercise("early")] }, ...rest] };
   await recordStep(me, withExercise, 2);
   expect(await getLessonProgress(me, withExercise)).toMatchObject({ step: 0, lastStep: 0, exercisesLeft: 1 });
-  expect(await getLessonProgress(me, await stopAt(withExercise, 2))).toMatchObject({ step: 2, lastStep: 2, exercisesLeft: 1 });
+  expect(await getLessonProgress(me, await stopAt(withExercise, 2))).toMatchObject({ step: 2, lastStep: 2, exercisesLeft: 1, isAtStop: true });
 });
 
 test("a done lesson opens at its stop mark as well", async () => {
   const plain = lesson(["a", "b"]);
   await recordStep(me, plain, 1);
   expect(await getLessonProgress(me, await stopAt(plain, 1))).toMatchObject({ status: "done", step: 1 });
+});
+
+test("a lesson whose place was never saved is started at its stop mark, for the page and for Today", async () => {
+  const marked = await stopAt(lesson(["a", "b", "c"]), 1);
+  const place = { status: "started", step: 1, lastStep: 2, isAtStop: true };
+  expect(await getLessonProgress(me, marked)).toMatchObject(place);
+  expect((await getProgress(me, [marked])).get("l")).toMatchObject({ ...place, doneAt: null, touchedAt: expect.any(Date) as Date });
 });

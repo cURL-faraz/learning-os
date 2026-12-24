@@ -4,7 +4,7 @@ import type { Lesson } from "@/content";
 import { getDb, learner } from "@/db";
 import { quoteAt, readText } from "@/text";
 import { stubEnv } from "../../tests/support/env";
-import { getMarks, getStopSteps, passStopMark, saveMarks, type MarkInput } from "./index";
+import { getMarks, getStops, passStopMark, saveMarks, type MarkInput } from "./index";
 
 let me = "";
 let count = 0;
@@ -124,7 +124,8 @@ test("the step of each lesson's stop mark, without one that is not found", async
   await save(stop(third, 1), highlight("queue"));
   await saveMarks(me, "other", { save: [stop(first)], remove: [] });
   const db = await getDb();
-  expect(await getStopSteps(db, me, [now, other])).toEqual(new Map([["l", 1], ["other", 0]]));
-  expect(await getStopSteps(db, me, [lesson(["One", "New."]), other])).toEqual(new Map([["other", 0]]));
-  expect(await getStopSteps(db, me, [])).toEqual(new Map());
+  const markedAt = expect.any(Date) as Date;
+  expect(await getStops(db, me, [now, other])).toEqual(new Map([["l", { step: 1, markedAt }], ["other", { step: 0, markedAt }]]));
+  expect(await getStops(db, me, [lesson(["One", "New."]), other])).toEqual(new Map([["other", { step: 0, markedAt }]]));
+  expect(await getStops(db, me, [])).toEqual(new Map());
 });
