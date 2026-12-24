@@ -1,5 +1,6 @@
 import { collect, type RunReport } from "./events";
 import pythonFiles from "./python-files.json";
+import { collectTrace, type Trace } from "./trace";
 
 /** How a run ended. Only "finished" means that every test had its turn. */
 export type Ending = "finished" | "time-limit" | "stopped" | "crashed";
@@ -11,12 +12,19 @@ export interface Run extends Omit<RunReport, "isDone"> {
   durationMs: number;
 }
 
+export interface RecordedTrace extends Trace {
+  /** "finished" also when the trace was cut. */
+  ending: Ending;
+}
+
 export type Loading = { step: "downloading"; percent: number } | { step: "starting" };
 
 export interface Runner {
   /** Waits for Python if it is still loading. Rejects if it cannot be loaded; a later run tries again. */
   run: (code: string, tests: readonly string[], onStart?: () => void) => Promise<Run>;
-  /** Ends the current run at once, whatever the code is doing. */
+  /** Records what the code does during one call. The signal ends it at once, or before it starts. */
+  trace: (code: string, call: string, signal: AbortSignal, onStart?: () => void) => Promise<RecordedTrace>;
+  /** Ends the current run or trace at once, whatever the code is doing. */
   stop: () => void;
   close: () => void;
 }
@@ -40,6 +48,7 @@ export function createRunner({ timeLimitMs, onLoading, onFailure }: RunnerOption
   const closing = new AbortController();
   let sandbox = open();
   let stopCurrent: (() => void) | undefined;
+  let last: Promise<unknown> = Promise.resolve();
 
   function open(): Promise<Sandbox> {
     const opened = openSandbox(onLoading, closing.signal);
@@ -66,43 +75,58 @@ export function createRunner({ timeLimitMs, onLoading, onFailure }: RunnerOption
     return current;
   }
 
-  async function run(code: string, tests: readonly string[], onStart?: () => void): Promise<Run> {
-    const current = await waiting().catch(() => {
-      // One new start, for a download that failed or a worker that did not come back.
-      sandbox = open();
-      return waiting();
-    });
-    closing.signal.throwIfAborted();
-    onStart?.();
+  /** Runs something in the sandbox, after what still runs there has ended. */
+  function execute(work: Work, onLine: (line: string) => void, { signal, onStart }: { signal?: AbortSignal; onStart?: (() => void) | undefined }) {
+    const result = last.then(() => executeNow());
+    last = result.catch(() => undefined);
+    return result;
 
-    const report = collect(tests.length);
-    const { ending, durationMs, isAlive } = await new Promise<{ ending: Ending; durationMs: number; isAlive: boolean }>(
-      (resolve) => {
-        const startedAt = performance.now();
-        // The frame ends a run itself. If the code has blocked even the frame, the page takes over.
-        const giveUp = (ending: Ending) => () => {
-          resolve({ ending, durationMs: performance.now() - startedAt, isAlive: false });
-        };
-        let backstop = setTimeout(giveUp("time-limit"), timeLimitMs + GRACE_MS);
-        stopCurrent = () => {
-          clearTimeout(backstop);
-          backstop = setTimeout(giveUp("stopped"), GRACE_MS);
-          current.send({ kind: "stop" });
-        };
-        current.listen((message) => {
-          if (message.kind === "line") report.add(message.line);
-          if (message.kind !== "ended") return;
-          clearTimeout(backstop);
-          resolve({ ending: message.reason, durationMs: message.durationMs, isAlive: true });
-        });
-        current.send({ kind: "run", code, tests, timeLimitMs });
-      },
-    );
-    stopCurrent = undefined;
-    if (!isAlive) {
-      current.remove();
-      if (!closing.signal.aborted) sandbox = open();
+    async function executeNow(): Promise<{ ending: Ending; durationMs: number }> {
+      const current = await waiting().catch(() => {
+        // One new start, for a download that failed or a worker that did not come back.
+        sandbox = open();
+        return waiting();
+      });
+      closing.signal.throwIfAborted();
+      signal?.throwIfAborted();
+      onStart?.();
+
+      const { isAlive, ...end } = await new Promise<{ ending: Ending; durationMs: number; isAlive: boolean }>(
+        (resolve) => {
+          const startedAt = performance.now();
+          // The frame ends a run itself. If the code has blocked even the frame, the page takes over.
+          const giveUp = (ending: Ending) => () => {
+            resolve({ ending, durationMs: performance.now() - startedAt, isAlive: false });
+          };
+          let backstop = setTimeout(giveUp("time-limit"), timeLimitMs + GRACE_MS);
+          stopCurrent = () => {
+            clearTimeout(backstop);
+            backstop = setTimeout(giveUp("stopped"), GRACE_MS);
+            current.send({ kind: "stop" });
+          };
+          signal?.addEventListener("abort", stopCurrent);
+          current.listen((message) => {
+            if (message.kind === "line") onLine(message.line);
+            if (message.kind !== "ended") return;
+            clearTimeout(backstop);
+            resolve({ ending: message.reason, durationMs: message.durationMs, isAlive: true });
+          });
+          current.send({ kind: "run", run: work, timeLimitMs });
+        },
+      );
+      if (stopCurrent) signal?.removeEventListener("abort", stopCurrent);
+      stopCurrent = undefined;
+      if (!isAlive) {
+        current.remove();
+        if (!closing.signal.aborted) sandbox = open();
+      }
+      return end;
     }
+  }
+
+  async function run(code: string, tests: readonly string[], onStart?: () => void): Promise<Run> {
+    const report = collect(tests.length);
+    const { ending, durationMs } = await execute({ code, tests }, report.add, { onStart });
     const { isDone, ...rest } = report.current;
     // Code can end the worker early or claim to be done; without every result it did not finish.
     const isWhole = isDone && (rest.problem !== null || rest.tests.every((test) => test !== null));
@@ -114,8 +138,23 @@ export function createRunner({ timeLimitMs, onLoading, onFailure }: RunnerOption
     };
   }
 
+  async function trace(code: string, call: string, signal: AbortSignal, onStart?: () => void): Promise<RecordedTrace> {
+    const collected = collectTrace();
+    let isStopping = false;
+    const { ending } = await execute({ code, call }, (line) => {
+      if (isStopping) return;
+      collected.add(line);
+      // A trace that was cut is whole, but its code can still be running.
+      if (!collected.isDone) return;
+      isStopping = true;
+      stopCurrent?.();
+    }, { signal, onStart });
+    return { ...collected.trace, ending: collected.isDone ? "finished" : ending === "finished" ? "crashed" : ending };
+  }
+
   return {
     run,
+    trace,
     stop: () => stopCurrent?.(),
     close: () => {
       closing.abort();
@@ -143,7 +182,8 @@ type FromFrame =
   | { kind: "broken" }
   | { kind: "line"; line: string }
   | { kind: "ended"; reason: Ending; durationMs: number };
-type ToFrame = { kind: "stop" } | { kind: "run"; code: string; tests: readonly string[]; timeLimitMs: number };
+type Work = { code: string; tests: readonly string[] } | { code: string; call: string };
+type ToFrame = { kind: "stop" } | { kind: "run"; run: Work; timeLimitMs: number };
 
 interface Sandbox {
   send: (message: ToFrame) => void;

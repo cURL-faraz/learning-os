@@ -6,13 +6,13 @@ const source = (name: string) => readFileSync(`src/runner/sandbox/${name}`, "utf
 const quote = (text: string) => JSON.stringify(text).replaceAll("<", String.raw`\u003c`);
 
 /**
- * The page of the sandbox (ADR 8): one inline script that holds the worker and the Python harness,
+ * The page of the sandbox (ADR 8): one inline script that holds the worker and the two Python files,
  * and the hash that lets this script, and no other, run.
  */
 export function runnerFrame(): { html: string; scriptHash: string } {
   const script = `"use strict";
 const WORKER_SOURCE = ${quote(source("worker.js"))};
-const HARNESS_SOURCE = ${quote(source("harness.py"))};
+const HARNESS_SOURCE = ${quote(source("harness.py") + source("tracer.py"))};
 ${source("frame.js")}`;
   return {
     html: `<!doctype html><html lang="en"><meta charset="utf-8"><title>Python</title><script>${script}</script></html>\n`,

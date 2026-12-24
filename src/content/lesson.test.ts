@@ -462,3 +462,9 @@ test("a problem never quotes a whole file", () => {
   const { problems } = parse(`## Step\n\n[a](javascript:${"x".repeat(50_000)})`);
   expect(problems[0]?.message.length).toBeLessThan(400);
 });
+
+test("an exercise may name the call to step through, if the solution defines what it calls", () => {
+  const lesson = (call: string) => `${header}\n## Step\n\n${fence("exercise", `id: e\ntitle: T\nprompt: P\nstarter: ''\ntests:\n  - { name: n, code: c }\nsolution: "def f(n): return n"\ntrace: ${call}`)}`;
+  expect(parseLesson(lesson("f(2)"), file).problems).toEqual([]);
+  expect(parseLesson(lesson("g(2)"), file).problems).toMatchObject([{ severity: "error", message: '"trace" calls nothing that the solution defines.' }]);
+});
