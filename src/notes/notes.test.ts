@@ -250,7 +250,7 @@ test("the file for Obsidian is plain, and the same each time", async () => {
 
     [Step 1](https://notes.example.test/lessons/queues?step=1)
 
-    1 still open.
+    1 question still open.
 
     ## Answers to review
 

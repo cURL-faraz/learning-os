@@ -221,7 +221,7 @@ test("a lesson that left the vault or is broken still shows the learner's own pa
 
 test("on paper it is black on white, without what is only for the screen", async ({ page }) => {
   await learnALot();
-  await databaseQuery(`insert into own_notes (learner_id, lesson_id, text, version) select id, lesson, 'Say it in **one sentence** first.', 1 from learner, unnest(array['how-queues-work', 'marking-what-you-read']) lesson`);
+  await databaseQuery(`insert into own_notes (learner_id, lesson_id, text, version) select id, lesson, E'## Before the talk\\n\\nSay it in **one sentence** first.', 1 from learner, unnest(array['how-queues-work', 'marking-what-you-read']) lesson`);
   await open(page, sheet);
   await page.getByRole("radio", { name: "Dark theme" }).check();
   await page.emulateMedia({ media: "print" });
