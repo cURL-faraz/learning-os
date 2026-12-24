@@ -5,6 +5,8 @@ import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } 
 // As long as a real lesson, because short texts hide mistakes in the layout.
 const sentence = "A shop packs its boxes in the order in which the letters come in, and it writes each number down before it goes on. ";
 const text = (start: string) => `${start} ${sentence.repeat(3)}\n\nThen the same thing happens again. ${sentence.repeat(2)}`;
+/** About 70 words, above the panel. */
+const INTRO = `Now it is your turn. ${sentence.repeat(3)}`;
 const wrong = "def full_boxes(items, size):\n    return items % size  # the learner's own wrong try\n";
 const right = "def full_boxes(items, size):\n    return items // size\n";
 const files = {
@@ -31,6 +33,8 @@ id: queue-flow
 \`\`\`
 
 ## Write the function that counts how many of the boxes are really full
+
+${INTRO}
 
 \`\`\`los:exercise
 id: sample-boxes
@@ -120,6 +124,88 @@ test("fail and pass, then open the first attempt after a reload and on another d
     await expect(editor(page)).toContainText("items // size");
     await page.getByRole("button", { name: "Bring my code back" }).click();
     await expect(editor(page)).toHaveText("mine = 1");
+
+    // The same code changes nothing. Other code makes the old result go, which was not about it.
+    await run(page, right, "All 2 tests pass");
+    await attempts(page).nth(0).locator("summary").click();
+    await attempts(page).nth(0).getByRole("button", { name: "Use this code" }).click();
+    await expect(outcome(page)).toContainText("All 2 tests pass");
+    await expect(page.getByRole("button", { name: "Reset to starter" })).toBeVisible();
+    await attempts(page).nth(2).getByRole("button", { name: "Use this code" }).click();
+    await expect(outcome(page)).toBeEmpty();
+
+    // What the learner wrote is still there after a reload, and after another step.
+    await page.reload();
+    await expect(editor(page)).toContainText("the learner's own wrong try");
+    await goToStep(page, 1);
+    await goToStep(page, 3);
+    await page.getByRole("button", { name: "Bring my code back" }).click();
+    await expect(editor(page)).toContainText("items // size");
+    await expect(page.getByRole("button", { name: "Reset to starter" })).toBeVisible();
+  });
+});
+
+test("attempts are in the order of their time, also with one from another tab, and say when their results cannot be read", async ({ page }) => {
+  await withVaultFiles(page, files, async () => {
+    await openExercise(page);
+    await run(page, wrong, "0 of 2 tests pass");
+    await expect.poll(() => databaseQuery("select id from exercise_attempt")).toHaveLength(1);
+    await databaseQuery("insert into exercise_attempt (learner_id, lesson_id, exercise_id, passed, duration_ms, attempted_at, code, results) select id, 'sample-workspace', 'sample-boxes', true, 5, now() + interval '1 minute', 'other_tab = 1', '{}' from learner");
+    await tab(page, "Attempts").click();
+    await expect(attempts(page)).toHaveText([/^Passed/, /^Failed/]);
+    await attempts(page).first().locator("summary").click();
+    await expect(attempts(page).first()).toContainText("The results of this attempt could not be read.");
+    await expect(attempts(page).first()).toContainText("other_tab = 1");
+  });
+});
+
+test("the task comes before the editor, and on a phone the editor is one press away from a long tab", async ({ page }) => {
+  await withVaultFiles(page, files, async () => {
+    for (const [width, height] of [[1280, 800], [375, 812]] as const) {
+      await page.setViewportSize({ width, height });
+      await openExercise(page);
+      const order = await page.locator("[role=tablist], [role=tabpanel]:not([hidden]), .cm-content, [role=status]").evaluateAll((all) =>
+        all.map((element) => element.getAttribute("role")),
+      );
+      expect(order.slice(0, 4)).toEqual(["tablist", "tabpanel", "textbox", "status"]);
+      const toEditor = page.getByRole("button", { name: "Go to the editor" });
+      if (width === 1280) {
+        await expect(toEditor).toBeHidden();
+        continue;
+      }
+      await tab(page, "Theory").click();
+      for (const fold of await tabPanel(page, "Theory").locator("summary").all()) await fold.click();
+      await page.getByRole("button", { name: "Go to step 2" }).scrollIntoViewIfNeeded();
+      await expect(page.getByRole("tablist")).not.toBeInViewport();
+      await expect(toEditor).toBeInViewport({ ratio: 1 });
+      await toEditor.click();
+      await expect(editor(page)).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Tab");
+      await expect(editor(page)).toBeFocused();
+    }
+  });
+});
+
+test("at 1280x800 Run tests is whole when the step opens, with a text above and a draft of 12 lines", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await withVaultFiles(page, files, async () => {
+    const isWhole = async () => {
+      await expect(editor(page)).toBeVisible();
+      await expect(runButton(page)).toBeInViewport({ ratio: 1 });
+      const [bar, button] = [await page.locator("[data-bar]").boundingBox(), await runButton(page).boundingBox()];
+      expect((button?.y ?? 0) + (button?.height ?? 0)).toBeLessThanOrEqual(bar?.y ?? 0);
+      // Nothing lies over it.
+      await runButton(page).click({ trial: true });
+    };
+    await page.goto("/lessons/sample-workspace?step=3");
+    await isWhole();
+    await editor(page).fill(Array.from({ length: 12 }, (_, line) => `line_${line} = ${line}`).join("\n"));
+    await page.goto("/lessons/sample-workspace?step=3");
+    await expect(editor(page)).toContainText("line_11");
+    await isWhole();
+    await goToStep(page, 1);
+    await goToStep(page, 3);
+    await isWhole();
   });
 });
 
@@ -216,9 +302,10 @@ test("at 1280x800 the editor and Run tests stay on screen together, with long co
     await tab(page, "Theory").click();
     for (const fold of await tabPanel(page, "Theory").locator("summary").all()) await fold.click();
     const box = page.locator("div:has(> .cm-editor)");
-    for (const end of [0, 10_000]) {
-      await page.evaluate((top) => { window.scrollTo(0, top); }, end);
-      await expect(box).toBeInViewport({ ratio: 0.99 });
+    // With a text above, the editor's last lines wait below the button until the page is moved.
+    for (const [top, shown] of [[0, 0.5], [10_000, 0.99]] as const) {
+      await page.evaluate((to) => { window.scrollTo(0, to); }, top);
+      await expect(box).toBeInViewport({ ratio: shown });
       await expect(runButton(page)).toBeInViewport({ ratio: 1 });
       const bar = await page.locator("[data-bar]").boundingBox();
       const button = await runButton(page).boundingBox();

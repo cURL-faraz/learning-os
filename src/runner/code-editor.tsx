@@ -126,7 +126,7 @@ export function CodeEditor({ handle, initialCode, onChange, onRun, label, descri
     },
   }));
 
-  return <div ref={parent} className="border-edge has-focus-visible:outline-focus overflow-hidden rounded-lg border has-focus-visible:outline-2 has-focus-visible:outline-offset-2" />;
+  return <div ref={parent} className="isolate border-edge has-focus-visible:outline-focus overflow-hidden rounded-lg border has-focus-visible:outline-2 has-focus-visible:outline-offset-2" />;
 }
 
 /** Indents the selected lines, or puts spaces at the cursor up to the next stop. */

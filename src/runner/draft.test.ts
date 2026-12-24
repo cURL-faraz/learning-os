@@ -16,18 +16,36 @@ function stubStorage(): Map<string, string> {
 test("a draft belongs to one exercise", () => {
   stubStorage();
   expect(saveDraft(exercise, "mine")).toBe(true);
-  expect(readDraft(exercise)).toEqual({ code: "mine", earlier: null });
-  expect(readDraft({ ...exercise, id: "other" })).toEqual({ code: "pass\n", earlier: null });
+  expect(readDraft(exercise)).toEqual({ code: "mine", replaced: null });
+  expect(readDraft({ ...exercise, id: "other" })).toEqual({ code: "pass\n", replaced: null });
 });
 
 test("a changed starter is shown, and the earlier code is kept until the learner writes", () => {
   stubStorage();
   const changed = { ...exercise, starter: "new\n" };
   saveDraft(exercise, "mine");
-  expect(readDraft(changed)).toEqual({ code: "new\n", earlier: "mine" });
-  expect(readDraft(changed)).toEqual({ code: "new\n", earlier: "mine" });
+  expect(readDraft(changed)).toEqual({ code: "new\n", replaced: { code: "mine", by: "new starter" } });
+  expect(readDraft(changed)).toEqual({ code: "new\n", replaced: { code: "mine", by: "new starter" } });
   saveDraft(changed, "mine, again");
-  expect(readDraft(changed)).toEqual({ code: "mine, again", earlier: null });
+  expect(readDraft(changed)).toEqual({ code: "mine, again", replaced: null });
+});
+
+test("code that was replaced is kept with the draft until the learner writes", () => {
+  stubStorage();
+  const kept = { code: "mine", by: "reset" } as const;
+  expect(saveDraft(exercise, exercise.starter, kept)).toBe(true);
+  expect(readDraft(exercise)).toEqual({ code: "pass\n", replaced: kept });
+  // What the learner wrote themselves is what a changed starter keeps, too.
+  saveDraft(exercise, "from an attempt", { code: "mine", by: "attempt" });
+  expect(readDraft({ ...exercise, starter: "new\n" })).toEqual({ code: "new\n", replaced: { code: "mine", by: "new starter" } });
+  saveDraft(exercise, "written");
+  expect(readDraft(exercise)).toEqual({ code: "written", replaced: null });
+});
+
+test("replaced code that is too long is said, and the new code is saved without it", () => {
+  stubStorage();
+  expect(saveDraft(exercise, "new", { code: "x".repeat(100_001), by: "attempt" })).toBe(false);
+  expect(readDraft(exercise)).toEqual({ code: "new", replaced: null });
 });
 
 test("going back to the starter removes the draft", () => {
@@ -46,7 +64,7 @@ test("code that is too long is not saved, and the draft before it stays", () => 
 
 test.each(["mine", "null", `{"code":1,"starter":"pass"}`])("a stored draft that is %j is ignored", (stored) => {
   stubStorage().set("exercise-draft:count-boxes", stored);
-  expect(readDraft(exercise)).toEqual({ code: "pass\n", earlier: null });
+  expect(readDraft(exercise)).toEqual({ code: "pass\n", replaced: null });
 });
 
 test("opened hints are counted for each exercise, whatever happens to its draft", () => {

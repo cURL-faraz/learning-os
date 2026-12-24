@@ -190,6 +190,8 @@ learnerTest("the draft survives a reload, and a reset can be taken back", async 
   await page.getByRole("button", { name: "Reset to starter" }).click();
   await page.reload();
   await expect(editor(page)).toContainText("return boxes");
+  await page.getByRole("button", { name: "Bring my code back" }).click();
+  await expect(editor(page)).toContainText("return items // size");
 });
 
 learnerTest("a changed starter is shown, and the earlier code can be brought back", async ({ page }) => {

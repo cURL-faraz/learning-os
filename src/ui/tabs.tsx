@@ -13,6 +13,8 @@ interface Props<Id extends string> {
   tabs: readonly Tab<Id>[];
   selected: Id;
   onSelect: (id: Id) => void;
+  /** Between the tabs and the open panel. */
+  children?: ReactNode;
   /** For every panel, such as how high it may get. */
   panelClass?: string;
 }
@@ -22,7 +24,7 @@ interface Props<Id extends string> {
  * click opens one. So a tab whose opening counts for something is not opened by walking past it.
  * All panels stay mounted, so nothing in them is lost by switching.
  */
-export function Tabs<Id extends string>({ label, tabs, selected, onSelect, panelClass = "" }: Props<Id>) {
+export function Tabs<Id extends string>({ label, tabs, selected, onSelect, children, panelClass = "" }: Props<Id>) {
   const base = useId();
   const list = useRef<HTMLDivElement>(null);
   /** Where the focus is while it is on the tabs. Tab leaves from there, and comes back to the open one. */
@@ -65,6 +67,7 @@ export function Tabs<Id extends string>({ label, tabs, selected, onSelect, panel
           </button>
         ))}
       </div>
+      {children}
       {tabs.map(({ id, content }) => (
         <div
           key={id}

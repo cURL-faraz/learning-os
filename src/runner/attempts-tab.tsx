@@ -43,6 +43,7 @@ export function AttemptsTab({ attempts, hasMore, loading, onTryAgain, onUse, tim
 function AttemptRow({ attempt, onUse, timeLimitMs }: { attempt: SavedAttempt } & Pick<Props, "onUse" | "timeLimitMs">) {
   const { passed, attemptedAt, code, results } = attempt;
   const [isOpen, setIsOpen] = useState(false);
+  const canRead = results !== null && results !== "unreadable";
   return (
     <details className="group" onToggle={({ currentTarget }) => { setIsOpen(currentTarget.open); }}>
       <summary className="hover:text-focus flex min-h-12 cursor-pointer list-none items-start gap-3 py-2.5 transition-colors [&::-webkit-details-marker]:hidden">
@@ -50,7 +51,7 @@ function AttemptRow({ attempt, onUse, timeLimitMs }: { attempt: SavedAttempt } &
         <span className="flex min-w-0 grow flex-wrap justify-between gap-x-3">
           <span>
             <span className="font-medium">{passed ? "Passed" : "Failed"}</span>
-            {results && <span className="text-muted"> · {passedOf(results)}</span>}
+            {canRead && <span className="text-muted"> · {passedOf(results)}</span>}
           </span>{" "}
           <time dateTime={attemptedAt.toISOString()} className="text-muted">
             {attemptedAt.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
@@ -68,11 +69,12 @@ function AttemptRow({ attempt, onUse, timeLimitMs }: { attempt: SavedAttempt } &
             </p>
           ) : (
             <>
-              <CodeLines code={code} />
               <div><QuietButton onClick={() => { onUse(code); }}>Use this code</QuietButton></div>
+              <CodeLines code={code} />
             </>
           )}
-          {results && <ResultsOf results={results} passed={passed} timeLimitMs={timeLimitMs} />}
+          {results === "unreadable" && <p className="text-muted">The results of this attempt could not be read.</p>}
+          {canRead && <ResultsOf results={results} passed={passed} timeLimitMs={timeLimitMs} />}
         </div>
       )}
     </details>
