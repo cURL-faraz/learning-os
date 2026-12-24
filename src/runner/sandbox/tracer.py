@@ -5,7 +5,8 @@
 # scripts/runner-frame.ts puts this file behind harness.py: both are one program, and
 # src/runner/trace.ts reads the lines. A value is written down as text at once, so going back shows
 # what it was then. No code of the learner runs for that, so no __repr__ is called: it could fail,
-# be slow or change the run.
+# be slow or change the run. What a step says must be true: where the recorder does not know, it says
+# less.
 
 import collections
 import datetime
@@ -14,6 +15,7 @@ import dis
 import enum
 import fractions
 import itertools
+import marshal
 import pathlib
 import types
 import uuid
@@ -21,17 +23,27 @@ import uuid
 STEP_LIMIT = 1_000
 # A loop can go round without a step to show.
 EVENT_LIMIT = 20_000
+# In a deep recursion the middle is left out from here on, so that the end is there: mostly its error.
+SKIP_FROM = 900
+DEEP = 50
+# Python stops the learner's calls at its usual depth. The recorder needs some more for itself.
+ROOM = 200
 VARIABLE_LIMIT = 30
 STACK_LIMIT = 8
 VALUE_LIMIT = 200
 NAME_LIMIT = 60
 PRINTED_LIMIT = 1_000
 BATCH_LIMIT = 20_000
+# Before a name of a comprehension that hides one of the function. No name starts like this.
+INNER = "in "
 # How much of one value is looked at: items of one collection, levels, and parts in all.
 ITEMS_LIMIT = 20
 DEPTH_LIMIT = 6
 PARTS_LIMIT = 300
-COMPARED_LIMIT = 2_000
+# How much is compared to know whether a value changed, and for how many seconds in all with this limit.
+COMPARED_LIMIT = 20_000
+COMPARED_PARTS_LIMIT = 4_000
+COMPARED_SECONDS = 2.0
 
 PLAIN = {
     float, complex, type(None), type(...), type(NotImplemented), range, decimal.Decimal, fractions.Fraction,
@@ -60,19 +72,106 @@ def fields_of(value):
     return fields
 
 
+class Digest:
+    """Tells whether a value is the same as before, also where its text leaves something out."""
+
+    seconds = 0.0
+
+    def __init__(self, value):
+        # Without this, nothing may be said about what is not in the text.
+        self.is_sure = True
+        self.parts = COMPARED_PARTS_LIMIT
+        self.inside = {}
+        started = time.monotonic()
+        is_slow = Digest.seconds > COMPARED_SECONDS
+        self.length = COMPARED_LIMIT // 100 if is_slow else COMPARED_LIMIT
+        tokens = []
+        try:
+            self.add(value, tokens)
+        except Exception:
+            self.is_sure = False
+        self.mark = hash(tuple(tokens))
+        Digest.seconds += time.monotonic() - started
+
+    def add(self, value, tokens):
+        self.parts -= 1
+        kind = type(value)
+        if self.parts < 0:
+            self.is_sure = False
+            return
+        base = next((b for b in (dict, *SEQUENCES) if issubclass(kind, b)), None)
+        if base and base.__len__(value) > self.length:
+            self.is_sure = False
+            return
+        try:
+            # Fast, exact, and only for values that are Python's own through and through.
+            tokens.append(hash(marshal.dumps(value, 2)))
+            return
+        except ValueError:
+            pass
+        if id(value) in self.inside:
+            tokens.append(("again", self.inside[id(value)]))
+            return
+        self.inside[id(value)] = len(self.inside)
+        tokens.append(name_of_type(kind))
+        if base is dict:
+            for key, item in dict.items(value):
+                self.add(key, tokens)
+                self.add(item, tokens)
+        elif base:
+            for item in base.__iter__(value):
+                self.add(item, tokens)
+        elif issubclass(kind, int):
+            tokens.append(int.__hash__(value))
+        elif issubclass(kind, str):
+            tokens.append(str.__hash__(value))
+        elif kind in PLAIN:
+            tokens.append(repr(value))
+        elif issubclass(kind, io.StringIO):
+            tokens.append(text_of(value))
+        elif issubclass(kind, BaseException):
+            self.add(BaseException.args.__get__(value), tokens)
+        elif issubclass(kind, type):
+            tokens.append(id(value))
+            return
+        elif not is_own(kind):
+            self.is_sure = False
+            return
+        if is_own(kind):
+            self.add(fields_of(value), tokens)
+        tokens.append("end")
+
+
+def is_own(kind):
+    return vars_of_class(kind).get("__module__") == "__main__"
+
+
+def text_of(value):
+    try:
+        return io.StringIO.getvalue(value)
+    except ValueError:
+        return None  # It is closed.
+
+
 class Shown:
     """A value as short text, and a mark that differs when the value does, also in a part that is left out."""
 
     def __init__(self, value):
         self.parts = PARTS_LIMIT
         self.inside = set()
-        self.unseen = []
         try:
             text = self.show(value, 0)
         except Exception:
             text = f"<{name_of_type(type(value))}>"
-        self.mark = hash((text, *self.unseen))
+        digest = Digest(value)
+        self.is_sure = digest.is_sure
+        self.mark = (hash(text), digest.mark if digest.is_sure else None)
         self.text = shorten(text, VALUE_LIMIT)
+
+    def is_same(self, old):
+        if self.is_sure and old.is_sure:
+            return self.mark == old.mark
+        return self.mark[0] == old.mark[0]
 
     def show(self, value, depth):
         self.parts -= 1
@@ -85,7 +184,6 @@ class Shown:
             return f"{name_of_type(kind)}.{fields_of(value).get('_name_')}"
         if issubclass(kind, int):
             if int.bit_length(value) > 2_000:
-                self.unseen.append(int.__hash__(value))
                 return f"<a number with about {int(int.bit_length(value) * 0.30103) + 1} digits>"
             return int.__repr__(value)
         if issubclass(kind, str):
@@ -110,12 +208,10 @@ class Shown:
     def show_text(self, value, base):
         length = base.__len__(value)
         if length <= VALUE_LIMIT:
-            return base.__repr__(value)
-        # The hash of a text is kept with it, so this is fast the next time.
-        self.unseen.append(hash(base.__str__(value)) if base is str else length)
+            return joined(base.__repr__(value))
         start = base.__getitem__(value, slice(0, VALUE_LIMIT // 2))
         end = base.__getitem__(value, slice(-20, None))
-        return f"{base.__repr__(start)} … {base.__repr__(end)} ({length:,} long)"
+        return f"{joined(base.__repr__(start))} … {joined(base.__repr__(end))} ({length:,} long)"
 
     def show_inside(self, value, kind, depth):
         name = name_of_type(kind)
@@ -137,7 +233,10 @@ class Shown:
         if issubclass(kind, BaseException):
             args = BaseException.args.__get__(value)
             return f"{name}({', '.join(self.some(iter(args), len(args), lambda item: self.show(item, depth + 1)))})"
-        if vars_of_class(kind).get("__module__") == "__main__":
+        if issubclass(kind, io.StringIO):
+            text = text_of(value)
+            return "<StringIO, closed>" if text is None else f"<StringIO {self.show_text(text, str)}>"
+        if is_own(kind):
             return self.show_fields(name, fields_of(value), depth)
         return f"<{name}>"
 
@@ -156,13 +255,12 @@ class Shown:
         """The first items and the last three, with how many are between them."""
         if count <= ITEMS_LIMIT:
             return [show(item) if self.parts > 0 else "…" for item in items]
-        every = list(itertools.islice(items, COMPARED_LIMIT)) if count <= COMPARED_LIMIT else None
-        first = every[: ITEMS_LIMIT - 3] if every else list(itertools.islice(items, ITEMS_LIMIT))
-        last = every[-3:] if every else []
-        if every:
-            self.unseen += [id(part) for item in every for part in (item if type(item) is tuple else (item,))]
-        left_out = f"… {count - len(first) - len(last):,} more …"
-        return [*map(show, first), left_out, *map(show, last)]
+        # The last ones need a walk past the rest, which is fast enough up to here.
+        last_count = 3 if count <= COMPARED_LIMIT else 0
+        first = list(itertools.islice(items, ITEMS_LIMIT - last_count))
+        left_out = count - len(first) - last_count
+        last = list(itertools.islice(items, left_out, None)) if last_count else []
+        return [*map(show, first), f"… {left_out:,} more …", *map(show, last)]
 
 
 def vars_of_class(kind):
@@ -172,6 +270,14 @@ def vars_of_class(kind):
 def shorten(text, limit):
     """Keeps the end, so that brackets close and what was added last shows."""
     return text if len(text) <= limit else f"{text[: limit * 2 // 3]} … {text[-limit // 4 :]}"
+
+
+# What joins two pictures into one, such as the members of a family. Python shows it as a code.
+JOINER = re.compile(r"(?<=[^\x00-\x7f])\\u200d(?=[^\x00-\x7f])")
+
+
+def joined(text):
+    return JOINER.sub("\u200d", text)
 
 
 def function_name(function):
@@ -184,74 +290,129 @@ def function_name(function):
 class Part:
     """One statement, or the first lines of one that has others inside, such as `for x in items:`."""
 
-    def __init__(self, node, kind, end, body=None):
-        self.kind = kind
-        self.start = node.lineno if kind != "Case" else node.pattern.lineno
-        # A decorator stands above the line where its function starts.
-        self.first = min([self.start, *(d.lineno for d in getattr(node, "decorator_list", []))])
-        self.end = end
-        self.body = body
+    def __init__(self, node, parent, where):
+        self.kind = "Case" if isinstance(node, ast.match_case) else type(node).__name__
+        self.parent = parent
+        # Which list of the parent holds it, such as "body" or "orelse".
+        self.where = where
         self.name = getattr(node, "name", None)
-        # Only these can be told from what a loop does by itself at its end.
-        self.can_stop = any(
-            isinstance(n, ast.Raise) or isinstance(n, ast.Call) and getattr(n.func, "id", None) == "next"
-            for n in ast.walk(node)
-        )
-        self.returns = any(isinstance(n, ast.Return) for n in ast.walk(node)) if body is None else False
+        start = node.pattern if self.kind == "Case" else node
+        above = min(getattr(node, "decorator_list", []), key=lambda d: d.lineno, default=start)
+        self.first = (above.lineno, 0 if above is not start else start.col_offset)
+        self.start = start.lineno
+        self.last = (node.body[-1].end_lineno, node.body[-1].end_col_offset) if self.kind == "Case" else (node.end_lineno, node.end_col_offset)
+        self.end = self.last[0]
+        heads = []
+        body = getattr(node, "cases" if self.kind == "Match" else "body", None)
+        self.has_body = isinstance(body, list)
+        if self.has_body:
+            heads = [getattr(node, name, None) for name in ("test", "iter", "type", "subject", "guard", "pattern", "args", "returns")]
+            heads += [item.context_expr for item in getattr(node, "items", [])] + getattr(node, "bases", [])
+            inner = [n for head in heads if head for n in ast.walk(head)]
+            self.end = max([self.start, *(n.end_lineno for n in inner if hasattr(n, "end_lineno"))])
+        targets = getattr(node, "targets", None) or [getattr(node, "target", None)]
+        if self.kind == "AnnAssign" and node.value is None or self.kind not in ("Assign", "AugAssign", "AnnAssign", "For", "AsyncFor"):
+            targets = []
+        # The names of its comprehensions are their own, also when the function has the same ones.
+        heads = heads if self.has_body else [node]
+        around = [n for head in heads if head for n in ast.walk(head) if isinstance(n, (ast.ListComp, ast.SetComp, ast.DictComp))]
+        inner = [n for comprehension in around for g in comprehension.generators for n in ast.walk(g.target)]
+        self.inner = {n.id for n in inner if isinstance(n, ast.Name)}
+        self.gives = [n.id for target in targets for n in ast.walk(target) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)]
+
+    def has_inside(self, part, where="body"):
+        while part and part.parent is not self:
+            part = part.parent
+        return part is not None and part.where == where
 
 
-def parts_by_line(source):
-    """For each line of the code, the part it belongs to."""
-    parts = {}
+def read_parts(tree):
+    """The parts of a program. Marks each `pass`, `break` and `continue`, which Python may leave out."""
+    parts = []
 
-    def add(node):
-        body = getattr(node, "body", None)
-        if isinstance(node, ast.match_case):
-            part = Part(node, "Case", max(node.pattern.end_lineno, node.body[0].lineno - 1), body)
-        elif isinstance(node, ast.Match):
-            part = Part(node, "Match", max(node.lineno, node.subject.end_lineno))
-        elif isinstance(body, list):
-            part = Part(node, type(node).__name__, max(node.lineno, body[0].lineno - 1), body)
-            # Comments and blank lines may stand between.
-            asks = getattr(node, "test", None) or getattr(node, "iter", None)
-            if asks:
-                part.end = asks.end_lineno
-            elif isinstance(node, ast.ExceptHandler):
-                part.end = node.type.end_lineno if node.type else node.lineno
-            elif isinstance(node, (ast.With, ast.AsyncWith)):
-                part.end = node.items[-1].context_expr.end_lineno
-            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                # As far as the line of the last argument, which is where the header mostly ends.
-                part.end = max([node.lineno, *(n.end_lineno for n in ast.walk(node.args) if hasattr(n, "end_lineno"))])
-            else:
-                part.end = node.lineno
-        else:
-            part = Part(node, type(node).__name__, node.end_lineno)
-        for number in range(part.first, part.end + 1):
-            parts.setdefault(number, part)
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
-                add(child)
+    def add(node, parent, where):
+        part = Part(node, parent, where)
+        parts.append(part)
+        for name, inner in ast.iter_fields(node):
+            if isinstance(inner, list) and inner and isinstance(inner[0], (ast.stmt, ast.ExceptHandler, ast.match_case)):
+                add_all(inner, part, name, isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
 
-    for statement in ast.parse(source).body:
-        add(statement)
+    def add_all(nodes, parent, where, may_have_docstring):
+        for node in list(nodes):
+            add(node, parent, where)
+            is_text = isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and not may_have_docstring
+            if is_text or isinstance(node, (ast.Pass, ast.Break, ast.Continue)):
+                # Reading a name that is always there does nothing, but Python has to do it.
+                seen = ast.copy_location(ast.Expr(ast.copy_location(ast.Name("__name__", ast.Load()), node)), node)
+                nodes.insert(nodes.index(node), seen)
+
+    add_all(tree.body, None, "body", True)
     return parts
+
+
+class Code:
+    """One function of the learner, with the part that each of its instructions belongs to."""
+
+    def __init__(self, code, parts, is_module):
+        self.code = code
+        self.is_module = is_module
+        self.is_small = code.co_name in ("<lambda>", "<genexpr>")
+        self.is_generator = bool(code.co_flags & (inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR))
+        self.name = "" if is_module else code.co_qualname.rpartition("<locals>.")[2]
+        own = [p for p in parts if p.name == code.co_name and p.first[0] == code.co_firstlineno and p.kind != "ClassDef"]
+        self.own = own[-1] if own else None
+        self.part_at = {}
+        # Where a part starts, or goes round: only these instructions are looked at.
+        self.stops = set()
+        before = None
+        for index, (line, _, column, _) in enumerate(code.co_positions()):
+            if line is None or column is None:
+                continue
+            around = [p for p in parts if p.first <= (line, column) < p.last]
+            # The one that starts last is the innermost.
+            part = max(around, key=lambda p: p.first, default=None)
+            if part is None or self.own and not self.is_in_own(part):
+                continue
+            self.part_at[index * 2] = part
+            if part is not before:
+                self.stops.add(index * 2)
+            before = part
+        # In a loop the first instruction of a part is not always the one it goes back to.
+        self.stops |= {target for target in dis.findlabels(code.co_code) if target in self.part_at}
+        # After an instruction without a place, the same part can start anew.
+        places = sorted(self.part_at)
+        self.stops |= {b for a, b in zip(places, places[1:]) if any(at not in self.part_at for at in range(a + 2, b, 2))}
+
+    def is_in_own(self, part):
+        while part.parent and part.parent is not self.own:
+            part = part.parent
+        return part.parent is self.own
 
 
 class Running:
     """One call of a function that has not ended."""
 
-    def __init__(self, frame, call):
-        self.code = frame.f_code
-        self.call = call
-        self.line = frame.f_lineno
-        self.names = {}
+    def __init__(self, code, line):
+        self.code = code
+        self.call = ""
+        self.line = line
+        # As they were at the last look. None if nobody looked, so nothing is known to have changed.
+        self.names = None
+        # The names of the comprehension that ran at the last look.
+        self.inner = set()
         # The part that is running. What it did is known when the next one starts.
         self.part = None
-        # Python closes a generator that nobody needs any more. That is no step.
+        # Where the part started, and the last instruction seen of it.
+        self.started_at = 0
+        self.at = 0
+        # It handed out a value in this part and was told so.
+        self.has_waited = False
+        # Python closes a generator that nobody needs any more. That is a step only if code runs then.
         self.is_closing = False
-        # It was waiting. Its end by close() looks the same at first, so this waits for what comes next.
-        self.goes_on = False
+        # The last step here was about an error.
+        self.told_error = False
+        # The error came back from a call, and it is not known yet whether this function handles it.
+        self.arrived = None
 
 
 class Cut(BaseException):
@@ -259,16 +420,19 @@ class Cut(BaseException):
 
 
 class Recorder:
-    def __init__(self, module, source, send):
+    def __init__(self, tree, send):
         self.send = send
-        self.parts = parts_by_line(source)
-        self.codes = set()
+        parts = read_parts(tree)
+        module = compile(tree, CODE, "exec")
+        self.module = module
+        self.codes = {}
         waiting = [module]
         while waiting:
             code = waiting.pop()
-            self.codes.add(code)
+            # The inside of a class statement is not followed, but its functions are.
+            if code is module or code.co_flags & inspect.CO_OPTIMIZED:
+                self.codes[id(code)] = Code(code, parts, code is module)
             waiting += [c for c in code.co_consts if isinstance(c, types.CodeType)]
-        self.module = module
         self.running = {}
         self.stack = []
         self.outside = {}
@@ -277,211 +441,377 @@ class Recorder:
         self.steps = 0
         self.events = 0
         self.is_over = False
+        self.is_skipping = False
+        self.has_skipped = False
+        self.skipped = 0
+        # The error that is on its way out of a call, and through how many calls it went.
+        self.leaving = None
+        self.passed = 0
         self.waiting = []
         self.waiting_size = 0
         self.sent = 0
         self.last = 0.0
-        # What was printed since the last step.
+        # What was printed since the last step, and how much of it there was no room for.
         self.printed = ""
+        self.unprinted = 0
+        self.limit = sys.getrecursionlimit()
+        self.depth_around = len(inspect.stack(0))
 
     # The run -----------------------------------------------------------------
 
-    def start(self, frame, event, arg):
-        """Python calls this for each call of any function. Only the learner's own are followed."""
-        code = frame.f_code
-        if self.is_over or code not in self.codes:
+    def follow(self):
+        """Asks Python to tell what happens in the learner's own code, and only there where it can."""
+        monitor = sys.monitoring
+        tool, events = monitor.DEBUGGER_ID, monitor.events
+        monitor.use_tool_id(tool, "step-through")
+        handlers = {
+            events.PY_START: self.on_start,
+            events.PY_RESUME: self.on_resume,
+            events.PY_THROW: self.on_throw,
+            events.INSTRUCTION: self.on_instruction,
+            events.PY_YIELD: self.on_yield,
+            events.PY_RETURN: self.on_return,
+            events.PY_UNWIND: self.on_unwind,
+            events.RAISE: self.on_raise,
+            events.RERAISE: self.on_raise_again,
+            events.EXCEPTION_HANDLED: self.on_handled,
+        }
+        for event, handler in handlers.items():
+            monitor.register_callback(tool, event, self.told_of(event, handler))
+        local = events.PY_START | events.PY_RESUME | events.INSTRUCTION | events.PY_YIELD | events.PY_RETURN
+        for code in self.codes.values():
+            monitor.set_local_events(tool, code.code, local)
+        # These exist only for all code at once.
+        monitor.set_events(tool, events.PY_THROW | events.PY_UNWIND | events.RAISE | events.RERAISE | events.EXCEPTION_HANDLED)
+        sys.setrecursionlimit(self.limit + ROOM)
+        # Code that asks gets the limit it has.
+        self.functions = sys.getrecursionlimit, sys.setrecursionlimit
+        sys.getrecursionlimit, sys.setrecursionlimit = lambda: self.limit, self.set_limit
+
+    def set_limit(self, limit, /):
+        self.functions[1](limit + ROOM)
+        self.limit = limit
+
+    def leave(self):
+        if sys.monitoring.get_tool(sys.monitoring.DEBUGGER_ID):
+            sys.monitoring.free_tool_id(sys.monitoring.DEBUGGER_ID)
+            sys.getrecursionlimit, sys.setrecursionlimit = self.functions
+            sys.setrecursionlimit(1_000)
+
+    def told_of(self, event, handler):
+        is_instruction = event == sys.monitoring.events.INSTRUCTION
+        is_start = event == sys.monitoring.events.PY_START
+        off = sys.monitoring.DISABLE
+
+        def tell(code, at, value=None):
+            own = self.codes.get(id(code))
+            if own is None or self.is_over:
+                return None
+            if is_instruction and at not in own.stops:
+                return off
+            frame = sys._getframe(1)
+            if is_start:
+                now = Running(own, frame.f_lineno)
+                self.return_to(frame.f_back)
+                if len(self.stack) + self.depth_around >= self.limit:
+                    # Python's own limit is further away here, so this is the one that counts.
+                    raise RecursionError("maximum recursion depth exceeded")
+                self.running[frame] = now
+                self.stack.append(now)
+            else:
+                now = self.running.get(frame)
+                if now is None:
+                    return None
+                if not self.stack or self.stack[-1] is not now:
+                    self.return_to(frame.f_back)
+                    self.stack.append(now)
+            try:
+                handler(frame, now, at, value)
+            except (Exception, MemoryError):
+                pass  # A mistake or no room left in here must not reach the learner's code.
+            self.events += 1
+            if self.steps >= STEP_LIMIT or self.events >= EVENT_LIMIT:
+                self.end()
             return None
-        if code is not self.module and not code.co_flags & inspect.CO_OPTIMIZED:
-            return None  # The inside of a class statement.
-        self.safely(self.on_call, frame)
-        return self.follow
 
-    def follow(self, frame, event, arg):
-        if self.is_over:
-            return None
-        handler = {"line": self.on_line, "return": self.on_return, "exception": self.on_exception}.get(event)
-        if handler:
-            self.safely(handler, frame, *(() if event == "line" else (arg,)))
-        return self.follow
+        return tell
 
-    def safely(self, handler, *args):
-        """A mistake or no room left in here must not reach the learner's code."""
-        try:
-            handler(*args)
-        except (Exception, MemoryError):
-            pass
-        self.events += 1
-        if self.steps >= STEP_LIMIT or self.events >= EVENT_LIMIT:
-            self.is_over = True
-            self.flush()
-            self.send(kind="cut", steps=self.steps)
-            # Code can catch this error and go on, so the page ends the run when it hears this.
-            self.send(kind="done")
-            raise Cut
+    def return_to(self, frame):
+        """The running calls end with the one that this frame belongs to, or is called from."""
+        while frame and frame not in self.running:
+            frame = frame.f_back
+        caller = self.running.get(frame)
+        if caller in self.stack:
+            del self.stack[self.stack.index(caller) + 1 :]
+        elif caller is None:
+            self.stack.clear()
 
-    def on_call(self, frame):
-        now = self.running.get(frame)
-        if now:
-            now.goes_on = not is_small(now.code)
-            self.stack.append(now)
+    def end(self):
+        self.is_over = True
+        self.flush()
+        self.send(kind="cut", steps=self.steps)
+        # Code can catch this error and go on, so the page ends the run when it hears this.
+        self.send(kind="done")
+        raise Cut
+
+    def on_start(self, frame, now, at, _):
+        now.call = "" if now.code.is_module else self.name_call(frame, now)
+        if now.code.is_module or now.code.is_small:
+            now.names = {}
             return
-        now = Running(frame, self.name_call(frame))
-        self.running[frame] = now
-        self.stack.append(now)
-        if now.code is self.module or is_small(now.code):
+        if self.is_skipping:
+            self.skipped += 1
             return
-        self.add(now, "start", variables=self.look(frame, now), part=self.parts.get(frame.f_code.co_firstlineno))
+        given = arguments_of(frame.f_code, frame.f_locals)
+        now.names = {}
+        variables = self.look(frame, now, given)
+        self.add(now, "start", variables=variables, part=now.code.own, given=[g for g in given if g != "self"])
 
-    def on_line(self, frame):
-        now = self.running[frame]
-        part = self.parts.get(frame.f_lineno)
-        has_waited = now.goes_on
-        if has_waited:
-            now.goes_on = False
+    def on_resume(self, frame, now, at, _):
+        if not now.code.is_small:
             self.add(now, "resume", variables=self.look(frame, now))
+
+    def on_throw(self, frame, now, at, error):
+        now.is_closing = type(error) is GeneratorExit
+        if now.is_closing:
+            now.part = None
+
+    def on_instruction(self, frame, now, at, _):
+        part = now.code.part_at[at]
+        if part is now.part and at > now.at:
+            now.at = at
+            return
+        if now.is_closing and not now.code.is_small:
+            now.is_closing = False
+            self.add(now, "close", variables=self.look(frame, now), part=part)
         if now.part:
-            is_same = part is now.part and not (part and part.body)
-            self.finish(frame, now, frame.f_lineno, only_changes=is_same or has_waited or is_small(now.code))
-        now.line = frame.f_lineno
+            # Back inside the same part: one round of a comprehension, unless the whole part starts again.
+            is_round = part is now.part and at > now.started_at
+            self.finish(frame, now, part, only_changes=is_round or now.has_waited and not now.part.gives or now.code.is_small)
+            if is_round:
+                now.at = at
+                return
+        elif now.names is None:
+            self.look(frame, now)
         now.part = part
-        now.is_closing = False
+        now.line = part.start
+        now.started_at = now.at = at
+        now.has_waited = False
 
-    def on_return(self, frame, value):
-        now = self.running[frame]
-        how = opcode_at(frame)
+    def on_yield(self, frame, now, at, value):
+        waits = now.code.code.co_flags & inspect.CO_COROUTINE
+        self.add(now, "wait" if waits else "yield", value=Shown(value).text, variables=self.look(frame, now))
+        now.has_waited = True
+        self.forget(now)
+
+    def on_return(self, frame, now, at, value):
+        part, code = now.code.part_at.get(at), now.code
+        is_said = part is not None and part.kind == "Return"
+        if now.part and not (is_said and now.part is part) and not code.is_small:
+            self.finish(frame, now, None, only_changes=now.has_waited)
+        if not code.is_module and not (code.is_small and code.is_generator):
+            what = "spent" if code.is_generator else "return" if is_said or code.is_small or value is not None else "end"
+            self.add(now, what, value=Shown(value).text, variables=self.look(frame, now), part=part if is_said else None)
+        self.forget(now)
+        del self.running[frame]
+        if len(self.stack) < DEEP // 2:
+            self.is_skipping = False
+
+    def on_unwind(self, frame, now, at, error):
         try:
-            if how == "YIELD_VALUE":
-                waits = now.code.co_flags & inspect.CO_COROUTINE
-                self.add(now, "wait" if waits else "yield", value=Shown(value).text, variables=self.look(frame, now))
-            elif how in ("RETURN_VALUE", "RETURN_CONST") and not now.is_closing:
-                is_said = now.part and now.part.returns
-                if now.part and not is_said and not is_small(now.code):
-                    self.finish(frame, now, None)
-                is_generator = now.code.co_flags & (inspect.CO_GENERATOR | inspect.CO_ASYNC_GENERATOR)
-                if now.code is not self.module and not (is_small(now.code) and is_generator):
-                    kind = "spent" if is_generator else "end" if not is_said and value is None else "return"
-                    self.add(now, kind, value=Shown(value).text, variables=self.look(frame, now))
+            if type(error) in (Cut, GeneratorExit):
+                return
+            if now.arrived and (self.passed <= 3 or len(self.stack) == 1):
+                self.tell_arrival(frame, now)
+            elif now.arrived:
+                self.skipped += 1
+            if not now.told_error and not now.arrived and not self.is_skipping:
+                self.add(now, "leaves", value=describe_error(error)[0], variables=self.look(frame, now))
+            self.leaving = error
+            self.passed += 1
         finally:
-            if self.stack and self.stack[-1] is now:
-                self.stack.pop()
-            elif now in self.stack:
-                del self.stack[self.stack.index(now) :]
-            if how != "YIELD_VALUE":
-                del self.running[frame]
+            self.forget(now)
+            del self.running[frame]
 
-    def on_exception(self, frame, raised):
-        now = self.running[frame]
-        kind, error, _ = raised
-        if error is None or not isinstance(error, BaseException):
-            error = kind()
-        if type(error) is Cut:
+    def on_raise(self, frame, now, at, error):
+        if type(error) is Cut or type(error) is GeneratorExit and now.is_closing:
             return
-        if type(error) is GeneratorExit:
-            now.is_closing = True
-            now.goes_on = False
+        is_loop = now.part and now.part.kind == "AsyncFor"
+        if type(error) is StopAsyncIteration and is_loop:
+            return  # How such a loop learns that there is nothing left.
+        if self.leaving is error:
+            self.leaving = None
+            now.arrived = error
             return
-        if type(error) in (StopIteration, StopAsyncIteration) and not (now.part and now.part.can_stop):
-            return  # How a loop learns that there is nothing left.
-        now.goes_on = False
-        arrives = self.last_error is error and self.last_error_in is not now
-        self.last_error, self.last_error_in = error, now
-        now.line = frame.f_lineno
-        part = self.parts.get(frame.f_lineno)
-        note = Shown(error).text if issubclass(type(error), KeyError) else None
-        self.add(now, "arrives" if arrives else "error", value=describe_error(error, note), variables=self.look(frame, now), part=part)
+        self.leaving = None
+        self.passed = 0
+        if type(error) is RecursionError:
+            self.is_skipping = False
+        self.tell_error(frame, now, "error", error)
+
+    def on_raise_again(self, frame, now, at, error):
+        if type(error) is Cut or now.part is None:
+            return
+        if now.part.kind == "Raise":
+            self.tell_error(frame, now, "again", error)
+            return
+        # Python does this by itself after a finally, or when nothing here catches the error.
+        self.finish(frame, now, None)
+        now.part = None
+
+    def on_handled(self, frame, now, at, error):
+        if now.arrived:
+            self.tell_arrival(frame, now)
+
+    def tell_arrival(self, frame, now):
+        error, now.arrived = now.arrived, None
+        self.tell_error(frame, now, "arrives", error)
+
+    def tell_error(self, frame, now, what, error):
+        value, is_sentence = describe_error(error)
+        inner = now.part.inner if now.part else ()
+        self.add(now, what, value=value, note="sentence" if is_sentence else None, variables=self.look(frame, now, inner=inner))
+        now.told_error = True
         # Said already, so the next line does not say it again.
         now.part = None
 
-    last_error = None
-    last_error_in = None
+    def forget(self, now):
+        if now in self.stack:
+            del self.stack[self.stack.index(now) :]
 
     # What a step says ---------------------------------------------------------
 
-    def finish(self, frame, now, next_line, only_changes=False):
+    def finish(self, frame, now, next_part, only_changes=False):
         """The step for the part that just ran, now that its effect is known."""
         part = now.part
-        variables = self.look(frame, now)
+        if self.is_skipping:
+            self.skipped += 1
+            return
+        was_seen = now.names is not None
+        variables = self.look(frame, now, inner=part.inner if only_changes else ())
         has_changes = any(v["change"] for v in variables[0]) or variables[1] or self.printed
         if only_changes and not has_changes:
             return
-        note = note_on(part, next_line)
+        note = None if only_changes else note_on(part, next_part)
         if not has_changes and note is None and part.kind in ("Try", "TryStar", "With", "AsyncWith", "Match"):
             return
-        self.add(now, "line", note=note, variables=variables)
+        if part.kind == "Return" and next_part and next_part.kind in ("With", "AsyncWith") and not has_changes:
+            return  # It only closes the block on its way out.
+        names = now.names or {}
+        kept = [n for n in part.gives if (shown := names.get(n) or self.outside.get(n)) and shown.is_sure] if was_seen and not only_changes else []
+        if note == "over" or len(kept) != len(part.gives):
+            kept = []
+        self.add(now, "line", note=note or (None if was_seen else "unseen"), variables=variables, kept=kept)
 
-    def look(self, frame, now):
+    def look(self, frame, now, given=None, inner=()):
         """The variables, each with what is new since the last look, and the names that are gone."""
-        is_module = now.code is self.module
+        if self.is_skipping:
+            return [], [], 0
+        is_module = now.code.is_module
+        around_names = frame.f_code.co_freevars
         own = {} if is_module else {k: v for k, v in frame.f_locals.items() if not k.startswith(".")}
-        around = {k: v for k, v in frame.f_globals.items() if self.is_shown_outside(k, v)}
-        found = self.compare(own, now.names, False) if own or now.names else ([], [])
-        outside = self.compare(around, self.outside, not is_module)
+        before = now.names
+        # Inside a comprehension its x hides the function's own x, which stays as it was.
+        # At its second round the last look may have found it here already.
+        known = {n for n in before or () if n not in now.inner or INNER + n in before}
+        hidden_own = {name: before[name] for name in inner if name in known and name in own}
+        for name in hidden_own:
+            own[INNER + name] = own.pop(name)
+        found = self.compare(own, before, around_names)
+        found = found[0], [n for n in found[1] if n not in hidden_own and not n.startswith(INNER) and n not in now.inner], {**found[2], **hidden_own}
+        if before is not None:
+            now.inner = set(inner)
+        if given is not None:
+            # At the start only what the call gave is new.
+            for variable, name in zip(found[0], own):
+                if name not in given:
+                    variable["change"] = None
+        now.names = found[2]
+        outside = self.compare(self.names_around(frame), self.outside, None if is_module else True)
+        self.outside = outside[2]
         # What just changed is never the part that is left out.
         variables = found[0] + outside[0]
-        if len(variables) > VARIABLE_LIMIT:
-            kept = sorted(variables, key=lambda v: v["change"] is None)[:VARIABLE_LIMIT]
-            hidden = len(variables) - len(kept)
-            variables = [v for v in variables if any(v is k for k in kept)]
-        else:
-            hidden = 0
+        hidden = max(0, len(variables) - VARIABLE_LIMIT)
+        if hidden:
+            kept = {id(v) for v in sorted(variables, key=lambda v: v["change"] is None)[:VARIABLE_LIMIT]}
+            variables = [v for v in variables if id(v) in kept]
         return variables, [cut_name(n) for n in (found[1] + outside[1])[:VARIABLE_LIMIT]], hidden
 
-    def is_shown_outside(self, name, value):
-        kind = type(value)
-        return not (
-            name.startswith("__") or name in self.hidden_names or issubclass(kind, (*FUNCTIONS, type, types.ModuleType))
-        )
+    def names_around(self, frame):
+        """The learner's own names outside functions, and what is kept on their classes and functions."""
+        around = {}
+        for name, value in frame.f_globals.items():
+            kind = type(value)
+            if name.startswith("__") or name in self.hidden_names or issubclass(kind, types.ModuleType):
+                continue
+            if issubclass(kind, type):
+                if is_own(value) and not issubclass(value, (tuple, enum.Enum)):
+                    on_class = vars_of_class(value).items()
+                    around |= {f"{name}.{k}": v for k, v in on_class if type(k) is str and not k.startswith("__") and is_plain_member(v)}
+            elif kind is types.FunctionType:
+                if value.__module__ == "__main__":
+                    around |= {f"{name}.{k}": v for k, v in value.__dict__.items() if type(k) is str and not k.startswith("__")}
+            elif not issubclass(kind, FUNCTIONS):
+                around[name] = value
+        return around
 
-    def compare(self, values, before, is_outside):
-        found = []
+    def compare(self, values, before, are_outside):
+        found, after = [], {}
         for name, value in values.items():
-            shown = Shown(value)
-            old = before.get(name)
-            is_same = old is not None and old.mark == shown.mark
+            shown = after[name] = Shown(value)
+            old = before.get(name) if before is not None else shown
+            is_same = old is not None and shown.is_same(old)
             found.append({
-                "name": cut_name(name),
+                "name": cut_name(name.removeprefix(INNER)),
                 "value": shown.text,
                 "change": None if is_same else "new" if old is None else "inside" if old.text == shown.text else "changed",
                 "was": None if is_same or old is None else old.text,
-                "isOutside": is_outside,
+                "isInner": name.startswith(INNER),
+                "isOutside": are_outside is True or are_outside is not None and name in are_outside,
             })
-            before[name] = shown
-        gone = [name for name in before if name not in values]
-        for name in gone:
-            del before[name]
-        return found, gone
+        return found, [name for name in before or () if name not in values], after
 
-    def name_call(self, frame):
-        code = frame.f_code
-        name = code.co_qualname.rpartition("<locals>.")[2]
-        if code is self.module:
-            return ""
-        count = code.co_argcount + code.co_kwonlyargcount
-        count += bool(code.co_flags & inspect.CO_VARARGS) + bool(code.co_flags & inspect.CO_VARKEYWORDS)
+    def name_call(self, frame, now):
         values = frame.f_locals
-        names = [n for n in code.co_varnames[:count] if n in values and n != "self" and not n.startswith(".")]
-        return cut_name(f"{name}({', '.join(shorten(Shown(values[n]).text, 24) for n in names)})")
+        given = [shorten(Shown(values[n]).text, 24) for n in arguments_of(frame.f_code, values) if n != "self"]
+        return cut_name(f"{now.code.name or frame.f_code.co_name}({', '.join(given)})")
 
-    def add(self, now, what, variables, note=None, value=None, part=None):
+    def add(self, now, what, variables, note=None, value=None, part=None, given=(), kept=()):
+        if self.is_skipping:
+            self.skipped += 1
+            return
         part = part or now.part
         found, gone, hidden = variables
+        if part:
+            now.line = part.start
+        now.told_error = False
+        if self.unprinted:
+            self.printed = f"{self.printed.removesuffix(chr(10))}\n… ({self.unprinted:,} more characters are not shown) …\n"
         step = {
             "what": what,
             "lines": [part.start, part.end] if part else [now.line, now.line],
-            "in": cut_name(now.code.co_qualname.rpartition("<locals>.")[2]),
+            "in": cut_name(now.code.code.co_name if now.code.is_small else now.code.name),
             "note": note,
-            "name": cut_name(part.name) if note in ("defines", "caught") and part.name else None,
+            "name": cut_name(part.name) if note == "defines" else None,
             "value": value,
+            "given": [cut_name(name) for name in given][:VARIABLE_LIMIT],
+            "kept": [cut_name(name) for name in kept][:VARIABLE_LIMIT],
             "variables": found,
             "gone": gone,
             "hidden": hidden,
             "stack": [{"call": r.call, "line": r.line} for r in self.stack[-STACK_LIMIT:]],
             "deeper": max(0, len(self.stack) - STACK_LIMIT),
             "printed": self.printed,
+            "skipped": self.skipped,
             "isSetup": self.is_setup,
         }
         self.printed = ""
+        self.unprinted = self.skipped = 0
         self.steps += 1
+        if self.steps >= SKIP_FROM and len(self.stack) > DEEP and not self.has_skipped:
+            self.is_skipping = self.has_skipped = True
+            for running in self.stack:
+                running.names = None
         size = len(json.dumps(step))
         if self.waiting_size + size > BATCH_LIMIT:
             self.flush()
@@ -510,46 +840,59 @@ class Heard(io.TextIOBase):
         return True
 
     def write(self, text):
-        self.recorder.printed += text[: max(0, PRINTED_LIMIT - len(self.recorder.printed))]
+        if not isinstance(text, str):
+            raise TypeError(f"write() argument must be str, not {type(text).__name__}")
+        kept = text[: max(0, PRINTED_LIMIT - len(self.recorder.printed))]
+        self.recorder.printed += kept
+        self.recorder.unprinted += len(text) - len(kept)
         return len(text)
 
 
-def is_small(code):
-    """A lambda or a generator expression: one step for each value is enough."""
-    return code.co_name in ("<lambda>", "<genexpr>")
+def is_plain_member(value):
+    """Whether a class keeps this as a value, and not as a method or a field of its objects."""
+    kind = type(value)
+    return not issubclass(kind, (*FUNCTIONS, type, property, classmethod, staticmethod, types.MemberDescriptorType, types.GetSetDescriptorType))
 
 
-def opcode_at(frame):
-    code = frame.f_code.co_code
-    return dis.opname[code[frame.f_lasti]] if 0 <= frame.f_lasti < len(code) else ""
+def arguments_of(code, values):
+    """The names of what a call gives to a function."""
+    count = code.co_argcount + code.co_kwonlyargcount
+    count += bool(code.co_flags & inspect.CO_VARARGS) + bool(code.co_flags & inspect.CO_VARKEYWORDS)
+    return [name for name in code.co_varnames[:count] if name in values and not name.startswith(".")]
 
 
 def cut_name(name):
     return shorten(str(name), NAME_LIMIT)
 
 
-def describe_error(error, args):
-    name = name_of_type(type(error))
-    if args:
-        return shorten(args, VALUE_LIMIT)
+def describe_error(error):
+    """The error as Python names it, or one plain sentence about it. The second value tells which."""
+    kind = type(error)
     # Not str(error), which can be the learner's code.
     parts = BaseException.args.__get__(error)
-    text = parts[0] if len(parts) == 1 and type(parts[0]) is str else ", ".join(Shown(p).text for p in parts)
-    return shorten(f"{name}: {text}" if text else name, VALUE_LIMIT)
+    is_text = len(parts) == 1 and issubclass(type(parts[0]), str) and not issubclass(kind, KeyError)
+    text = str.__str__(parts[0]) if is_text else ", ".join(Shown(p).text for p in parts)
+    if issubclass(kind, OSError) and len(parts) > 1:
+        text = OSError.__str__(error)
+    if issubclass(kind, SyntaxError):
+        text = str(parts[0]) if parts else ""
+    message = f"{name_of_type(kind)}: {text}" if text else name_of_type(kind)
+    if plain := in_plain_words(error, message):
+        return plain, True
+    return shorten(message, VALUE_LIMIT), False
 
 
-def note_on(part, next_line):
+def note_on(part, next_part):
     """What cannot be seen from the variables: which way it goes on."""
     kind = part.kind
     if kind in ("FunctionDef", "AsyncFunctionDef", "ClassDef"):
         return "defines"
     if kind in ("Import", "ImportFrom"):
         return "imports"
-    if kind in ("Break", "Continue"):
+    if kind in ("Break", "Continue", "Pass"):
         return kind.lower()
-    if not part.body or part.body[0].lineno <= part.end:
-        return None
-    is_inside = next_line is not None and part.body[0].lineno <= next_line <= part.body[-1].end_lineno
+    if kind == "Return":
+        return "before return"
     return {
         "If": ("true", "false"),
         "While": ("true", "false"),
@@ -557,7 +900,7 @@ def note_on(part, next_line):
         "AsyncFor": ("round", "over"),
         "ExceptHandler": ("caught", "not caught"),
         "Case": ("fits", "does not fit"),
-    }.get(kind, (None, None))[0 if is_inside else 1]
+    }.get(kind, (None, None))[0 if part.has_inside(next_part) else 1]
 
 
 def trace(code, call, send_line):
@@ -570,26 +913,27 @@ def trace(code, call, send_line):
     recorder = None
     error = None
     try:
-        module = compile(code, CODE, "exec")
-        recorder = Recorder(module, code, send)
+        # As the learner wrote it, so that a mistake is told like everywhere else.
+        compile(code, CODE, "exec")
+        recorder = Recorder(ast.parse(code), send)
         sys.stdout = sys.stderr = Heard(recorder)
         test = compile(call, TEST, "exec")
-        sys.settrace(recorder.start)
-        exec(module, learner)
-        sys.settrace(None)
+        recorder.follow()
+        exec(recorder.module, learner)
         recorder.flush()
         # The names that only the test makes are not the learner's.
         recorder.hidden_names = set(test.co_names) - set(learner)
         recorder.is_setup = False
-        recorder.steps = recorder.events = 0
+        recorder.steps = recorder.events = recorder.skipped = recorder.unprinted = 0
+        recorder.has_skipped = False
         recorder.printed = ""
         recorder.stack.clear()
-        sys.settrace(recorder.start)
         exec(test, learner)
     except BaseException as raised:
         error = raised
     finally:
-        sys.settrace(None)
+        if recorder:
+            recorder.leave()
         if not (recorder and recorder.is_over):
             if recorder:
                 recorder.flush()

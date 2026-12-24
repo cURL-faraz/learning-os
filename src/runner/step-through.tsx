@@ -4,7 +4,7 @@ import type { Call } from "./calls";
 import { CodeLines } from "./code-lines";
 import { QuietButton } from "./quiet-button";
 import type { Loading, RecordedTrace, Runner } from "./runner";
-import { functionName, sayStep, type TraceStep, type Variable } from "./trace";
+import { functionName, sayStep, variableName, wholeValue, type TraceStep, type Variable } from "./trace";
 
 interface Props {
   /** "the solution" or "your code". */
@@ -119,6 +119,7 @@ export function StepThrough({ whose, code, calls, getRunner, loading, timeLimitM
               <>
                 <p className="text-muted text-sm">
                   Line {step.lines[0]}{isLast(at, steps) && " · the last step"}
+                  {step.skipped > 0 && ` · about ${step.skipped} steps before this are left out`}
                 </p>
                 <p className="line-clamp-3 text-lg leading-snug font-medium wrap-anywhere">{sayStep(step)}</p>
               </>
@@ -227,8 +228,14 @@ function CutNote({ trace: { steps, isCut, ending }, timeLimitMs }: { trace: Reco
 function State({ step, printed }: { step: TraceStep; printed: string }) {
   const own = step.variables.filter(({ isOutside }) => !isOutside);
   const outside = step.variables.filter(({ isOutside }) => isOutside);
+  const whole = wholeValue(step);
   return (
     <div className="grid grid-cols-1 gap-4 pb-1">
+      {whole !== null && (
+        <Group title={["return", "yield", "spent"].includes(step.what) ? "The whole value" : "The whole message"}>
+          <p className="font-mono text-sm wrap-anywhere whitespace-pre-wrap">{whole}</p>
+        </Group>
+      )}
       <Group title="Variables">
         {own.length ? <Variables variables={own} /> : <p className="text-muted">None yet.</p>}
         {step.hidden > 0 && <p className="text-muted text-sm">And {step.hidden} more.</p>}
@@ -269,17 +276,20 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 function Variables({ variables }: { variables: readonly Variable[] }) {
   return (
     <ul className="grid grid-cols-1 gap-1">
-      {variables.map(({ name, value, change, was }) => (
-        <li key={name} className={`border-l-4 py-0.5 pr-2 pl-3 ${change ? "border-loop bg-surface" : "border-transparent"}`}>
+      {variables.map((variable, index) => {
+        const { value, change, was } = variable;
+        return (
+        <li key={index} className={`border-l-4 py-0.5 pr-2 pl-3 ${change ? "border-loop bg-surface" : "border-transparent"}`}>
           <span className="flex items-baseline justify-between gap-3 font-mono text-sm">
-            <span className={`min-w-0 wrap-anywhere ${change ? "font-semibold" : ""}`}>{name} = {value}</span>
+            <span className={`min-w-0 wrap-anywhere ${change ? "font-semibold" : ""}`}>{variableName(variable)} = {value}</span>
             {change && <span className="shrink-0 font-sans">{change === "new" ? "new" : "changed"}</span>}
           </span>
           {change === "changed" && was !== null && (
             <span className="text-muted block font-mono text-sm wrap-anywhere">was {was}</span>
           )}
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }

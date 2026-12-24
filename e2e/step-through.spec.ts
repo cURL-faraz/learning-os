@@ -159,6 +159,22 @@ test("own code that never ends is cut or stopped, and the tests run afterwards",
     await page.getByRole("button", { name: "Run tests" }).click();
     await expect(page.getByRole("region", { name: /^Exercise:/ }).getByRole("status")).toContainText("All 2 tests pass", { timeout: 30_000 });
 
+    await stepThrough(page, "def pack(letters):\n    return pack(letters)\n");
+    await expect(dialog(page)).toContainText("Step 1 of", { timeout: 30_000 });
+    await page.keyboard.press("End");
+    for (let step = 0; step < 4; step++) await page.keyboard.press("ArrowLeft");
+    await expect(said(page)).toContainText("never stops (RecursionError).");
+    await expect(said(page)).toContainText("steps before this are left out");
+    await button(page, "Close").click();
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await stepThrough(page, "def pack(letters):\n    return input('?')\n");
+    await expect(dialog(page)).toContainText("Step 1 of", { timeout: 30_000 });
+    await page.keyboard.press("End");
+    await expect(holds(page).getByText("Put the value in your code instead.")).toBeInViewport({ ratio: 1 });
+    if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/375-message.png` });
+    await button(page, "Close").click();
+
     await stepThrough(page, "def pack(letters:\n    pass\n");
     await expect(said(page)).toContainText("SyntaxError", { timeout: 30_000 });
   });

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { loadPyodide, type PyodideAPI } from "pyodide";
 import { beforeAll, expect, test } from "vitest";
-import { collectTrace, sayStep, type Trace, type TraceStep } from "./trace";
+import { collectTrace, sayStep, wholeValue, type Trace, type TraceStep } from "./trace";
 
 // The real tracer of the sandbox, in the real Python. Stopping a run needs a browser: e2e/step-through.spec.ts.
 
@@ -118,10 +118,10 @@ test("an error shows where it starts, whom it reaches and who catches it", () =>
     "2 This line stops with ZeroDivisionError: division by zero.",
     "6 The error comes back to this line: ZeroDivisionError: division by zero.",
     "7 This does not catch the error.",
-    "9 The error is caught here.",
+    "9 The error is caught here. e is now ZeroDivisionError('division by zero').",
     "10 got is now 'division by zero'.",
     "12 done is now True.",
-    "13 This line stops with KeyError('k').",
+    "13 This line stops with KeyError: 'k'.",
   ]);
   expect(trace.problem).toBeNull();
 });
@@ -164,7 +164,7 @@ def f(xs):
     "8 self is now Box(items=[]).",
     "8 Box.__init__ is finished.",
     "17 Python now knows keep.",
-    "23 a is now 1.",
+    "23 This case fits. a is now 1.",
     "11 self is now Box(items=[1]).",
     "25 On to the next round.",
     "23 This case does not fit.",
@@ -186,7 +186,7 @@ test("code outside functions is shown only when the call runs nothing else", () 
   ]);
   const { steps } = record("LIMIT = 2\nprint('x')\ndef f():\n    return LIMIT\n", "got = f()\nassert got == 1");
   expect(steps.map((step) => [step.in, step.printed])).toEqual([["f", ""], ["f", ""]]);
-  expect(steps[0]?.variables).toEqual([{ name: "LIMIT", value: "2", change: null, was: null, isOutside: true }]);
+  expect(steps[0]?.variables).toEqual([{ name: "LIMIT", value: "2", change: null, was: null, isInner: false, isOutside: true }]);
 });
 
 test("code that cannot run says why", () => {
@@ -202,9 +202,15 @@ test("an endless loop ends with a cut trace, also one that shows nothing or neve
   expect(record("def f():\n    while True:\n        pass\n", "f()")).toMatchObject({ isCut: true });
   expect(record("while True:\n    pass\n", "f()")).toMatchObject({ isCut: true, problem: null });
   const deep = record("def f(n):\n    return f(n + 1)\n", "f(0)");
-  expect(deep.steps.length).toBeGreaterThan(300);
-  expect(deep.steps.at(-1)?.stack).toHaveLength(8);
-  expect(deep.steps.at(-1)?.deeper).toBeGreaterThan(200);
+  const error = deep.steps.findIndex(({ what }) => what === "error");
+  expect(deep.isCut).toBe(false);
+  expect(deep.steps[error]?.stack).toHaveLength(8);
+  expect(deep.steps[error]?.deeper).toBeGreaterThan(900);
+  expect(deep.steps[error]?.skipped).toBeGreaterThan(50);
+  expect(story(deep).slice(error)).toEqual([
+    "2 Your code keeps calling itself and never stops (RecursionError).",
+    ...Array<string>(4).fill("2 The error comes back to this line."),
+  ]);
   expect(record("f = lambda n: f(n)\n", "try:\n    f(1)\nexcept RecursionError:\n    pass").problem).toBeNull();
 });
 
@@ -287,4 +293,167 @@ test("lines that the learner's code sends itself are checked", () => {
   add(JSON.stringify({ kind: "steps", steps: [{ what: "line", lines: [0, "x"] }] }));
   add(JSON.stringify({ kind: "result", test: 0, passed: true }));
   expect(trace.steps).toEqual([]);
+});
+
+// Each of these once told something untrue.
+
+test("a header is told once, over several lines or with a comprehension in it", () => {
+  const code = `def f(xs, pair):
+    if (len(xs) > 1
+            and (xs[0], xs[1]) == pair):
+        i = 0
+    for a, b in zip(
+        [1],
+        [2],
+    ):
+        i = a
+    if all([x == 1 for x in xs]):
+        i = 5
+    while sum([x for x in xs]) > 1:
+        xs.pop()
+`;
+  expect(story(record(code, "f([1, 2], (1, 2))"))).toEqual([
+    "1 f starts with xs = [1, 2] and pair = (1, 2).",
+    "2 The condition is true.",
+    "4 i is now 0.",
+    "5 a is now 1 and b is now 2.",
+    "9 i is now 1.",
+    "5 The loop is over.",
+    "10 x is now 1.",
+    "10 x is now 2.",
+    "10 The condition is false.",
+    "12 x is now 1.",
+    "12 x is now 2.",
+    "12 The condition is true.",
+    "13 xs is now [1].",
+    "12 x is now 1.",
+    "12 The condition is false.",
+    "12 f is finished and gives back None.",
+  ]);
+});
+
+test("a recursion without an end shows its error, and who catches it", () => {
+  const trace = record("def g(n):\n    return g(n + 1)\ndef f():\n    try:\n        g(0)\n    except RecursionError:\n        x = 1\n    return x\n", "f()");
+  expect(trace.isCut).toBe(false);
+  expect(story(trace).slice(-5)).toEqual([
+    "2 The error comes back to this line.",
+    "5 The error comes back to this line.",
+    "6 The error is caught here.",
+    "7 x is now 1.",
+    "8 f gives back 1.",
+  ]);
+  // One that does end is not told as an error.
+  expect(story(record("def f(n):\n    if n == 0:\n        return 0\n    return 1 + f(n - 1)\n", "f(400)")).at(-1)).toBe("4 f gives back 400.");
+  expect(story(record("import sys\ndef f():\n    return sys.getrecursionlimit()\n", "f()")).at(-1)).toBe("3 f gives back 1000.");
+});
+
+test("code on the line of its function, condition or loop is told apart from it", () => {
+  expect(story(record("class Box:\n    def put(self, x): self.x = x\ndef f(n): return n * 2\n", "Box().put(1); f(2)"))).toEqual([
+    "2 Box.put starts with x = 1.", "2 self is now Box(x=1).", "2 Box.put is finished and gives back None.", "3 f starts with n = 2.", "3 f gives back 4.",
+  ]);
+  const code = "def f(n):\n    if n == 0: return 1\n    for x in range(2): n += x\n    while n > 1: n -= 2\n    if n: pass\n    for x in range(1): continue\n";
+  expect(story(record(code, "f(0)")).slice(1)).toEqual(["2 The condition is true.", "2 f gives back 1."]);
+  expect(story(record(code, "f(1)")).slice(1)).toEqual([
+    "2 The condition is false.", "3 x is now 0.", "3 n is still 1.", "3 x is now 1.", "3 n is now 2.", "3 The loop is over.",
+    "4 The condition is true.", "4 n is now 0.", "4 The condition is false.", "5 The condition is false.",
+    "6 x is now 0.", "6 On to the next round.", "6 The loop is over.", "6 f is finished and gives back None.",
+  ]);
+});
+
+test("what changed is told, and what the tracer cannot see is not denied", () => {
+  const code = `import io
+class Box:
+    count = 0
+def f():
+    Box.count += 1
+    f.calls = 1
+    big = list(range(3000))
+    big[1500] = 7
+    big[1500] = 7
+    row = [1000] * 100
+    row[50] = 999 + 1
+    deep = [[[[[[[[[1]]]]]]]]]
+    deep[0][0][0][0][0][0][0][0][0] = 2
+    it = iter([1, 2])
+    next(it)
+    out = io.StringIO()
+    out.write("a")
+    huge = [0] * 100_000
+    huge[500] = 1
+    print()
+    has = True
+    has = True
+`;
+  const told = story(record(code, "f()"));
+  const nothing = "This line ran. Nothing shown here changed.";
+  expect(told).toEqual(expect.arrayContaining([
+    "5 Box.count is now 1.", "6 f.calls is now 1.", "8 big changed in a part that is not shown.", `9 ${nothing}`, `11 ${nothing}`,
+    "13 deep changed in a part that is not shown.", `15 ${nothing}`, "17 out is now <StringIO 'a'>.", `19 ${nothing}`,
+    "20 It prints an empty line.", "22 has is still True.",
+  ]));
+});
+
+test("an error raised again and one that leaves after a finally are told", () => {
+  expect(story(record("def f():\n    try:\n        [][0]\n    except IndexError:\n        raise\n", "f()")).slice(-2)).toEqual([
+    "4 The error is caught here.", "5 This line raises the error again: IndexError: list index out of range.",
+  ]);
+  expect(story(record("def f():\n    try:\n        [][0]\n    finally:\n        z = 1\n", "f()")).slice(-2)).toEqual(["5 z is now 1.", "5 f ends with the error."]);
+});
+
+test("a function starts only with what the call gives it", () => {
+  const code = "def outer(x):\n    def inner(y):\n        return x + y\n    return inner\ndef deco(fn):\n    def wrap(*args):\n        return fn(*args)\n    return wrap\n@deco\n@deco\ndef k(a):\n    return a\n";
+  const trace = record(code, "outer(5)(2); k(1)");
+  expect(story(trace)).toEqual(expect.arrayContaining(["2 inner starts with y = 2.", "6 wrap starts with args = (1,)."]));
+  expect(trace.steps.find((step) => step.in === "inner")?.variables).toEqual([
+    { name: "y", value: "2", change: "new", was: null, isInner: false, isOutside: false }, { name: "x", value: "5", change: null, was: null, isInner: false, isOutside: true },
+  ]);
+  const setup = story(record(`${code}total = 1\n`, "1"));
+  expect(setup.filter((said) => said.includes("knows k"))).toEqual(["11 Python now knows k."]);
+  expect(setup.at(-2)).toBe("11 Python now knows k.");
+});
+
+test("an iterator that is empty shows its StopIteration, but a loop's own end is no error", () => {
+  const code = "def first(it): return next(it)\ndef f(it):\n    for x in it: pass\n    try:\n        return first(it)\n    except StopIteration:\n        it.__next__()\n";
+  expect(story(record(code, "f(iter([]))"))).toEqual([
+    "2 f starts with it = <list_iterator>.",
+    "3 The loop is over.",
+    "1 first starts with it = <list_iterator>.",
+    "1 This line stops with StopIteration.",
+    "5 The error comes back to this line: StopIteration.",
+    "6 The error is caught here.",
+    "7 This line stops with StopIteration.",
+  ]);
+});
+
+test("a generator that is closed runs its last lines, and a return waits for a finally", () => {
+  expect(story(record("def g():\n    try:\n        yield 1\n    finally:\n        print('bye')\ndef f():\n    for x in g():\n        break\n", "f()")).slice(4)).toEqual([
+    "5 g is not needed any more, so its last lines run.", "5 It prints “bye”.", "8 The loop ends here.", "8 f is finished and gives back None.",
+  ]);
+  expect(story(record("def f():\n    try:\n        return 1\n    finally:\n        print('z')\n", "f()")).slice(1)).toEqual([
+    "3 Other lines run before the function ends.", "5 It prints “z”.", "5 f gives back 1.",
+  ]);
+});
+
+test("a case whose condition fails does not fit", () => {
+  const code = "def f(p):\n    match p:\n        case (a, b) if a > b:\n            return 'x'\n        case (a, b):\n            return 'y'\n";
+  expect(story(record(code, "f((1, 2))")).slice(1)).toEqual(["3 This case does not fit. a is now 1 and b is now 2.", "5 This case fits.", "6 f gives back 'y'."]);
+});
+
+test("messages, long values and printed text are whole or say what is missing", () => {
+  const advice = record("def f():\n    input('?')\n", "f()").steps.at(-1);
+  expect(advice && sayStep(advice)).toMatch(/Put th…$/);
+  expect(advice && wholeValue(advice)).toBe("RuntimeError: input() does not work here. Put the value in your code instead.");
+  expect(story(record("def f():\n    exit()\n", "f()")).at(-1)).toBe("2 Your code called exit(), which ends the program. Remove that call.");
+  const { steps } = record("def f():\n    print('x' * 1500)\n    print('y')\n    return 'ab' * 40\n", "f()");
+  expect(steps.map(({ printed }) => printed).join("")).toBe(`${"x".repeat(1000)}\n… (501 more characters are not shown) …\ny\n`);
+  expect(steps.slice(-1).map(wholeValue)).toEqual([`'${"ab".repeat(40)}'`]);
+  expect(valueOf(record("def f():\n    s = '👩‍👩‍👧 a\\u200db'\n", "f()").steps.at(-1), "s")).toBe("'👩‍👩‍👧 a\\u200db'");
+});
+
+test("a comprehension's own name does not pass for the function's", () => {
+  const trace = record("def f():\n    x = 5\n    y = [x for x in range(2)]\n    len([z for z in y])\n    return x\n", "f()");
+  expect(story(trace).slice(1)).toEqual([
+    "2 x is now 5.", "3 x inside the brackets is now 0.", "3 x inside the brackets is now 1.", "3 y is now [0, 1].",
+    "4 z is now 0.", "4 z is now 1.", "4 This line ran. Nothing shown here changed.", "5 f gives back 5.",
+  ]);
 });

@@ -149,6 +149,21 @@ def replaced_builtin(error, message):
     return next((n for n in called if hasattr(builtins, n) and n in names and not callable(names[n])), None)
 
 
+def in_plain_words(error, message):
+    """A sentence for errors whose own message does not help a beginner."""
+    if isinstance(error, RecursionError):
+        return "Your code keeps calling itself and never stops (RecursionError)."
+    if isinstance(error, MemoryError):
+        return "Your code asked for more memory than there is here (MemoryError)."
+    if isinstance(error, SystemExit):
+        return "Your code called exit(), which ends the program. Remove that call."
+    if isinstance(error, RuntimeError) and "stack switch" in message:
+        return "This browser cannot pause Python, so asyncio.run() does not work here. Try the newest Chrome or Edge."
+    if name := replaced_builtin(error, message):
+        return f"You gave the name “{name}” to a value, so Python’s own {name}() is hidden. Choose another name for your value."
+    return None
+
+
 def describe(error, test_source=None, returned=None, lacks_value=False):
     """message, line and detail of an error, without the frames of this file."""
     report = traceback.TracebackException.from_exception(error)
@@ -161,16 +176,8 @@ def describe(error, test_source=None, returned=None, lacks_value=False):
     if isinstance(error, SyntaxError):
         # The lines before it only show the code.
         message = message.splitlines()[-1]
-    if isinstance(error, RecursionError):
-        message = "Your code keeps calling itself and never stops (RecursionError)."
-    elif isinstance(error, MemoryError):
-        message = "Your code asked for more memory than there is here (MemoryError)."
-    elif isinstance(error, SystemExit):
-        message = "Your code called exit(), which ends the program. Remove that call."
-    elif isinstance(error, RuntimeError) and "stack switch" in message:
-        message = "This browser cannot pause Python, so asyncio.run() does not work here. Try the newest Chrome or Edge."
-    elif name := replaced_builtin(error, message):
-        message = f"You gave the name “{name}” to a value, so Python’s own {name}() is hidden. Choose another name for your value."
+    if plain := in_plain_words(error, message):
+        message = plain
     elif line is None and isinstance(error, NameError) and error.name:
         message = f"The test needs “{error.name}”, but your code does not define it."
     elif line is None:
