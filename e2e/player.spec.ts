@@ -1189,6 +1189,16 @@ test("after going back, the steps seen before stay marked, unlike those behind",
     await previous(page).click();
     await expect(stepTitle(page, "Two")).toBeVisible();
     expect(await looks()).toEqual(["past", "now", "seen", "ahead"]);
+    await page.waitForLoadState("networkidle");
+    await page.reload();
+    await expect(stepTitle(page, "Two")).toBeVisible();
+    expect(await looks()).toEqual(["past", "now", "seen", "ahead"]);
+    if (process.env["SHOTS"]) {
+      for (const [name, width, height] of [["wide", 1280, 800], ["phone", 375, 812]] as const) {
+        await page.setViewportSize({ width, height });
+        await page.screenshot({ path: `${process.env["SHOTS"]}/seen-${name}.png` });
+      }
+    }
   });
 });
 

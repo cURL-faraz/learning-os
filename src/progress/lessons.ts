@@ -4,7 +4,7 @@ import type { Exercise, Lesson, Part, Question } from "@/content";
 import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, skippedExercise, type Db } from "@/db";
 import { getStops } from "@/marks";
 import { judge, LessonChangedError, readResponse, type Answer } from "./answers";
-import { goTo, hasReachedEnd, nowhere, placeIn, stepOf, trailTo, type Place, type ShownStep } from "./place";
+import { goTo, hasReachedEnd, nowhere, placeIn, stepOf, trailTo, type Place, type ShownStep, type Trails } from "./place";
 
 export type LessonStatus = "new" | "started" | "done";
 
@@ -35,6 +35,8 @@ export interface LessonProgress extends Place, Work {
   isEndSeen: boolean;
   /** The step that was saved as the place, counted from 0, also when less than that is left. */
   savedStep: number;
+  /** The furthest step that was seen, counted from 0. Going back does not lower it. */
+  furthestStep: number;
 }
 
 /** One started or done lesson. */
@@ -99,11 +101,11 @@ export async function getLessonProgress(learnerId: string, lesson: Lesson): Prom
  * seen, and is still in the lesson, can count as its end.
  */
 export async function recordStep(learnerId: string, lesson: Lesson, shown: ShownStep, options?: EventOptions): Promise<LessonProgress> {
-  return record(learnerId, lesson, options, async (tx, savedTrail) => {
-    const place = goTo(lesson, shown, savedTrail);
+  return record(learnerId, lesson, options, async (tx, saved) => {
+    const place = goTo(lesson, shown, saved);
     await tx
       .update(lessonProgress)
-      .set(options?.isVisit ? { ...place, trail: savedTrail } : place)
+      .set(options?.isVisit ? { ...place, trail: saved.trail } : place)
       .where(rowOf(learnerId, lesson));
   });
 }
@@ -208,7 +210,7 @@ async function record(
   learnerId: string,
   lesson: Lesson,
   options: EventOptions | undefined,
-  save: (tx: Tx, savedTrail: string[]) => Promise<void>,
+  save: (tx: Tx, saved: Trails) => Promise<void>,
 ): Promise<LessonProgress> {
   const db = await getDb();
   return db.transaction(async (tx) => {
@@ -219,8 +221,8 @@ async function record(
         target: [lessonProgress.learnerId, lessonProgress.lessonId],
         set: { touchedAt: options?.isVisit ? sql`${lessonProgress.touchedAt}` : sql`now()` },
       })
-      .returning({ trail: lessonProgress.trail });
-    await save(tx, saved?.trail ?? []);
+      .returning({ trail: lessonProgress.trail, furthestTrail: lessonProgress.furthestTrail });
+    await save(tx, saved ?? { trail: [], furthestTrail: null });
     const [row] = await tx.select().from(lessonProgress).where(rowOf(learnerId, lesson));
     const isLeft = isLeftIn(await readWork(tx, learnerId, [lesson]));
     if (row && !row.doneAt && hasReachedEnd(lesson, row) && !partsOf(lesson).some(isLeft)) {
@@ -239,6 +241,7 @@ async function read(tx: Tx, learnerId: string, lesson: Lesson): Promise<LessonPr
     status: row ? statusOf(row) : stopStep === undefined ? "new" : "started",
     isEndSeen: row !== undefined && hasReachedEnd(lesson, row),
     savedStep: row ? stepOf(lesson, row.trail) : 0,
+    furthestStep: row ? stepOf(lesson, row.furthestTrail ?? row.trail) : 0,
     ...work,
   };
 }

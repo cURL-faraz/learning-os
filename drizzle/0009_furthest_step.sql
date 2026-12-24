@@ -1,0 +1,1 @@
+ALTER TABLE "lesson_progress" ADD COLUMN "furthest_trail" text[];

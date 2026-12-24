@@ -98,6 +98,8 @@ export const lessonProgress = pgTable(
     lessonId: text("lesson_id").notNull(),
     /** Titles of the steps up to and including the current one. They find the place after an edit. */
     trail: text("trail").array().notNull(),
+    /** The same up to the furthest step that was seen, which going back does not change. Null when the lesson was last open before this was kept. */
+    furthestTrail: text("furthest_trail").array(),
     startedAt: moment("started_at").notNull().defaultNow(),
     touchedAt: moment("touched_at").notNull().defaultNow(),
     /** The trail when the last step was reached. Steps added after it still have to be seen. */

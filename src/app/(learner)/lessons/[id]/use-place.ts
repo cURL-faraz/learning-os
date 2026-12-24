@@ -10,6 +10,8 @@ interface Start {
   lessonId: string;
   titles: string[];
   step: number;
+  /** The furthest step that was seen before, on any device. */
+  furthest: number;
   /** The last step of a part session, or null when the session is the rest of the lesson. */
   sessionEnd: number | null;
   /**
@@ -24,14 +26,14 @@ interface Start {
 type Save = () => Promise<Standing | null>;
 
 /** Where the learner is in an open lesson. Saves every move, and keeps what the server says is left. */
-export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUntil, standing: known }: Start) {
+export function usePlace({ lessonId, titles, step: initial, furthest: known, sessionEnd, visitUntil, standing: knownStanding }: Start) {
   // After the last step of a part session, the place is the next step, which is not shown yet.
   // `moves` counts, so that going to the step already shown is a move too.
   const [{ step, isSeen, moves, isVisit }, setPlace] = useState({ step: initial, isSeen: true, moves: 0, isVisit: visitUntil !== null });
   /** The last step shown so far, as far as this page knows. Going back does not lower it. */
-  const [furthest, setFurthest] = useState(Math.max(initial, visitUntil ?? 0));
+  const [furthest, setFurthest] = useState(Math.max(initial, known));
   const [isPart, setPart] = useState(sessionEnd !== null);
-  const [standing, setStanding] = useState(known);
+  const [standing, setStanding] = useState(knownStanding);
   const [hasChanged, setChanged] = useState(false);
   /** How the last save of a place went. */
   const [lastSave, setLastSave] = useState<{ step: number; isSeen: boolean; isSaved: boolean } | null>(null);

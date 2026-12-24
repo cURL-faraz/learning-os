@@ -27,18 +27,25 @@ export function MarkMenu({ marks, parked }: { marks: Marks; parked: Parked }) {
     const range = readSelection(text.text);
     if (range && range.from === old.current?.from && range.to === old.current.to) return;
     old.current = null;
+    if (range && range.from === marks.quietRange?.from && range.to === marks.quietRange.to) return;
+    marks.setQuietRange(null);
     if (range) {
       const selected = window.getSelection()?.getRangeAt(0);
       openMenu({ range, isSelection: true, rect: () => selected?.getBoundingClientRect() });
     } else if (menu?.isSelection) closeMenu();
   });
+  // What the learner selects from here on is their own, also when it is the same text.
+  const endQuiet = useEffectEvent(() => { marks.setQuietRange(null); });
   useEffect(() => {
     let timer = 0;
     const offerSoon = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => { offer(); }, pause);
     };
-    const onPress = ({ pointerType }: PointerEvent) => { isMousePressed.current = pointerType === "mouse"; };
+    const onPress = ({ pointerType }: PointerEvent) => {
+      isMousePressed.current = pointerType === "mouse";
+      endQuiet();
+    };
     const onRelease = () => {
       if (isMousePressed.current) offerSoon();
       isMousePressed.current = false;

@@ -31,8 +31,16 @@ export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: S
   useEffect(() => { if (isOld) router.refresh(); }, [isOld, notes.text, router]);
 
   useEffect(() => {
-    if (isWriting) field.current?.focus();
-    else if (wasWriting.current) opener.current?.focus();
+    const area = field.current;
+    // In a field that was open already, the learner has put the cursor where they want it.
+    if (isWriting) {
+      if (area && area !== document.activeElement) {
+        area.focus();
+        area.setSelectionRange(area.value.length, area.value.length);
+        area.scrollTop = area.scrollHeight;
+        area.scrollIntoView({ block: "nearest" });
+      }
+    } else if (wasWriting.current) opener.current?.focus();
     wasWriting.current = isWriting;
   }, [isWriting]);
 

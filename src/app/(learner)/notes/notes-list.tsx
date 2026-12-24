@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { NoteText } from "@/notes";
 import { hasWord, markWords, prepare, showWords, wordsOf, type Piece } from "@/search";
 import { count } from "@/words";
@@ -20,18 +19,36 @@ interface Sheet {
 /** Shown for one lesson. The cheat sheet itself has the rest. */
 const mostShown = 3;
 
+const start = "#q=";
+/** The search in the address. It stands after the #, which a browser never sends to the server. */
+function readSearch() {
+  const { hash } = window.location;
+  try {
+    return hash.startsWith(start) ? decodeURIComponent(hash.slice(start.length)) : "";
+  } catch {
+    return "";
+  }
+}
+function listen(listener: () => void) {
+  window.addEventListener("hashchange", listener);
+  return () => { window.removeEventListener("hashchange", listener); };
+}
+
 /** All cheat sheets and own files, and a search over everything in them. */
 export function NotesList({ sheets }: { sheets: Sheet[] }) {
   // In the address, so that Back from a cheat sheet finds the search as it was.
-  const [query, setQuery] = useState(useSearchParams().get("q") ?? "");
+  const saved = useSyncExternalStore(listen, readSearch, () => "");
+  const [typed, setTyped] = useState<string | null>(null);
+  useEffect(() => listen(() => { setTyped(null); }), []);
+  const query = typed ?? saved;
   const words = wordsOf(useDeferredValue(query));
   const ready = useMemo(
     () => sheets.map(({ title, texts, ...sheet }) => ({ ...sheet, title: prepare(title), texts: texts.map((entry) => ({ ...entry, ready: prepare(entry.text) })) })),
     [sheets],
   );
   const search = (next: string) => {
-    setQuery(next);
-    window.history.replaceState(null, "", next.trim() ? `?q=${encodeURIComponent(next)}` : window.location.pathname);
+    setTyped(next);
+    window.history.replaceState(null, "", next.trim() ? start + encodeURIComponent(next) : window.location.pathname);
   };
 
   const found = ready.flatMap((sheet) => {

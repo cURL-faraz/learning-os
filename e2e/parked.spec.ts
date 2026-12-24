@@ -141,6 +141,25 @@ test("a highlight that is Confusing offers to park a question about it", async (
   await expect.poll(saved).toMatchObject([{ question: "Why all?", quote: "Every line looks new" }]);
 });
 
+test("while the message about a Confusing highlight shows, p asks about that text", async ({ page }) => {
+  await page.setViewportSize(wide);
+  await open(page);
+  await select(page, "Every line looks new");
+  await press(page, "Confusing");
+  const bar = page.locator("[data-bar]");
+  await expect(bar.getByText("Marked as Confusing.")).toBeVisible();
+  await page.keyboard.press("p");
+  await expect(box(page).locator("blockquote")).toHaveText("Every line looks new");
+  await expect(bar.getByText("Marked as Confusing.")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // What the learner selects after it goes first.
+  await select(page, "every line looks important");
+  await press(page, "Confusing");
+  await select(page, "Every line looks new");
+  await page.keyboard.press("p");
+  await expect(box(page).locator("blockquote")).toHaveText("Every line looks new");
+});
+
 test("when saving fails the words stay, and leaving the lesson still saves them", async ({ page }) => {
   await page.setViewportSize(wide);
   await open(page);
@@ -178,7 +197,11 @@ test("words that are too long to save survive leaving and a reload", async ({ pa
   await field(page).fill("x".repeat(1001));
   await expect(box(page).getByRole("alert")).toHaveText("Too long: 1,001 of 1,000 characters.");
   await page.reload();
-  await page.keyboard.press("p");
+  // A slow machine may not listen for the key yet right after a reload.
+  await expect(async () => {
+    await page.keyboard.press("p");
+    await expect(field(page)).toBeVisible({ timeout: 500 });
+  }).toPass();
   await expect(field(page)).toHaveValue("x".repeat(1001));
   await page.getByRole("link", { name: "Today" }).click();
   await expect(page).toHaveURL("/");
@@ -274,6 +297,7 @@ test("words for one paragraph stay when a question is parked at another", async 
   await page.keyboard.press("Escape");
   expect(await kept(page)).toHaveLength(1);
   await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: "Log out and delete it" }).click();
   await expect(page).toHaveURL(/login/);
   expect(await kept(page)).toEqual([]);
 });
@@ -489,6 +513,7 @@ test("a log out that fails keeps the words, and one that works leaves none, what
   await page.route("**/*", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
   const failed = page.waitForEvent("requestfailed");
   await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: "Log out and delete it" }).click();
   await failed;
   expect(await kept(page)).toEqual(["Still mine"]);
   await page.unroute("**/*");
@@ -499,6 +524,7 @@ test("a log out that fails keeps the words, and one that works leaves none, what
   await expect(field(other)).toHaveValue("Still mine");
   await open(page);
   await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("button", { name: "Log out and delete it" }).click();
   await expect(page).toHaveURL("/login");
   await expect.poll(() => kept(page)).toEqual([]);
   await field(other).focus();
@@ -727,6 +753,26 @@ test.describe("on a touch screen", () => {
     await expect(box(page).getByRole("button", { name: "Answer it myself" })).toBeVisible();
   });
 
+  test("after Later the message shows, and the menu does not come over it", async ({ page }) => {
+    await open(page);
+    await select(page, "Every line looks new");
+    await box(page).getByRole("button", { name: "Park a question" }).tap();
+    await field(page).fill("Later then");
+    await box(page).getByRole("button", { name: "Later" }).tap();
+    const said = page.getByText("Kept in this lesson’s marks.");
+    await expect(said).toBeVisible();
+    // Longer than the menu waits for a selection to settle.
+    await page.waitForTimeout(600);
+    await expect(box(page)).toHaveCount(0);
+    await expect(said).toBeVisible();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("Every line looks new");
+    await shoot(page, "touch-later");
+    // Another selection gets its menu, and so does the same one made anew.
+    await select(page, "every line looks important");
+    await expect(box(page)).toBeVisible();
+    await select(page, "Every line looks new");
+    await expect(box(page)).toBeVisible();
+  });
   test("a selection is parked with taps, the field stands at the top, and the list leads back to it", async ({ page }) => {
     await open(page);
     await select(page, "Every line looks new");

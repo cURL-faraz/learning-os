@@ -119,12 +119,19 @@ export function useParked({ lesson, initial, place, marks }: Start) {
       },
     });
   };
-  /** About what is selected or has the focus, or else about the step. */
+  /** About what is selected, was just marked as Confusing or has the focus, or else about the step. */
   const openHere = (opener?: HTMLElement) => {
     if (isTyping || !isSeen) return;
+    const selected = readSelection(marks.text.text) ?? marks.menu?.range;
+    // The message that offers this shows.
+    if (!selected && marks.news?.about) {
+      open(marks.news.about, { opener: opener === document.activeElement ? opener : undefined });
+      marks.clearNews();
+      return;
+    }
     const focused = document.activeElement?.closest<HTMLElement>("mark")?.dataset["marks"]?.split(" ")[0];
     const highlight = marks.here.find(({ id }) => id === focused)?.place;
-    open(readSelection(marks.text.text) ?? marks.menu?.range ?? (highlight ? { from: highlight.from, to: highlight.to } : null), {
+    open(selected ?? (highlight ? { from: highlight.from, to: highlight.to } : null), {
       rect: marks.menu?.rect ?? (() => undefined),
       opener: opener === document.activeElement ? opener : marks.menu?.opener,
     });
@@ -154,6 +161,8 @@ export function useParked({ lesson, initial, place, marks }: Start) {
     if (isKept) marks.say("Kept in this lesson’s marks.");
     const selection = window.getSelection();
     if (box?.kind !== "field" || !box.selected?.startContainer.isConnected || !selection) return;
+    // On a phone the menu would stand right over what was just said.
+    if (isKept) marks.setQuietRange(box.range);
     selection.removeAllRanges();
     selection.addRange(box.selected);
   };

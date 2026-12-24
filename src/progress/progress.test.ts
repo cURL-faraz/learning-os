@@ -551,6 +551,31 @@ async function stopAt(at: Lesson, step: number): Promise<Lesson> {
   return { ...at, steps };
 }
 
+test("the furthest step stays when the learner goes back, and follows its title", async () => {
+  const plain = lesson(["a", "b", "c", "d", "e"]);
+  expect(await getLessonProgress(me, plain)).toMatchObject({ furthestStep: 0 });
+  await recordStep(me, plain, 3);
+  expect(await recordStep(me, plain, 1)).toMatchObject({ savedStep: 1, furthestStep: 3 });
+  expect(await getLessonProgress(me, lesson(["a", "new", "b", "c", "d", "e"]))).toMatchObject({ furthestStep: 4 });
+  expect(await getLessonProgress(me, lesson(["a", "b", "c", "renamed", "e"]))).toMatchObject({ furthestStep: 3 });
+  expect(await getLessonProgress(me, lesson(["a", "b"]))).toMatchObject({ furthestStep: 1 });
+  expect(await recordStep(me, plain, 4)).toMatchObject({ furthestStep: 4 });
+});
+
+test("a step that was only named as the next one is not the furthest, and a visit keeps the furthest", async () => {
+  const plain = lesson(["a", "b", "c", "d", "e"]);
+  await recordStep(me, plain, 2);
+  expect(await recordStepAt(me, plain, { index: 3, title: "d", isSeen: false })).toMatchObject({ savedStep: 3, furthestStep: 2 });
+  expect(await recordStepAt(me, plain, { index: 0, title: "a", isSeen: true }, { isVisit: true })).toMatchObject({ savedStep: 3, furthestStep: 2 });
+});
+
+test("a lesson from before the furthest step was kept starts at its saved place", async () => {
+  const plain = lesson(["a", "b", "c", "d"]);
+  await (await getDb()).insert(lessonProgress).values({ learnerId: me, lessonId: "l", trail: ["a", "b", "c"] });
+  expect(await getLessonProgress(me, plain)).toMatchObject({ savedStep: 2, furthestStep: 2 });
+  expect(await recordStep(me, plain, 0)).toMatchObject({ savedStep: 0, furthestStep: 2 });
+});
+
 test("a lesson goes on at its stop mark, for the page and for Today", async () => {
   const plain = lesson(["a", "b", "c", "d", "e"]);
   await recordStep(me, plain, 1);

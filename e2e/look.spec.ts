@@ -46,6 +46,8 @@ async function expectScreensToFit(page: Page, paths: string[]) {
   for (const path of paths) {
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
+      // An address that differs only after the # would not load anew, and its colours would still be fading.
+      if (path.includes("#")) await page.goto("about:blank");
       await page.goto(path);
       const width = await page.evaluate(() => document.documentElement.scrollWidth);
       expect(width, `${path} scrolls sideways`).toBeLessThanOrEqual(375);
@@ -79,7 +81,7 @@ learnerTest("Review and Today with something to review fit 375px and pass axe in
   await answerFixtureQuestions();
   await page.goto("/");
   await expect(page.getByText("1 exercise and 2 questions")).toBeVisible();
-  await expectScreensToFit(page, ["/", "/review", "/notes", "/notes?q=queue", "/notes/how-queues-work"]);
+  await expectScreensToFit(page, ["/", "/review", "/notes", "/notes#q=queue", "/notes/how-queues-work"]);
 });
 
 learnerTest("the roadmap with its panel passes axe on a wide screen", async ({ page }) => {

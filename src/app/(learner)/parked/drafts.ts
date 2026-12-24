@@ -214,6 +214,20 @@ export function dropDraftsOf(questionId: string) {
   tell();
 }
 
+/** All that a log out would delete, as it is now, also what other tabs wrote. It changes nothing here. */
+export function readWaiting(): Draft[] {
+  const waiting = new Map([...all()].filter(([id]) => unstored.has(id)));
+  try {
+    for (const key of isEnded() ? [] : Object.keys(localStorage)) {
+      const draft = key.startsWith(prefix) ? parse(localStorage.getItem(key)) : undefined;
+      if (draft && !waiting.has(draft.id)) waiting.set(draft.id, draft);
+    }
+  } catch {
+    // Then there is only what this page keeps itself.
+  }
+  return [...waiting.values()].filter(({ words }) => words.trim());
+}
+
 /** After a log out that worked: nothing private stays behind in the browser, whatever other tabs still show. */
 export function clearDrafts() {
   isEnded();
