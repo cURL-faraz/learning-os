@@ -124,7 +124,68 @@ nodes: [tokens]         # roadmap nodes this question gives evidence for
 
 Questions inside a lesson are recall practice. The learner answers, then sees the explanation. For `short` they write first, compare with the model answer, and rate themselves (got it, partly, not yet). Answers are saved, but a wrong answer never blocks finishing the lesson.
 
-**Tokenizer scene.** Uses `o200k_base` and names it on screen. The learner can edit the text. Leading, trailing and repeated spaces are kept and drawn as visible marks, because lessons teach with them. Props: `text`. Right-to-left text displays correctly.
+**Tokenizer scene.** Uses `o200k_base` and names it on screen. The learner can edit the text. Leading, trailing and repeated spaces are kept and drawn as visible marks, because lessons teach with them. The text also shows under its field with those marks, and with its number of characters. Right-to-left text displays correctly.
+
+`text` is what the learner starts with. A scene may have one more prop, for what the learner does there:
+
+```yaml
+type: tokenizer
+props:
+  text: "mushrooms"
+  goal:                       # something to find out by changing the text
+    text: " mushrooms"        # reached by exactly this text, or use
+                              # "tokens: 1": any other text with that many tokens
+    message: "The space in front is part of the token."   # shown after "Yes: 1 token"
+    spaceHint: "Use one space, right at the front."       # optional; shown when only the spaces are not right yet
+```
+
+```yaml
+type: tokenizer
+props:
+  text: "shopkeeper"
+  view: merges                # opens on the merges; the tokens are one press away
+```
+
+```yaml
+type: tokenizer
+props:
+  text: "Try a text of your own."   # for after the guesses
+  guesses:                    # the learner guesses how many tokens each text is, then presses Check
+    - label: Six spaces
+      text: "      "
+      explanation: "Spaces in a row share one token."     # optional; shown with the real count
+    - label: A time
+      text: "12:45"
+```
+
+Put quotes around a text that has spaces at its ends or is only digits. The app counts the tokens itself, so a real count is never written in a lesson. With `goal: { text: … }` other texts with the same count do not reach the goal; use it when the message is about one text. Guesses are not graded or saved.
+
+**Compare texts scene.** Two or three texts, each with its token count from the same tokenizer, and the difference in words. The learner can change every text.
+
+```yaml
+type: compare-texts
+props:
+  texts:
+    - label: English          # up to 30 characters, each one different
+      text: "Please close the window."
+    - label: Yours
+      text: ""                # empty: waits for the learner's text, and is left out of the comparison
+```
+
+Every text is compared with the one that takes the fewest tokens. The counts are never written in a lesson. A learner's text can be longer than 1,000 UTF-16 units; then only its start is counted, and it is not compared.
+
+**History cost scene.** An agent that makes calls, where each call adds tokens and sends the whole history again. It shows a bar for each call, the total, and what it would be if each part were sent once. It counts input tokens sent, not a price, and does not load the tokenizer.
+
+```yaml
+type: history-cost
+props:
+  calls: 10                   # where the slider starts, 1 to 20
+  tokensPerCall: 1000         # where the slider starts, 100 to 5000 in steps of 100;
+                              # it goes from 100 to twice this number
+  shortTokensPerCall: 300     # optional: adds "Keep tool results short"; a call then adds at most this many tokens
+```
+
+The chart keeps one scale: its top is 20 calls at the slider's largest value. So the bars grow with every step of both sliders, and equal numbers give equal bars. With 10 calls of 1,000 tokens the last bar starts at a quarter of the height.
 
 **Roadmap format**
 

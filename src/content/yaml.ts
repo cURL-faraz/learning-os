@@ -184,7 +184,9 @@ function explain(issue: z.core.$ZodIssue, value: unknown, written?: string): [me
         `The minimum is ${issue.minimum}.`,
       ];
     case "too_big":
-      return [`${name} is too big.`, `The maximum is ${issue.maximum}.`];
+      return issue.origin === "string"
+        ? [`${name} is too long.`, `The maximum is ${issue.maximum} characters.`]
+        : [`${name} is too big.`, `The maximum is ${issue.maximum}.`];
     case "invalid_format":
     case "invalid_key":
     case "invalid_element":

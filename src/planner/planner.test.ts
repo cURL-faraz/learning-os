@@ -350,10 +350,10 @@ test("every node has one state, and there is one place to be", () => {
   const { layers } = mapRoadmap(roadmap(specs), input([], lessons, { a: "done" }));
   expect(layers[0]?.nodes[3]).toMatchObject({
     requires: [
-      { id: "b", title: "B", isDone: false },
-      { id: "a", title: "A", isDone: true },
+      { id: "b", title: "Lesson b", isDone: false },
+      { id: "a", title: "Lesson a", isDone: true },
     ],
-    neededFirst: { id: "b", title: "B" },
+    neededFirst: { id: "b", title: "Lesson b" },
   });
 });
 

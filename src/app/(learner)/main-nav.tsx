@@ -17,7 +17,8 @@ export function MainNav() {
           key={href}
           href={href}
           aria-current={path === href ? "page" : undefined}
-          className="text-muted hover:text-ink aria-[current=page]:border-focus aria-[current=page]:text-ink -mb-px border-b-2 border-transparent py-3 transition-colors sm:py-4"
+          // The line itself does not fade: while it did, two screens were underlined.
+          className="text-muted hover:text-ink aria-[current=page]:border-focus aria-[current=page]:text-ink -mb-px border-b-2 border-transparent py-3 transition-[color] sm:py-4"
         >
           {name}
         </Link>

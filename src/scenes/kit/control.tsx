@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 
 interface Props {
   children: ReactNode;
-  onPress: () => void;
+  /** Without it, the button submits its form. */
+  onPress?: () => void;
   isOff?: boolean;
   isExpanded?: boolean;
 }
@@ -11,7 +12,7 @@ interface Props {
 export function Control({ children, onPress, isOff = false, isExpanded }: Props) {
   return (
     <button
-      type="button"
+      type={onPress ? "button" : "submit"}
       aria-disabled={isOff || undefined}
       aria-expanded={isExpanded}
       onClick={isOff ? undefined : onPress}

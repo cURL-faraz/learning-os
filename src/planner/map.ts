@@ -9,7 +9,10 @@ export type NodeState = "done" | "started" | "next" | "open" | "locked" | "comin
 
 export interface MappedNode {
   id: string;
+  /** The lesson's title where it can be opened, so that a lesson has one name everywhere. Else the node's own. */
   title: string;
+  /** The node's own title, where the lesson has another one. */
+  topic: string | null;
   state: NodeState;
   /** Set when it can be opened. */
   lessonId: string | null;
@@ -50,6 +53,8 @@ export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
   const all = roadmap.layers.flatMap(({ nodes }) => nodes);
   const byId = new Map(all.map((node) => [node.id, node]));
   const isInDepth = (node: RoadmapNode) => depth === "deep" || node.depth === "job-ready";
+  const outlineOf = (node: RoadmapNode) => (node.lesson === undefined ? undefined : lessons.get(node.lesson));
+  const titleOf = (node: RoadmapNode) => outlineOf(node)?.title ?? node.title;
   const recordOf = (node: RoadmapNode) => (node.lesson === undefined ? undefined : progress.get(node.lesson));
   const isDone = (node: RoadmapNode) => recordOf(node)?.status === "done";
 
@@ -95,13 +100,15 @@ export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
 
   const map = (node: RoadmapNode): MappedNode => {
     const state = stateOf(node);
-    const outline = node.lesson === undefined ? undefined : lessons.get(node.lesson);
+    const outline = outlineOf(node);
+    const title = titleOf(node);
     const first = state === "locked" ? leadTo(node) : undefined;
     const record = state === "started" ? recordOf(node) : undefined;
     const left = record ? record.lastStep + 1 - record.step : outline?.steps;
     return {
       id: node.id,
-      title: node.title,
+      title,
+      topic: title === node.title ? null : node.title,
       state,
       lessonId: outline ? (node.lesson ?? null) : null,
       minutes: outline && left ? minutesFor(outline, left) : node.minutes,
@@ -109,9 +116,9 @@ export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
       demand: node.demand ?? null,
       requires: node.requires.flatMap((id) => {
         const required = byId.get(id);
-        return required ? { id, title: required.title, isDone: isDone(required) } : [];
+        return required ? { id, title: titleOf(required), isDone: isDone(required) } : [];
       }),
-      neededFirst: first ? { id: first.id, title: first.title } : null,
+      neededFirst: first ? { id: first.id, title: titleOf(first) } : null,
     };
   };
 

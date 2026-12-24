@@ -120,7 +120,7 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
   await page.getByRole("link", { name: "Go to Today" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("You are up to date");
   await page.getByRole("link", { name: "Roadmap", exact: true }).click();
-  await expect(page.getByRole("listitem").getByRole("button", { name: "Queues Done" })).toBeVisible();
+  await expect(page.getByRole("listitem").getByRole("button", { name: "How does a queue work? Queues · Done" })).toBeVisible();
   expect(errors).toEqual([]);
 
   // The answers are still there.
@@ -1069,15 +1069,41 @@ for (const way of ["button", "arrow key"] as const) {
   });
 }
 
-test("a screen too low for a board and its words does not hold the learner", async ({ page }) => {
-  await page.setViewportSize({ width: 667, height: 330 });
-  await page.goto(lesson);
-  await page.waitForLoadState("networkidle");
-  await next(page).click();
-  await expect(next(page)).toHaveText("Next scene");
-  await next(page).click();
-  await expect(stage(page, "2 of 2")).toBeVisible();
-});
+for (const [width, height] of [[667, 330], [740, 360]] as const) {
+  test(`at ${width}x${height}, too low for a board and its words, every scene still shows its words`, async ({ page }) => {
+    test.slow();
+    await page.setViewportSize({ width, height });
+    /** Whether the words show whole, and how much of the drawing does. */
+    const seen = () =>
+      page.getByRole("region", { name: /^Board:/ }).evaluate((board) => {
+        const bar = document.querySelector("[data-bar]")?.getBoundingClientRect().top ?? 0;
+        const words = [...board.querySelectorAll("[aria-live]")].at(-1)?.getBoundingClientRect() ?? new DOMRect(0, NaN);
+        const drawing = board.querySelector("[role=group]")?.getBoundingClientRect() ?? new DOMRect(0, NaN);
+        return { hasWords: words.top >= 0 && words.bottom <= bar + 1, hasDrawing: Math.min(drawing.bottom, bar) - Math.max(drawing.top, 0) >= drawing.height / 2 };
+      });
+    const steps = threeBoards.map((id) => `## The ${id}\n\nWords to read before it.\n\n${boardBlock.replace("queue-flow", id)}\n`).join("");
+    await withVaultFiles(page, sample("sample-low", `${steps}## Last\n\nText.\n`), async () => {
+      await page.goto("/lessons/sample-low");
+      await page.waitForLoadState("networkidle");
+      for (const [index, id] of threeBoards.entries()) {
+        await goToStep(page, index + 1);
+        const stages = Number((await page.getByText(/^Scene 1 of \d$/).textContent())?.slice(-1));
+        // One press more than there are scenes, and the button says so.
+        await expect(next(page)).toHaveText("See the board");
+        await next(page).click();
+        for (let at = 1; at <= stages; at++) {
+          await expect(stage(page, `${at} of ${stages}`)).toBeVisible();
+          await expect.poll(seen, `${id}, scene ${at}`).toEqual({ hasWords: true, hasDrawing: true });
+          // The learner looks at the top of the drawing, or at what is below it. That costs no other press.
+          await page.evaluate((by) => { window.scrollBy(0, by); }, at % 2 ? -60 : 90);
+          await expect(next(page)).toHaveText(at < stages ? "Next scene" : "Next step");
+          await next(page).click();
+        }
+        await expect(stepTitle(page, threeBoards[index + 1] ? `The ${threeBoards[index + 1]}` : "Last")).toBeFocused();
+      }
+    });
+  });
+}
 
 test("on a wide screen the whole map takes the lesson's width and shows whole, and gives both back", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -1146,4 +1172,21 @@ test("arrow keys on the zoomed drawing of the whole map move over it, and elsewh
   await expect(stage(page, "2 of 2")).toBeVisible();
   // The button went away with the map, and the focus went to the drawing.
   await expect(drawing).toBeFocused();
+});
+
+test("in the list of steps every number stays on one line", async ({ page }) => {
+  const steps = Array.from({ length: 12 }, (_, index) => `## Sample step ${index + 1}\n\nText.\n`).join("\n");
+  await withVaultFiles(page, sample("sample-twelve", steps), async () => {
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 812 });
+      await page.goto("/lessons/sample-twelve");
+      const list = page.getByRole("navigation", { name: "Steps" });
+      await list.getByRole("button", { name: "Step 1 of 12" }).click();
+      const heights = await list.getByRole("listitem").evaluateAll((items) =>
+        items.map((item) => item.querySelector("span")?.getBoundingClientRect().height),
+      );
+      expect(heights).toHaveLength(12);
+      expect(new Set(heights).size, `${width}px: ${heights.join(", ")}`).toBe(1);
+    }
+  });
 });
