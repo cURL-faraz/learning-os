@@ -56,6 +56,22 @@ const placeOfMark = (page: Page, words: string) =>
     return { x: x + width / 2, y: y + height / 2 };
   });
 
+/** Where some words are on the screen. */
+const pointOf = (page: Page, words: string, side: "start" | "middle" | "end" = "middle") =>
+  page.evaluate(([words, side]): [number, number] => {
+    const walker = document.createTreeWalker(document.querySelector("main") ?? document.body, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const at = (walker.currentNode as Text).data.indexOf(words);
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(walker.currentNode, at);
+      range.setEnd(walker.currentNode, at + words.length);
+      const { left, right, top, height } = range.getBoundingClientRect();
+      return [side === "start" ? left + 0.5 : side === "end" ? right - 0.5 : (left + right) / 2, top + height / 2];
+    }
+    throw new Error(`"${words}" is not on the page.`);
+  }, [words, side] as const);
+
 /** Every place on the page that a mark could move, once nothing slides any more. */
 const layout = (page: Page) =>
   page.evaluate(async () => {
@@ -395,6 +411,8 @@ test("Today and the lesson both go on at the stop mark", async ({ page }) => {
   await page.getByRole("link", { name: "Today" }).click();
   await page.getByRole("button", { name: "10 minutes" }).click();
   await expect(page.getByText("6 minutes, steps 3 to 5 of 5")).toBeVisible();
+  await expect(page.getByText("You stopped at step 3. You have 10 minutes, and what is left of this 10-minute lesson takes about 6.")).toBeVisible();
+  await shoot(page, "today-stop");
   // The address of a part that ends before the stop mark is an old one: the session is the rest.
   await open(page, "/lessons/how-queues-work?until=2");
   await expect(page.getByText("Step 3 of 5")).toBeVisible();
@@ -415,6 +433,31 @@ test("the dots win over the menu of a selection", async ({ page }) => {
   await page.waitForTimeout(600);
   await expect(menu(page)).toHaveCount(0);
 });
+
+for (const { from, opened } of [
+  { from: "the highlight", opened: "Change this highlight" },
+  { from: "the dots", opened: "Mark this paragraph" },
+])
+  test(`text selected while the menu of ${from} is open is what gets marked`, async ({ page }) => {
+    await page.setViewportSize(wide);
+    await open(page);
+    await control(page, "A reader with a pen").click();
+    await choose(page, "Key idea");
+    if (from === "the dots") await control(page, "A reader with a pen").click();
+    else await page.mouse.click(...(await pointOf(page, "A reader")));
+    await expect(menu(page)).toHaveAccessibleName(opened);
+    await page.mouse.move(...(await pointOf(page, "pen marks", "start")));
+    await page.mouse.down();
+    await page.mouse.move(...(await pointOf(page, "marks too much", "end")), { steps: 5 });
+    await page.mouse.up();
+    await expect(menu(page)).toHaveAccessibleName("Highlight the selected text");
+    await choose(page, "Confusing");
+    expect(await looks(page)).toEqual([
+      "key-idea: A reader with a ",
+      "confusing: pen marks too much",
+      expect.stringMatching(/^key-idea:  on the first page\..*any more\.$/s),
+    ]);
+  });
 
 for (const way of ["mouse", "keyboard"])
   test(`every highlight under others can be changed: ${way}`, async ({ page }) => {
@@ -543,6 +586,12 @@ test.describe("on a touch screen", () => {
     await page.touchscreen.tap(x, y);
     await expect(menu(page).getByRole("button", { name: "Remove" })).toBeVisible();
     await shoot(page, "touch-highlight");
+
+    // The system selects words with a long press, and moves the ends of a selection, without a click.
+    await select(page, "it to a");
+    await expect(menu(page)).toHaveAccessibleName("Highlight the selected text");
+    await menu(page).getByRole("button", { name: "Confusing" }).tap();
+    expect(await looks(page)).toEqual(["example: Every line looks new", "example: tell ", "confusing: it to a", "example:  friend."]);
   });
 });
 
