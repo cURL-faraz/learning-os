@@ -239,7 +239,7 @@ test("two names that are one on a Mac stop it before one text replaces the other
 });
 
 const lasting: [string, () => void, RegExp][] = [
-  ["a lock that a crash left", () => { write(vault, ".git/index.lock", ""); }, /rm ".*\.git\/index\.lock"/],
+  ["a lock that a crash left", () => { write(vault, ".git/index.lock", ""); }, /`rm \/\S*My\\ vault\\ \\&\\ more\/\.git\/index\.lock`/],
   ["a file nobody may read", () => { chmodSync(path.join(vault, "Notes/Mine/b.md"), 0o000); }, /b\.md/],
   ["line ends that git refuses", () => { git(vault, "config", "core.autocrlf", "input"); git(vault, "config", "core.safecrlf", "true"); write(vault, "Notes/Mine/b.md", "a\r\nb\r\n"); }, /CRLF/],
   ["a filter that is not there", () => { git(vault, "config", "filter.odd.clean", "no-such-program"); git(vault, "config", "filter.odd.required", "true"); write(vault, ".gitattributes", "*.md filter=odd\n"); }, /no-such-program|filter/],
@@ -379,6 +379,7 @@ test.runIf(process.platform === "darwin")("install sends nothing before the lear
   write(vault, ".obsidian/plugins/old/data.json", "{}");
   git(vault, "add", "-A");
   git(vault, "commit", "--quiet", "-m", "Settings");
+  git(vault, "push", "--quiet");
   write(vault, ".gitignore", ".trash/");
   write(vault, ".obsidian/plugins/odd/data.json", "synthetic key");
   const before = git(`${root}/github.git`, "rev-parse", "main");
@@ -390,6 +391,7 @@ test.runIf(process.platform === "darwin")("install sends nothing before the lear
   expect(refused.output).toContain("  .obsidian/plugins/odd/data.json\n");
   expect(git(`${root}/github.git`, "rev-parse", "main")).toBe(before);
   expect(read(vault, ".gitignore")).toBe(".trash/");
+  expect(refused.output).not.toContain("Commits that are not on GitHub yet");
   expect([has(root, "Library/LaunchAgents"), has(root, "launchctl.log")]).toEqual([false, false]);
   const command = /To add the lines and go on:\n {2}(.*)/.exec(refused.output)?.[1] ?? "false";
   expect(spawnSync("/bin/bash", ["-c", command], { env: environment() }).status).toBe(0);
@@ -450,6 +452,7 @@ test.skipIf(process.getuid?.() === 0)("a git folder that cannot be written to is
     expect(has(vault, notice)).toBe(false);
     expect(once({ VAULT_SYNC_PATIENCE_SECONDS: "0" }).status).toBe(1);
     expect(read(vault, notice)).toContain("cannot be written to");
+    expect(read(vault, notice)).not.toContain("Git says");
     // Without the folder of the job there is no place for the time at all.
     rmSync(`${root}/Library`, { recursive: true });
     rmSync(path.join(vault, notice));
@@ -533,4 +536,116 @@ test("a change of the same length within the same second is not missed", () => {
     expect(once().status).toBe(0);
     expect(onGitHub("Notes/Mine/a.md")).toBe(word);
   }
+});
+
+const ignoreLines = ".obsidian/workspace*.json\n.trash/\n.DS_Store\n.obsidian/plugins/*/data.json\n";
+const settingsFile = ".obsidian/plugins/p/data.json";
+/** Installs, sees that it refuses with these words, and that nothing went out or was set up. */
+const refuses = (command: string[], ...words: string[]) => {
+  const before = git(`${root}/github.git`, "for-each-ref");
+  const ignores = has(vault, ".gitignore") && read(vault, ".gitignore");
+  const { status, output } = run(command);
+  expect(status).toBe(1);
+  for (const word of words) expect(output).toContain(word);
+  expect(git(`${root}/github.git`, "for-each-ref")).toBe(before);
+  expect(has(vault, ".gitignore") && read(vault, ".gitignore")).toBe(ignores);
+  expect([has(root, "Library/LaunchAgents"), has(root, "launchctl.log")]).toEqual([false, false]);
+  return output;
+};
+const shell = (command: string) => spawnSync("/bin/bash", ["-c", command], { env: environment(), encoding: "utf8" });
+const both = () => [["install", vault], ["install", "--add-ignores", vault]];
+
+test.runIf(process.platform === "darwin")("install stops at a private file that was staged by hand", () => {
+  write(vault, settingsFile, "synthetic key");
+  write(vault, "Notes/private.md", "p");
+  git(vault, "add", "-A");
+  write(vault, settingsFile, "changed since");
+  let output = "";
+  for (const command of both()) {
+    output = refuses(command, `  ${settingsFile}\n`, "  Notes/private.md\n", "git rm --cached");
+    expect(output).not.toContain("GitHub already has");
+  }
+  const command = /^ {2}(cd .* && git rm --cached .*)$/m.exec(output)?.[1] ?? "false";
+  expect(shell(command).status).toBe(0);
+  expect(read(vault, settingsFile)).toBe("changed since");
+  expect(run(["install", "--add-ignores", vault]).status).toBe(0);
+  expect(git(`${root}/github.git`, "ls-tree", "-r", "--name-only", "main")).not.toContain("data.json");
+  expect(onGitHub("Notes/private.md")).toBe("p");
+});
+
+test.runIf(process.platform === "darwin")("install stops at a private file in a commit that was not pushed, also when a later one took it out", () => {
+  write(vault, ".gitignore", ignoreLines);
+  write(vault, settingsFile, "synthetic key");
+  git(vault, "add", "-A", "-f");
+  git(vault, "commit", "--quiet", "-m", "Settings");
+  const mine = git(vault, "rev-parse", "HEAD");
+  for (const command of both()) refuses(command, `  ${settingsFile}\n`, "Commits that are not on GitHub yet");
+  expect(git(vault, "rev-parse", "HEAD")).toBe(mine);
+  git(vault, "rm", "--quiet", "--cached", settingsFile);
+  git(vault, "commit", "--quiet", "-m", "Out");
+  refuses(["install", vault], `  ${settingsFile}\n`);
+});
+
+test.runIf(process.platform === "darwin")("install stops while GitHub is empty or cannot be reached", () => {
+  write(vault, ".gitignore", ignoreLines);
+  write(vault, settingsFile, "synthetic key");
+  git(`${root}/github.git`, "update-ref", "-d", "refs/heads/main");
+  for (const command of both()) refuses(command, "no branch main on GitHub yet", "  Notes/Mine/a.md\n");
+  git(vault, "add", "-A", "-f");
+  git(vault, "commit", "--quiet", "-m", "Settings");
+  expect(refuses(["install", vault], `  ${settingsFile}\n`, "Commits that are not on GitHub yet")).not.toContain("GitHub already has");
+  git(vault, "remote", "set-url", "origin", "http://name:hidden-secret@127.0.0.1:9/x.git");
+  for (const command of both()) expect(refuses(command, "GitHub cannot be reached")).not.toContain("hidden-secret");
+});
+
+test.runIf(process.platform === "darwin")("an exception for one plugin is named, and no line is added twice", () => {
+  write(vault, settingsFile, "synthetic key");
+  write(vault, ".gitignore", `${ignoreLines}!${settingsFile}\n`);
+  for (const command of both()) refuses(command, `  ${settingsFile}\n`, `.gitignore:5:!${settingsFile}`);
+  // One line is missing, and another file undoes it.
+  write(vault, ".gitignore", ".trash/\n.DS_Store\n.obsidian/workspace*.json\n");
+  write(vault, ".obsidian/.gitignore", "!data.json\n");
+  for (let times = 0; times < 2; times++) refuses(["install", "--add-ignores", vault], ".obsidian/.gitignore:1:!data.json");
+});
+
+test.runIf(process.platform === "darwin")("the printed commands work with any name of the vault", () => {
+  const odd = path.join(root, 'a "b" $HOME `id` \'c');
+  renameSync(vault, odd);
+  vault = odd;
+  const command = /To add the lines and go on:\n {2}(.*)/.exec(refuses(["install", vault], "To add"))?.[1] ?? "false";
+  const installed = shell(command);
+  expect([installed.status, installed.stderr]).toEqual([0, ""]);
+  write(vault, ".git/index.lock", "");
+  write(vault, "Notes/b.md", "b");
+  expect(once({ VAULT_SYNC_PATIENCE_SECONDS: "0" }).status).toBe(1);
+  const told = /Then run this in Terminal: `(.*)`\n/.exec(read(vault, notice))?.[1] ?? "false";
+  expect(shell(told).status).toBe(0);
+  expect(has(vault, ".git/index.lock")).toBe(false);
+});
+
+test.each([["is stopped", 'kill -TERM "$(cat_ "$(dirname "$1")/learning-os-sync.lock/pid")"; sleep 1'], ["cannot copy", "exit 1"]])("no lock of its own stays when it %s in between", (_, step) => {
+  write(vault, "Notes/Mine/b.md", "b");
+  write(root, "bin/cat", `#!/bin/bash\ncat_() { /bin/cat "$@"; }\ncase "$1" in *learning-os-sync.index) ${step} ;; esac\nexec /bin/cat "$@"\n`);
+  chmodSync(`${root}/bin/cat`, 0o755);
+  once();
+  rmSync(`${root}/bin/cat`);
+  expect([has(vault, ".git/index.lock"), has(vault, ".git/learning-os-sync.lock")]).toEqual([false, false]);
+  expect(once().status).toBe(0);
+  expect(onGitHub("Notes/Mine/b.md")).toBe("b");
+});
+
+test("a lock of another git stays, and there is no empty word from git", () => {
+  write(vault, "Notes/Mine/b.md", "b");
+  write(vault, ".git/index.lock", "theirs");
+  expect(once({ VAULT_SYNC_PATIENCE_SECONDS: "0" }).status).toBe(1);
+  expect(read(vault, ".git/index.lock")).toBe("theirs");
+  expect(read(vault, notice)).not.toMatch(/Git says: *\n/);
+});
+
+test("a warning of git is not taken for its answer", () => {
+  wrapGit('echo "warning: something odd" >&2');
+  write(vault, "Notes/Mine/b.md", "b");
+  pushFromOutside("Notes/Auto/x.md", "x");
+  expect(once().status).toBe(0);
+  expect([onGitHub("Notes/Mine/b.md"), read(vault, "Notes/Auto/x.md")]).toEqual(["b", "x"]);
 });
