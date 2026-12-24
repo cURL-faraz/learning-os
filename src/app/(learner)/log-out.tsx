@@ -59,36 +59,34 @@ export function LogOut({ action }: { action: () => Promise<never> }) {
           Log out
         </button>
       </form>
-      <dialog
-        ref={dialog}
-        aria-labelledby="log-out-title"
-        aria-describedby="log-out-text"
-        onClose={() => { setWaiting(null); }}
-        className="bg-surface text-ink border-line backdrop:bg-paper/75 m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl border p-5"
-      >
-        {waiting && (
-          <>
-            <h2 id="log-out-title" className="text-xl font-semibold">Log out?</h2>
-            <p id="log-out-text" className="mt-2">
-              {count(waiting.length, "text")} you typed in {isOne ? "is" : "are"} not saved. Logging out deletes {isOne ? "it" : "them"} from this browser.
-            </p>
-            <div className="mt-2 flex flex-wrap gap-x-6">
-              {hasQuestions && <Link href="/review" onClick={close} className={link}>See your words</Link>}
-              {notes.map((lessonId) => (
-                <Link key={lessonId} href={`/notes/${lessonId}#own-notes`} onClick={close} className={link}>
-                  {notes.length > 1 ? `See your notes on ${lessonId}` : "See your notes"}
-                </Link>
-              ))}
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button ref={stay} type="button" onClick={close} className={button}>Stay</button>
-              <form action={action}>
-                <button type="submit" className={button}>Log out and delete {isOne ? "it" : "them"}</button>
-              </form>
-            </div>
-          </>
-        )}
-      </dialog>
+      {waiting && (
+        <dialog
+          ref={dialog}
+          aria-labelledby="log-out-title"
+          aria-describedby="log-out-text"
+          onClose={() => { setWaiting(null); }}
+          className="bg-surface text-ink border-line backdrop:bg-paper/75 m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl border p-5"
+        >
+          <h2 id="log-out-title" className="text-xl font-semibold">Log out?</h2>
+          <p id="log-out-text" className="mt-2">
+            {count(waiting.length, "text")} you typed in {isOne ? "is" : "are"} not saved. Logging out deletes {isOne ? "it" : "them"} from this browser.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-6">
+            {hasQuestions && <Link href="/review" onClick={close} className={link}>See your words</Link>}
+            {notes.map((lessonId) => (
+              <Link key={lessonId} href={`/notes/${lessonId}#own-notes`} onClick={close} className={link}>
+                {notes.length > 1 ? `See your notes on ${lessonId}` : "See your notes"}
+              </Link>
+            ))}
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button ref={stay} type="button" onClick={close} className={button}>Stay</button>
+            <form action={action}>
+              <button type="submit" className={button}>Log out and delete {isOne ? "it" : "them"}</button>
+            </form>
+          </div>
+        </dialog>
+      )}
     </>
   );
 }
