@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { callIn } from "@/python-call";
 
 // Everything an author can write in the vault. Text is kept exactly as written, spaces included.
 
@@ -71,6 +72,16 @@ export const exerciseSchema = z.strictObject({
   tests: z.array(z.strictObject({ name: line, code: line })).min(1),
   hints: z.array(line).default([]),
   solution: line,
+  /** The call that shows best how the solution works, for the step-through. */
+  trace: line.optional(),
+}).superRefine(({ solution, trace }, ctx) => {
+  if (trace === undefined || callIn(trace, solution)) return;
+  ctx.addIssue({
+    code: "custom",
+    path: ["trace"],
+    message: '"trace" calls nothing that the solution defines.',
+    params: { fix: "Write one call of a function of the solution, such as double(2)." },
+  });
 });
 export type Exercise = z.infer<typeof exerciseSchema>;
 
