@@ -13,6 +13,8 @@ export class SyncError extends Error {
     message: string,
     /** When it makes sense to ask again. */
     readonly retryAt?: Date,
+    /** Set when GitHub refused this one request. It may still allow others. */
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -104,10 +106,10 @@ export function openRepository(options: { target: Target; repository: string; br
     }
     if (status === 401) throw new SyncError("The token for writing notes is wrong or has expired (NOTES_WRITE_TOKEN).");
     if (status === 403 || status === 404) {
-      throw new SyncError(`The token for writing notes has no access to ${name}, or the repository or its branch does not exist.`);
+      throw new SyncError(`The token for writing notes has no access to ${name}, or the repository or its branch does not exist.`, undefined, status);
     }
     if (status >= 300 && status < 400) throw new SyncError(`The repository of ${name} has a new name. Correct it in the app's settings.`);
-    throw new SyncError(`GitHub refused the request for ${name} (status ${status}).`);
+    throw new SyncError(`GitHub refused the request for ${name} (status ${status}).`, undefined, status);
   }
 
   async function read<S extends z.ZodType>(response: Response, schema: S): Promise<z.output<S>> {

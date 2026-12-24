@@ -15,6 +15,8 @@ const LOOK_AGAIN_MS = 15 * 60_000;
 const RETRY_MS = 60_000;
 /** More than this in one go is left for the next. */
 const MAX_NEW_ANSWERS = 50;
+/** After so many files in a row that GitHub does not give, it is not about the files. */
+const MAX_NOT_GIVEN = 3;
 const EXCHANGE_BRANCH = "main";
 /** In the place of the hash of a file that has to be tried again. */
 const unknownHash = "?";
@@ -54,7 +56,7 @@ async function writeFiles(learnerId: string, kind: "notes" | "due", options: Par
 }
 
 /** Takes in every answer that is new or was corrected. */
-async function readAnswers(learnerId: string, repository: string, token: string): Promise<void> {
+async function readAnswers(learnerId: string, repository: string, token: string, holder: string): Promise<void> {
   const state = await getState(learnerId, "answers", repository);
   if (isRecent(state?.checkedAt)) return;
   const checkedAt = new Date();
@@ -71,6 +73,11 @@ async function readAnswers(learnerId: string, repository: string, token: string)
   const rank = ({ path }: { path: string }) => (state?.files?.get(path)?.startsWith(`${unknownHash} `) ? 1 : 0);
   const waiting = entries.filter(({ path, sha }) => !isKnown(path, sha)).sort((a, b) => rank(a) - rank(b) || (a.path < b.path ? -1 : 1));
 
+  // An old run must not put an older answer in place of a newer one, or forget what a newer run knows.
+  const mustHold = async () => {
+    if (!(await stayHolder(learnerId, holder))) throw new LostHoldError();
+  };
+
   const takeIn = async ({ path, sha, size, isFile }: Entry): Promise<string> => {
     const ref = isFile ? refOf(path) : null;
     if (!ref) return "It is not named questions/YYYY-MM-DD-<ref>.yaml";
@@ -79,23 +86,32 @@ async function readAnswers(learnerId: string, repository: string, token: string)
     if (!file.ok) return file.reason;
     // The names start with the day. An older answer that is corrected later never replaces a newer one.
     if (entries.some((other) => other.path > path && refOf(other.path) === ref && wasTaken(other.path))) return taken;
+    await mustHold();
     const outcome = await takeAnswer(learnerId, file.content);
     return outcome.ok ? taken : outcome.reason;
   };
-  try {
-    for (const entry of waiting.slice(0, MAX_NEW_ANSWERS)) {
-      try {
-        known.set(entry.path, `${entry.sha} ${await takeIn(entry)}`);
-      } catch (error) {
-        // GitHub's failures are not about this file.
-        if (error instanceof SyncError) throw error;
-        console.error("Taking in an answer failed:", error instanceof Error ? error.name : "unknown error");
-        known.set(entry.path, `${unknownHash} The app could not take it in. It tries again`);
+  let notGiven = 0;
+  let failure: SyncError | undefined;
+  for (const entry of waiting.slice(0, MAX_NEW_ANSWERS)) {
+    try {
+      known.set(entry.path, `${entry.sha} ${await takeIn(entry)}`);
+      notGiven = 0;
+    } catch (error) {
+      if (error instanceof LostHoldError) throw error;
+      if (error instanceof SyncError) {
+        if (error.status !== undefined) known.set(entry.path, `${unknownHash} GitHub did not give it. The app tries again`);
+        if (error.status !== undefined && ++notGiven < MAX_NOT_GIVEN) continue;
+        failure = error;
+        break;
       }
+      notGiven = 0;
+      console.error("Taking in an answer failed:", error instanceof Error ? error.name : "unknown error");
+      known.set(entry.path, `${unknownHash} The app could not take it in. It tries again`);
     }
-  } finally {
-    await saveState(learnerId, "answers", repository, { files: known });
   }
+  await mustHold();
+  await saveState(learnerId, "answers", repository, { files: known });
+  if (failure) throw failure;
   // What is left over is for the next chance.
   if (waiting.length <= MAX_NEW_ANSWERS) await endCheck(learnerId, "answers", repository, checkedAt);
 }
@@ -115,7 +131,7 @@ async function runOnce(learnerId: string, holder: string): Promise<void> {
   const { sync, vault: source, BETTER_AUTH_URL } = getEnv();
   if (!sync) return;
   const { exchange, token } = sync;
-  if (exchange) await attempt(learnerId, "answers", exchange, () => readAnswers(learnerId, exchange, token));
+  if (exchange) await attempt(learnerId, "answers", exchange, () => readAnswers(learnerId, exchange, token, holder));
 
   // Read once for all, so that every file is made from one version of the vault.
   let opened: ReturnType<typeof getLatestVault> | undefined;
@@ -154,7 +170,9 @@ async function runOnce(learnerId: string, holder: string): Promise<void> {
       const doneLessons = new Set([...progress].flatMap(([id, { status }]) => (status === "done" ? id : [])));
       const review = await getReview(learnerId, [...lessons.values()]);
       const said = (await getState(learnerId, "due", exchange))?.files?.get("due.json");
-      const due = makeDue({ roadmaps: readRoadmaps(await openVault()), lessons, doneLessons, review, questions, broken, previous: said === undefined ? null : readDue(said) });
+      const vault = await openVault();
+      const hasBrokenRoadmap = vault?.hasBrokenRoadmap ?? false;
+      const due = makeDue({ roadmaps: readRoadmaps(vault), lessons, doneLessons, review, questions, broken, hasBrokenRoadmap, previous: said === undefined ? null : readDue(said) });
       const file = { path: "due.json", text: dueText(due, new Date()), known: JSON.stringify(due), isSame: (current: string) => saysTheSame(due, current) };
       await writeFiles(learnerId, "due", { target: "exchange", repository: exchange, branch: EXCHANGE_BRANCH, token }, [file], holder);
     });

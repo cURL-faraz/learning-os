@@ -12,6 +12,8 @@ export interface DueInput {
   questions: readonly ParkedQuestion[];
   /** Lessons with a mistake in them, which can't be read for now. They keep what was said of them. */
   broken: ReadonlySet<string>;
+  /** A roadmap has a mistake in it. Which nodes it gives a lesson is not known for now, so lessons keep the ones they had. */
+  hasBrokenRoadmap: boolean;
   /** What was written last, if that is known. */
   previous: Due | null;
 }
@@ -46,9 +48,10 @@ const unique = (items: readonly string[]) => [...new Set(items)].sort();
 const weakNodes = (review: readonly ReviewItem[], nodesOf: (lesson: string) => string[]) =>
   unique(review.flatMap((item) => (item.kind === "question" ? item.question.nodes : nodesOf(item.lesson.id))));
 
-export function makeDue({ roadmaps, lessons, doneLessons, review, questions, broken, previous }: DueInput): Due {
+export function makeDue({ roadmaps, lessons, doneLessons, review, questions, broken, hasBrokenRoadmap, previous }: DueInput): Due {
   const nodes = roadmaps.flatMap(({ layers }) => layers.flatMap((layer) => layer.nodes));
-  const nodesOf = (lesson: string) => unique(nodes.filter((node) => node.lesson === lesson).map(({ id }) => id));
+  const nodesBefore = new Map(hasBrokenRoadmap ? previous?.taught.map((entry) => [entry.lesson, entry.nodes]) : []);
+  const nodesOf = (lesson: string) => unique([...nodes.filter((node) => node.lesson === lesson).map(({ id }) => id), ...(nodesBefore.get(lesson) ?? [])]);
   const open = questions.filter(({ ownAnswer, answer }) => ownAnswer === null && answer === null);
   // The exchange takes an answer only for a lesson under "taught", so one with an open question is there too.
   const kept = new Map(previous?.taught.filter(({ lesson }) => broken.has(lesson)).map((entry) => [entry.lesson, entry]));

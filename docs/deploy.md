@@ -127,23 +127,26 @@ When the token expires, Notes says so. Nothing is lost: the notes are in the dat
 
 This keeps the vault folder that Obsidian opens the same as the one on GitHub. It uses the git login that is already on the Mac.
 
-It sends **everything** in the folder to GitHub, also `.obsidian`. So first look at the file `.gitignore` in the vault, and make it if there is none:
+It sends **everything** in the folder to GitHub, also `.obsidian`, except what the file `.gitignore` in the vault names. These lines belong there:
 
 ```
 .obsidian/workspace*.json
 .trash/
 .DS_Store
+.obsidian/plugins/*/data.json
 ```
 
-The first line changes at every click. Plugins keep their settings in `.obsidian/plugins/<name>/data.json`, and some keep an API key there: add the file of each plugin that does. A file that GitHub already has stays there, also in its history: replace a key that was sent.
+The first one changes at every click. The last one holds the settings of plugins, and some plugins keep an API key there. A file that GitHub already has stays there, also in its history: replace a key that was sent.
 
 1. In Terminal, go to the vault folder and run `git push`. If it asks for a password or fails, solve that first: the job cannot answer questions.
-2. Go to the folder of this repository and run, with the path of your vault: `scripts/vault-sync install <vault folder>`. It syncs once, says how that went, and names the lines that `.gitignore` still lacks.
+2. Go to the folder of this repository and run, with the path of your vault: `scripts/vault-sync install <vault folder>`. If lines are missing in `.gitignore`, it installs and sends nothing. It shows the lines and the files that would be sent, and prints the command that adds the lines and goes on (`install --add-ignores`). Otherwise it syncs once and says how that went.
 3. Is the vault in Documents, on the Desktop or in iCloud Drive? Then macOS asks whether `bash` may read that folder, or refuses without asking. If the log says that it may not, allow `/bin/bash` in **System Settings > Privacy & Security > Full Disk Access**, or better, move the vault to your home folder.
 
-It then syncs every two minutes. When the same lines were changed on both sides, or a file on the Mac would be replaced, it stops, changes nothing, and writes **Vault sync stopped.md** in the vault with what to do. `scripts/vault-sync status` says whether it works. Use it after you move the vault, because then there is no place for that file; install it again with the new folder.
+It then syncs every two minutes. When the same lines were changed on both sides, or a file on the Mac would be replaced, it stops, changes nothing, and writes **Vault sync stopped.md** in the vault with what to do. It does the same when git itself stops working, which can happen after an update of macOS, and when GitHub could not be reached for three days.
 
-To end it: `scripts/vault-sync uninstall`. After an update of the script, install it again.
+To see whether it works and when the last good sync was, run the `status` command that the installation prints: `"$HOME/Library/Application Support/Learning OS/vault-sync" status`. Use it after you move the vault, because then there is no place for that file; install it again with the new folder.
+
+To end it, run the same command with `uninstall` instead of `status`. After an update of the script, install it again.
 
 ## What happens on each deployment
 

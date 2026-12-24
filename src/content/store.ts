@@ -189,7 +189,7 @@ export async function getVaultNotes(): Promise<{ notes: ReadonlyMap<string, stri
  * The vault as it is stored now, not as it was when this request began. For work that goes on after a
  * response. Null when no vault is connected.
  */
-export const getLatestVault = async (): Promise<Pick<Vault, "lesson" | "roadmaps"> | null> => (await loadCurrent())?.vault ?? null;
+export const getLatestVault = async (): Promise<Pick<Vault, "lesson" | "roadmaps" | "hasBrokenRoadmap"> | null> => (await loadCurrent())?.vault ?? null;
 
 /** Null when no vault is connected. */
 export async function getContentStatus(): Promise<ContentStatus | null> {

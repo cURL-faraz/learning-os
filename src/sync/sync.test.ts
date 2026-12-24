@@ -1,6 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi, type MockInstance } from "vitest";
 import { getLesson, refreshContent } from "@/content";
 import type * as Env from "@/env";
@@ -101,6 +102,20 @@ const park = async (question: string) => {
   if (ref === null) throw new Error("not parked");
   return ref;
 };
+const secondRoadmap = `id: second
+title: Second
+layers:
+  - id: only
+    title: Only
+    nodes:
+      - id: second-node
+        title: Another topic
+        lesson: ${lessonId}
+        depth: deep
+        minutes: 5
+        difficulty: 1
+        requires: []
+`;
 const run = () => sync(me, atOnce);
 /** So that what failed is tried again, and what was checked is checked again. */
 async function later() {
@@ -247,6 +262,27 @@ describe("writing", () => {
     await run();
     expect(exchange.files["due.json"]).toBe(before);
     expect((await getSyncStatus(me)).exchange?.failure).toContain("No roadmap in the vault can be read");
+  });
+
+  test("when one of the roadmaps cannot be read, its lessons keep their nodes", async () => {
+    // The lesson is in two roadmaps, each with a node of its own.
+    vault.push({ "Roadmaps/second.yaml": secondRoadmap });
+    await park("Why?");
+    await run();
+    const { nodes } = due().taught[0] ?? { nodes: [] };
+    expect(nodes).toContain("second-node");
+    expect(nodes.length).toBeGreaterThan(1);
+    vault.push({ "Roadmaps/second.yaml": "broken" });
+    await refreshContent();
+    await later();
+    await run();
+    expect(due().taught[0]?.nodes).toEqual(nodes);
+    // Taken out on purpose, it goes.
+    vault.push({ "Roadmaps/second.yaml": secondRoadmap.replace(`        lesson: ${lessonId}\n`, "") });
+    await refreshContent();
+    await later();
+    await run();
+    expect(due().taught[0]?.nodes).toEqual(nodes.filter((node) => node !== "second-node"));
   });
 
   test("an old run that lost its hold writes nothing any more", async () => {
@@ -414,11 +450,58 @@ describe("answers from the exchange", () => {
     const [one, two] = [await park("Why?"), await park("How?")];
     exchange.push({ [`questions/2027-01-05-${one}.yaml`]: answerFile(one), [`questions/2027-01-06-${two}.yaml`]: answerFile(two, "answer: b") });
     let downloads = 0;
-    github.before = (request) => (request.includes("exchange/git/blobs/") && ++downloads === 2 ? { status: 503 } : undefined);
+    github.before = (request) => (request.includes("exchange/git/blobs/") && ++downloads === 2 ? { status: 429 } : undefined);
     await run();
     const files = async () => (await (await getDb()).select().from(syncState)).find(({ kind }) => kind === "answers")?.files as string[][];
     expect((await files()).map(([path]) => path)).toEqual([`questions/2027-01-05-${one}.yaml`]);
+    expect((await getSyncStatus(me)).exchange?.failure).toContain("no more requests for now");
+  });
+
+  test.each([403, 404, 451, 503])("a file that GitHub does not give (%i) is named and does not hold up the others", async (status) => {
+    await start();
+    const [one, two] = [await park("Why?"), await park("How?")];
+    exchange.push({ [`questions/2027-01-05-${one}.yaml`]: answerFile(one), [`questions/2027-01-06-${two}.yaml`]: answerFile(two, "answer: b") });
+    let downloads = 0;
+    github.before = (request) => (request.includes("exchange/git/blobs/") && ++downloads === 1 ? { status } : undefined);
+    await run();
+    expect((await answers()).filter(Boolean)).toEqual(["b"]);
+    expect((await getSyncStatus(me)).exchange).toEqual({ failure: null, refused: [{ file: `questions/2027-01-05-${one}.yaml`, reason: "GitHub did not give it. The app tries again" }] });
+    await later();
+    await run();
+    expect((await answers()).filter(Boolean)).toHaveLength(2);
+    expect((await getSyncStatus(me)).exchange?.refused).toEqual([]);
+  });
+
+  test("when GitHub gives no file at all, it is not asked for each of them", async () => {
+    await start();
+    const refs = [await park("a?"), await park("b?"), await park("c?"), await park("d?"), await park("e?")];
+    exchange.push(Object.fromEntries(refs.map((ref) => [`questions/2027-01-05-${ref}.yaml`, answerFile(ref)])));
+    github.before = (request) => (request.includes("exchange/git/blobs/") ? { status: 503 } : undefined);
+    await run();
+    expect(github.requests.filter((request) => request.includes("exchange/git/blobs/"))).toHaveLength(3);
     expect((await getSyncStatus(me)).exchange?.failure).toContain("503");
+  });
+
+  test("an old run that lost its hold takes in nothing, and leaves what the newer one knows", async () => {
+    await start();
+    const ref = await park("Why?");
+    exchange.push({ [`questions/2027-01-05-${ref}.yaml`]: answerFile(ref, "answer: Old.") });
+    const db = await getDb();
+    const theirs = [["questions/2027-01-05-newer.yaml", "abc taken"]];
+    let isLost = false;
+    let store: Promise<unknown> | undefined;
+    github.before = (request) => {
+      if (request.includes("exchange/git/blobs/") && !isLost) {
+        isLost = true;
+        store = Promise.all([db.update(syncRun).set({ holder: randomUUID(), heldUntil: new Date(Date.now() + 60_000) }), db.update(syncState).set({ files: theirs }).where(eq(syncState.kind, "answers"))]);
+      }
+      return undefined;
+    };
+    await run();
+    await store;
+    expect(isLost).toBe(true);
+    expect(await answers()).toEqual([null]);
+    expect((await db.select().from(syncState)).find(({ kind }) => kind === "answers")?.files).toEqual(theirs);
   });
 
   test("the newest date wins, also when an older file is corrected later", async () => {
