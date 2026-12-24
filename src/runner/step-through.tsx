@@ -279,15 +279,15 @@ function Variables({ variables }: { variables: readonly Variable[] }) {
       {variables.map((variable, index) => {
         const { value, change, was } = variable;
         return (
-        <li key={index} className={`border-l-4 py-0.5 pr-2 pl-3 ${change ? "border-loop bg-surface" : "border-transparent"}`}>
-          <span className="flex items-baseline justify-between gap-3 font-mono text-sm">
-            <span className={`min-w-0 wrap-anywhere ${change ? "font-semibold" : ""}`}>{variableName(variable)} = {value}</span>
-            {change && <span className="shrink-0 font-sans">{change === "new" ? "new" : "changed"}</span>}
-          </span>
-          {change === "changed" && was !== null && (
-            <span className="text-muted block font-mono text-sm wrap-anywhere">was {was}</span>
-          )}
-        </li>
+          <li key={index} className={`border-l-4 py-0.5 pr-2 pl-3 ${change ? "border-loop bg-surface" : "border-transparent"}`}>
+            <span className="flex items-baseline justify-between gap-3 font-mono text-sm">
+              <span className={`min-w-0 wrap-anywhere ${change ? "font-semibold" : ""}`}>{variableName(variable)} = {value}</span>
+              {change && <span className="shrink-0 font-sans">{change === "new" ? "new" : "changed"}</span>}
+            </span>
+            {change === "changed" && was !== null && (
+              <span className="text-muted block font-mono text-sm wrap-anywhere">was {was}</span>
+            )}
+          </li>
         );
       })}
     </ul>
