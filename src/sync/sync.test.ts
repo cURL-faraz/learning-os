@@ -169,7 +169,7 @@ describe("writing", () => {
     await (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId, questionId: "queue-order", nodeIds: ["queues"], response: ["x"], result: "not-yet" });
     await run();
     expect(due()).toMatchObject({ weak: ["queues"], parked: [{ question: "Why?" }] });
-    await answerInOwnWords(me, id, "Because.");
+    await answerInOwnWords(me, id, "Because.", null);
     await run();
     expect(due()).toMatchObject({ weak: ["queues"], parked: [], taught: [] });
   });

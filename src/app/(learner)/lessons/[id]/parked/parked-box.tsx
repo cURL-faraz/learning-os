@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useEffectEvent, useRef } from "react";
+import { placeOf } from "../../../parked/drafts";
 import { longestQuestion } from "../../../parked/limits";
 import { ParkedCard } from "../../../parked/parked-card";
 import { QuestionField } from "../../../parked/question-field";
@@ -15,7 +16,7 @@ interface Props {
 /** The small box over the lesson: a field to park a question, or the questions that are parked there. */
 export function ParkedBox({ parked, askName }: Props) {
   const { box } = parked;
-  return box && <OpenBox key={box.kind === "field" ? box.id : box.ids[0]} box={box} parked={parked} askName={askName} />;
+  return box && <OpenBox key={box.kind === "field" ? `${placeOf.park(box.about)}${box.draftId ?? ""}` : box.ids[0]} box={box} parked={parked} askName={askName} />;
 }
 
 function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox }) {
@@ -27,14 +28,14 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
     if (!isField) element.current?.focus({ preventScroll: true });
   }, [isField]);
 
-  const { close, draft } = parked;
+  const { close } = parked;
+  /** A press on the page to look something up leaves it open, and nothing is lost when it closes. */
+  const isTypedIn = () => element.current?.querySelector("[data-typed]") instanceof HTMLElement;
   const onKey = useEffectEvent((event: KeyboardEvent) => {
-    // The field says itself what was typed in. This is for when the focus is elsewhere.
-    if (event.key === "Escape" && !event.defaultPrevented && !draft.hasDraft()) close();
+    if (event.key === "Escape" && !event.defaultPrevented) close();
   });
-  // What is typed in keeps the box open.
   const onOutside = useEffectEvent((target: EventTarget | null) => {
-    if (target instanceof Node && !element.current?.contains(target) && !box.back?.contains(target) && !draft.hasDraft()) close(false);
+    if (target instanceof Node && !element.current?.contains(target) && !box.back?.contains(target) && !isTypedIn()) close(false);
   });
   useEffect(() => {
     const keys = (event: KeyboardEvent) => { onKey(event); };
@@ -48,7 +49,7 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
   }, []);
 
   const cards = isField ? [] : box.ids.flatMap((id) => parked.questions.find((question) => question.id === id) ?? []);
-  const { quote } = isField ? box.quote : { quote: "" };
+  const { quote } = isField ? box.about.quote : { quote: "" };
   return (
     <div
       ref={element}
@@ -68,17 +69,19 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
           )}
           <QuestionField
             label="Your question"
-            start={box.start}
+            place={placeOf.park(box.about)}
+            draftId={box.draftId}
+            about={box.about}
             longest={longestQuestion}
             saveLabel="Park it"
             askName={askName}
-            draft={draft}
             onSave={parked.park}
             onLeave={parked.leaveField}
+            onLateFailure={() => { parked.say("Your question could not be saved. Its words are kept in this lesson’s marks."); }}
           />
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5">
+        <div className="group/cards grid grid-cols-1 gap-5">
           {cards.map((question) => (
             <ParkedCard
               key={question.id}
@@ -87,32 +90,37 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
               handoff={box.handoff}
               onChange={(next) => { parked.change(question.id, next); }}
               onSend={parked.waitFor}
-              draft={draft}
+              onLateFailure={parked.say}
+              isInBox
+              onClose={box.handoff && (() => { close(); })}
             />
           ))}
-          <div className="border-line flex flex-wrap justify-between gap-2 border-t pt-2">
-            {box.more ? (
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  box.more?.();
-                }}
-                className="hover:text-focus min-h-11 cursor-pointer rounded px-1 transition-colors"
-              >
-                Mark this paragraph
-              </button>
-            ) : (
-              <span />
-            )}
-            <button type="button" onClick={() => { close(); }} className="hover:text-focus min-h-11 min-w-11 cursor-pointer rounded px-1 transition-colors">Close</button>
-          </div>
+          {!box.handoff && (
+            <div className={`border-line flex-wrap justify-between gap-2 border-t pt-2 flex ${box.more ? "" : "group-has-[form]/cards:hidden"}`}>
+              {box.more ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    box.more?.();
+                  }}
+                  className="hover:text-focus min-h-11 cursor-pointer rounded px-1 transition-colors"
+                >
+                  Mark this paragraph
+                </button>
+              ) : (
+                <span />
+              )}
+              {/* An open field has its own way out, which keeps the words as well. */}
+              <button type="button" onClick={() => { close(); }} className="group-has-[form]/cards:hidden hover:text-focus min-h-11 min-w-11 cursor-pointer rounded px-1 transition-colors">Close</button>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 
   function onLeaving(to: EventTarget) {
-    if (to instanceof Node && !element.current?.contains(to) && !draft.hasDraft()) close(false);
+    if (to instanceof Node && !element.current?.contains(to) && !isTypedIn()) close(false);
   }
 }

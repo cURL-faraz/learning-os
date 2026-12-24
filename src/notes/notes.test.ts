@@ -71,7 +71,7 @@ async function learn() {
   await recordSolutionOpened(me, lesson, "opened");
   const id = randomUUID();
   const ref = await parkQuestion(me, "queues", { id, question: "Is it always fair?", ...quote("first") });
-  await answerInOwnWords(me, id, "Mostly.");
+  await answerInOwnWords(me, id, "Mostly.", null);
   await takeAnswer(me, { version: 1, ref, lesson: "queues", question: "?", answer: "Yes, by **order**.", sources: ["https://example.com/a", "A book"] });
   await parkQuestion(me, "queues", { id: randomUUID(), question: "Still open?", ...quote("queue") });
   await saveOwnNotes(me, "queues", { text: "Remember the *shop*.", version: 0 });
