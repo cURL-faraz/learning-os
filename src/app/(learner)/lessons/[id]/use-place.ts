@@ -120,6 +120,8 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
 
   /** Saves an attempt, a skip or an opened solution. */
   const saveWork = (save: Save) => { void send(save, true); };
+  /** Makes leaving the lesson wait for something that is on its way. */
+  const waitFor = (sent: Promise<unknown>) => { saving.current = Promise.allSettled([saving.current, sent]); };
   /** Saves an answer, which can be the last thing that was left. The question itself says when that fails. */
   const answerQuestion = async (answer: AnswerInput): Promise<Feedback | null> => {
     const sent = saveAnswer({ ...answer, isVisit });
@@ -166,6 +168,7 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
     goBack,
     keepGoing,
     saveWork,
+    waitFor,
     answerQuestion,
   };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { slabFaces } from "@/ui";
 
 interface Props {
@@ -8,10 +8,12 @@ interface Props {
   step: number;
   isDone: boolean;
   onPick: (step: number) => void;
+  /** Stands beside the button on a phone. */
+  beside?: ReactNode;
 }
 
 /** Where you are in the lesson. The titles stay folded, so that one step is all there is to read. */
-export function StepRail({ titles, step, isDone, onPick }: Props) {
+export function StepRail({ titles, step, isDone, onPick, beside }: Props) {
   const [isOpen, setOpen] = useState(false);
   const listId = useId();
   return (
@@ -22,21 +24,24 @@ export function StepRail({ titles, step, isDone, onPick }: Props) {
         if (event.key === "Escape") setOpen(false);
       }}
     >
-      <button
-        type="button"
-        aria-expanded={isOpen}
-        aria-controls={listId}
-        onClick={() => { setOpen(!isOpen); }}
-        className="group hover:text-focus flex min-h-11 max-w-full cursor-pointer items-center gap-3 rounded transition-colors"
-      >
-        <Slabs total={titles.length} step={step} isDone={isDone} />
-        <span className="shrink-0">
-          Step {step + 1} of {titles.length}
-        </span>
-        <svg viewBox="0 0 12 12" aria-hidden="true" className="size-3 shrink-0 fill-none stroke-current stroke-2 transition-transform group-aria-expanded:rotate-180">
-          <path d="M2 4l4 4 4-4" />
-        </svg>
-      </button>
+      <div className="flex max-w-full items-center justify-between gap-4 max-sm:w-full">
+        <button
+          type="button"
+          aria-expanded={isOpen}
+          aria-controls={listId}
+          onClick={() => { setOpen(!isOpen); }}
+          className="group hover:text-focus flex min-h-11 min-w-0 cursor-pointer items-center gap-3 rounded transition-colors"
+        >
+          <Slabs total={titles.length} step={step} isDone={isDone} />
+          <span className="shrink-0">
+            Step {step + 1} of {titles.length}
+          </span>
+          <svg viewBox="0 0 12 12" aria-hidden="true" className="size-3 shrink-0 fill-none stroke-current stroke-2 transition-transform group-aria-expanded:rotate-180">
+            <path d="M2 4l4 4 4-4" />
+          </svg>
+        </button>
+        {beside}
+      </div>
       <ol id={listId} hidden={!isOpen} className="bg-surface border-line w-full gap-x-6 rounded-xl border p-2 not-[[hidden]]:grid sm:grid-cols-2">
         {isOpen &&
           titles.map((title, index) => (

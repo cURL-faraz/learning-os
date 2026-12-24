@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireLearner } from "@/auth";
 import { ContentError, ContentSourceError, getLesson } from "@/content";
+import { getMarks } from "@/marks";
 import { getLessonProgress } from "@/progress";
 import { PrimaryLink } from "@/ui";
 import { LessonPlayer } from "./lesson-player";
@@ -35,10 +36,13 @@ export default async function LessonPage({ params, searchParams }: {
   const progress = await getLessonProgress(learner.id, lesson);
   const { until, step } = await searchParams;
   const visited = readFirstStep(step, lesson.steps.length);
+  const marks = await getMarks(learner.id, lesson);
+  const stop = marks.find(({ kind }) => kind === "stop")?.place;
   return (
     <LessonPlayer
       lesson={await viewLesson(lesson, progress.questions)}
-      initial={visited ?? progress.step}
+      initial={visited ?? stop?.step ?? progress.step}
+      marks={marks}
       visitUntil={visited === null ? null : progress.savedStep}
       sessionEnd={readSessionEnd(until, progress)}
       standing={standingOf(progress)}

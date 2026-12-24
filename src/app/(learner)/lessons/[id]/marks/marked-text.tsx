@@ -1,0 +1,80 @@
+"use client";
+
+import type { KeyboardEvent, MouseEvent } from "react";
+import { markHtml, type Block } from "@/text";
+import { Prose } from "../prose";
+import { MarkIcon, meaningNames } from "./looks";
+import { trimRange } from "./read-selection";
+import { isStopIn, type Marks } from "./use-marks";
+
+/** The lesson's own text, with the learner's marks on it and a control beside each paragraph. */
+export function MarkedText({ blocks, marks }: { blocks: Block[]; marks: Marks }) {
+  return (
+    // On a phone the controls need a little room beside the text. It is always there, so nothing moves.
+    <div className="prose max-sm:pe-6">
+      {blocks.map((block) => (
+        <Paragraph key={block.from} block={block} marks={marks} />
+      ))}
+    </div>
+  );
+}
+
+function Paragraph({ block, marks }: { block: Block; marks: Marks }) {
+  const highlights = marks.here.flatMap((mark) =>
+    mark.kind === "highlight" && mark.place ? [{ id: mark.id, from: mark.place.from, to: mark.place.to, look: mark.meaning, label: meaningNames[mark.meaning] }] : [],
+  );
+
+  const openHighlight = (piece: HTMLElement, isByKeyboard: boolean) => {
+    // The first name is the one of the highlight that shows.
+    const mark = marks.here.find(({ id }) => id === piece.dataset["marks"]?.split(" ")[0]);
+    if (mark?.place) marks.openMenu({ range: mark.place, mark, rect: () => piece.getBoundingClientRect(), opener: piece, isByKeyboard });
+  };
+  const onClick = ({ target, detail }: MouseEvent) => {
+    if (!(target instanceof Element) || target.closest("a") || window.getSelection()?.isCollapsed === false) return;
+    const piece = target.closest("mark");
+    if (piece) openHighlight(piece, detail === 0);
+  };
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (!(event.target instanceof HTMLElement) || !event.target.matches("mark") || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    openHighlight(event.target, true);
+  };
+
+  const whole = trimRange(marks.text.text, block);
+  const hasControl = whole !== null && !/^<h\d/.test(block.html);
+  const isStop = isStopIn(block, marks.stop);
+  const isOpen = marks.menu?.block === block;
+  const start = block.text.trim().replace(/\s+/g, " ");
+  return (
+    <div data-from={block.from} data-to={block.to} tabIndex={-1} className="relative outline-none" onClick={onClick} onKeyDown={onKeyDown}>
+      <Prose html={markHtml(block, highlights)} />
+      {isStop && (
+        <>
+          <span className="sr-only select-none">You stopped here.</span>
+          <span aria-hidden="true" className="border-focus pointer-events-none absolute inset-x-0 -bottom-2.25 border-t-2 border-dashed" />
+          <span aria-hidden="true" className="pointer-events-none absolute -right-5 -bottom-4 sm:-right-6"><MarkIcon look="stop" /></span>
+        </>
+      )}
+      {hasControl && (
+        <button
+          type="button"
+          title="Mark this paragraph"
+          aria-label={`Mark the paragraph “${start.length > 40 ? `${start.slice(0, 40)}…` : start}”`}
+          aria-haspopup="dialog"
+          aria-expanded={isOpen}
+          onClick={({ currentTarget, detail }) => {
+            if (isOpen) marks.closeMenu();
+            else marks.openMenu({ range: whole, block, rect: () => currentTarget.getBoundingClientRect(), opener: currentTarget, isByKeyboard: detail === 0 });
+          }}
+          className="text-edge hover:text-focus aria-expanded:text-focus absolute -top-2 -right-11 grid size-11 cursor-pointer place-items-center rounded-lg transition-colors select-none sm:-top-0.5 sm:-right-8 sm:size-8"
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 fill-current">
+            <circle cx="8" cy="3" r="1.4" />
+            <circle cx="8" cy="8" r="1.4" />
+            <circle cx="8" cy="13" r="1.4" />
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+}

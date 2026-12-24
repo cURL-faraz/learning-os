@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireLearner } from "@/auth";
 import { getLesson, type Lesson, type Question } from "@/content";
+import { meanings, passStopMark, saveMarks as saveMarksOf } from "@/marks";
 import { LessonChangedError, recordAnswer, recordAttempt, recordSkip, recordSolutionOpened, recordStep, type LessonProgress } from "@/progress";
 import { feedbackOn, standingOf, type Feedback } from "./lesson-view";
 import type { Standing } from "./standing";
@@ -28,11 +29,30 @@ const placeSchema = z.object({
 export async function savePlace(place: z.input<typeof placeSchema>): Promise<Standing | null> {
   const learner = await requireLearner();
   const { lessonId, step, isOpening, isVisit } = placeSchema.parse(place);
-  const standing = await standingAfter(lessonId, (lesson) => recordStep(learner.id, lesson, step, { isVisit }));
+  const standing = await standingAfter(lessonId, async (lesson) => {
+    const progress = await recordStep(learner.id, lesson, step, { isVisit });
+    if (!isVisit) await passStopMark(learner.id, lesson, step);
+    return progress;
+  });
   // Makes the browser drop the screens it keeps for its Back button. Once is enough: none of them can
   // come back while the lesson is open, so the later steps need not render anything again.
   if (isOpening) revalidatePath("/", "layout");
   return standing;
+}
+
+const text = z.string().max(20_000);
+const anchorSchema = z.object({ id: z.uuid(), stepTitle: z.string().max(2000), quote: text.min(1), before: z.string().max(200), after: z.string().max(200) });
+const markSchema = z.discriminatedUnion("kind", [
+  anchorSchema.extend({ kind: z.literal("highlight"), meaning: z.enum(meanings) }),
+  anchorSchema.extend({ kind: z.literal("stop") }),
+]);
+const marksSchema = z.object({ lessonId: id, save: z.array(markSchema).max(1000), remove: z.array(z.uuid()).max(1000) });
+
+/** Saves what changed in the learner's marks. The lesson may have been edited since: a mark keeps its own words. */
+export async function saveMarks(change: z.input<typeof marksSchema>): Promise<void> {
+  const learner = await requireLearner();
+  const { lessonId, save, remove } = marksSchema.parse(change);
+  await saveMarksOf(learner.id, lessonId, { save, remove });
 }
 
 const questionSchema = z.object({ lessonId: id, questionId: id });
