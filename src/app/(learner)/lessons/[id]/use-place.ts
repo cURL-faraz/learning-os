@@ -28,6 +28,8 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
   // After the last step of a part session, the place is the next step, which is not shown yet.
   // `moves` counts, so that going to the step already shown is a move too.
   const [{ step, isSeen, moves, isVisit }, setPlace] = useState({ step: initial, isSeen: true, moves: 0, isVisit: visitUntil !== null });
+  /** The last step shown so far, as far as this page knows. Going back does not lower it. */
+  const [furthest, setFurthest] = useState(Math.max(initial, visitUntil ?? 0));
   const [isPart, setPart] = useState(sessionEnd !== null);
   const [standing, setStanding] = useState(known);
   const [hasChanged, setChanged] = useState(false);
@@ -42,6 +44,7 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
 
   const move = (next: number, isSeen: boolean) => {
     setPlace({ step: next, isSeen, moves: moves + 1, isVisit: isVisit && next < (visitUntil ?? 0) });
+    if (isSeen) setFurthest(Math.max(furthest, next));
   };
   const goTo = (next: number) => { move(next, true); };
   const goOn = () => {
@@ -151,6 +154,7 @@ export function usePlace({ lessonId, titles, step: initial, sessionEnd, visitUnt
   return {
     step,
     isSeen,
+    furthest: standing.isDone || standing.isEndSeen ? titles.length - 1 : furthest,
     moves,
     isVisit,
     isLast,

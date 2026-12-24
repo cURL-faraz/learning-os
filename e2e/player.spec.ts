@@ -1177,6 +1177,21 @@ test("arrow keys on the zoomed drawing of the whole map move over it, and elsewh
   await expect(drawing).toBeFocused();
 });
 
+test("after going back, the steps seen before stay marked, unlike those behind", async ({ page }) => {
+  const id = "sample-going-back";
+  const steps = ["One", "Two", "Three", "Four"].map((title) => `## ${title}\n\nText.\n`).join("\n");
+  await withVaultFiles(page, sample(id, steps), async () => {
+    await page.goto(`/lessons/${id}`);
+    const looks = () => page.locator("nav[aria-label=Steps] [data-look]").evaluateAll((slabs) => slabs.map((slab) => slab.getAttribute("data-look")));
+    await next(page).click();
+    await next(page).click();
+    await expect(stepTitle(page, "Three")).toBeVisible();
+    await previous(page).click();
+    await expect(stepTitle(page, "Two")).toBeVisible();
+    expect(await looks()).toEqual(["past", "now", "seen", "ahead"]);
+  });
+});
+
 test("in the list of steps every number stays on one line", async ({ page }) => {
   const steps = Array.from({ length: 12 }, (_, index) => `## Sample step ${index + 1}\n\nText.\n`).join("\n");
   await withVaultFiles(page, sample("sample-twelve", steps), async () => {
