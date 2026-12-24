@@ -46,7 +46,7 @@ export function Tabs<Id extends string>({ label, tabs, selected, onSelect, panel
         aria-label={label}
         onKeyDown={onKeyDown}
         onBlur={({ currentTarget, relatedTarget }) => { if (!currentTarget.contains(relatedTarget)) setFocused(null); }}
-        className="border-line flex flex-wrap gap-x-4 border-b"
+        className="border-line flex flex-wrap gap-x-2.5 border-b sm:gap-x-4"
       >
         {tabs.map(({ id, name }) => (
           <button

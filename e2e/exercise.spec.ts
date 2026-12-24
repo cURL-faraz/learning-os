@@ -407,7 +407,7 @@ learnerTest("the panel fits 375px and passes axe in both themes, before and afte
     await expect(outcome(page)).toContainText("Fix this one first");
     await page.getByText("Python’s full message").click();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-    const small = await page.locator("main button, main summary").evaluateAll((elements) =>
+    const small = await page.locator("main button:visible, main summary:visible").evaluateAll((elements) =>
       elements.filter((element) => element.getBoundingClientRect().height < 44).map((element) => element.textContent),
     );
     expect(small).toEqual([]);

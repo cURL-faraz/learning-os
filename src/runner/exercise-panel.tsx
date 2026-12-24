@@ -49,7 +49,7 @@ interface Props {
  * A workspace: the editor and its results always show, with tabs beside them, or below them where there is
  * no room. Side by side the editor's letters are smaller, so that a line of 80 characters fits, also where the
  * browser rounds each letter up to a whole pixel, as Chromium on Linux does. The tabs then scroll by themselves,
- * so the editor stays in sight.
+ * and whichever side is shorter stays at the top, so the editor stays in sight.
  */
 export function ExercisePanel(props: Props) {
   const { exercise, onAttempt, loadAttempts, theory, onSolutionOpened, onSkip, state = "left", timeLimitMs = 10_000 } = props;
@@ -268,7 +268,7 @@ export function ExercisePanel(props: Props) {
       <div className="grid grid-cols-1 gap-x-8 gap-y-4 @6xl:grid-cols-[minmax(0,1fr)_49rem] @6xl:grid-rows-[auto_1fr]">
         <h2 className="min-w-0 text-2xl font-semibold tracking-tight">{title}</h2>
 
-        <div className="grid min-w-0 grid-cols-1 content-start gap-5 @6xl:col-start-2 @6xl:row-span-2 @6xl:row-start-1 @6xl:[--code-height:max(11rem,calc(100dvh-28rem))] @6xl:[--code-size:0.875rem]">
+        <div className="grid min-w-0 grid-cols-1 content-start gap-5 @6xl:sticky @6xl:top-4 @6xl:col-start-2 @6xl:self-start @6xl:row-span-2 @6xl:row-start-1 @6xl:[--code-height:max(11rem,calc(100dvh-30rem))] @6xl:[--code-size:0.875rem]">
           <div ref={code} className="scroll-mt-4">
             <CodeEditor
               handle={editor}

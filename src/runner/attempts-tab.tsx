@@ -27,7 +27,7 @@ export function AttemptsTab({ attempts, hasMore, loading, onTryAgain, onUse, tim
       </div>
       {loading === "failed" && <div><QuietButton onClick={onTryAgain}>Try again</QuietButton></div>}
       {attempts.length > 0 && (
-        <ul className="border-line grid grid-cols-1 border-t">
+        <ul className="-mt-3 grid grid-cols-1">
           {attempts.map((attempt) => (
             <li key={attempt.id} className="border-line border-b">
               <AttemptRow attempt={attempt} onUse={onUse} timeLimitMs={timeLimitMs} />
@@ -44,7 +44,7 @@ function AttemptRow({ attempt, onUse, timeLimitMs }: { attempt: SavedAttempt } &
   const { passed, attemptedAt, code, results } = attempt;
   const [isOpen, setIsOpen] = useState(false);
   return (
-    <details onToggle={({ currentTarget }) => { setIsOpen(currentTarget.open); }}>
+    <details className="group" onToggle={({ currentTarget }) => { setIsOpen(currentTarget.open); }}>
       <summary className="hover:text-focus flex min-h-12 cursor-pointer list-none items-start gap-3 py-2.5 transition-colors [&::-webkit-details-marker]:hidden">
         <span className={passed ? "text-result" : "text-muted"}><Mark passed={passed} /></span>
         <span className="flex min-w-0 grow flex-wrap justify-between gap-x-3">
@@ -56,6 +56,9 @@ function AttemptRow({ attempt, onUse, timeLimitMs }: { attempt: SavedAttempt } &
             {attemptedAt.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
           </time>
         </span>
+        <svg viewBox="0 0 12 12" aria-hidden="true" className="mt-2 size-3 shrink-0 fill-none stroke-current stroke-2 transition-transform group-open:rotate-90">
+          <path d="M4 2l4 4-4 4" />
+        </svg>
       </summary>
       {isOpen && (
         <div className="grid grid-cols-1 gap-4 pt-2 pb-5">

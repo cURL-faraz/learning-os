@@ -248,9 +248,11 @@ for (const [width, height] of [[1280, 800], [375, 812]] as const) {
         expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth), name).toBe(0);
         for (const colorScheme of ["light", "dark"] as const) {
           await page.emulateMedia({ colorScheme });
+          // The colours change by transitions, one level of the page after the other.
+          await expect.poll(() => page.evaluate(() => !document.getAnimations().some((moving) => moving instanceof CSSTransition))).toBe(true);
           expect((await new AxeBuilder({ page }).analyze()).violations, `${name} in ${colorScheme}`).toEqual([]);
           const folder = process.env["SHOTS"];
-          if (folder) await page.screenshot({ path: `${folder}/${width}-${name}-${colorScheme}.png`, fullPage: width === 375 });
+          if (folder) await page.screenshot({ path: `${folder}/${width}-${name}-${colorScheme}.png`, fullPage: width === 375, animations: "disabled" });
         }
       }
     });

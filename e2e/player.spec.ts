@@ -940,7 +940,7 @@ for (const width of [375, 1280]) {
         await goToStep(page, step);
         const isSkipped = (await databaseQuery("select from skipped_exercise")).length > 0;
         if (step === 5) await expect(page.getByRole("heading", { name: isSkipped ? "Lesson done" : "left" })).toBeVisible();
-        for (const fold of await page.locator("main summary").all()) await fold.click();
+        for (const fold of await page.locator("main summary:visible").all()) await fold.click();
         // Makes the lesson done, so that its last step shows that.
         if (step === 4) {
           await answerFixtureQuestions();
