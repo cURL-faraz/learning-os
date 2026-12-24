@@ -20,14 +20,16 @@ interface Props {
   onChange: (change: Partial<ParkedQuestion> | null) => void;
   /** Gets everything that is on its way to the server. */
   onSend: (sent: Promise<unknown>) => void;
-  /** In the box over a lesson, which has a Close of its own. */
+  /** In the box over a lesson, which has a Close of its own below its cards. */
   isInBox?: boolean;
+  /** Closes the box from the card, right after "Ask". */
+  onClose?: (() => void) | undefined;
 }
 
 const action = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer rounded-lg border px-4 transition-colors aria-disabled:opacity-60";
 
 /** A parked question with its answers, and what the learner can do with it. */
-export function ParkedCard({ question, askName, handoff: asked, onChange, onSend, isInBox = false }: Props) {
+export function ParkedCard({ question, askName, handoff: asked, onChange, onSend, isInBox = false, onClose }: Props) {
   const { id, quote, ownAnswer, answer } = question;
   const isOpen = !isAnswered(question);
   // A field with words that are not saved is open from the start, until the learner says otherwise.
@@ -168,7 +170,7 @@ export function ParkedCard({ question, askName, handoff: asked, onChange, onSend
           name={askName}
           onDone={
             isInBox
-              ? undefined
+              ? onClose
               : () => {
                   setHandoff(undefined);
                   backToCard();

@@ -23,12 +23,12 @@ export function HandoffNote({ handoff, name, onDone }: { handoff: Handoff; name:
   return (
     <div className="border-line grid grid-cols-1 gap-3 border-t pt-3">
       <p>
-        <strong className="font-semibold">Not sent yet.</strong> {name} opens with your question typed in. Press Send there yourself.
+        <strong className="font-semibold">Not sent yet.</strong> Press Send in {name} yourself.
       </p>
       {handoff.isShortened ? (
-        <p><strong className="font-semibold">Shortened.</strong> All of it did not fit in the link. Copy has the whole: paste it there in place of what is typed in.</p>
+        <p><strong className="font-semibold">Shortened.</strong> The link could not hold it all. Copy has the whole question: paste that instead.</p>
       ) : (
-        <p className="text-muted">Nothing typed in there? Copy the question and paste it.</p>
+        <p className="text-muted">Nothing typed in there? Copy and paste it.</p>
       )}
       <div className="flex flex-wrap gap-2">
         <a href={handoff.url} target="_blank" rel="noopener noreferrer" className={quiet}>Open {name}</a>

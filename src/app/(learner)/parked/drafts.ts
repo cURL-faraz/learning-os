@@ -67,13 +67,17 @@ function tell() {
   for (const listener of listeners) listener();
 }
 
-/** Another tab wrote or removed one. */
+/**
+ * Another tab wrote or removed one. One that began there after this page read them is left to that tab, or
+ * a field would open here while the learner types there.
+ */
 function onStorage({ key, newValue }: StorageEvent) {
   if (key !== null && !key.startsWith(prefix)) return;
   if (key === null) readAgain();
   else {
     const id = key.slice(prefix.length);
     const draft = parse(newValue);
+    if (!all().has(id)) return;
     if (draft) all().set(id, draft);
     else all().delete(id);
   }

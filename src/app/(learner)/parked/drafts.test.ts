@@ -60,6 +60,10 @@ test("two tabs with the same draft keep the words of both", async () => {
   const stop = two.listen(() => undefined);
   listeners.get("storage")?.({ key, newValue: value });
   two.keepDraft(read, write("answer a", "Start, two"));
+  // One that began in the other tab is not taken over.
+  const begun = JSON.stringify({ id: "x", at: 1, ...write("answer b", "Only there") });
+  listeners.get("storage")?.({ key: "parked-draft:x", newValue: begun });
+  expect(two.findDraft("answer b")).toBeUndefined();
   stop();
   expect([...items.values()].map((item) => (JSON.parse(item) as { words: string }).words).sort()).toEqual(["Start, one", "Start, two"]);
   expect(two.findDraft("answer a")?.words).toBe("Start, two");

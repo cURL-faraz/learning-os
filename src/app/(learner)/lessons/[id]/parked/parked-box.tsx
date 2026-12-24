@@ -90,25 +90,28 @@ function OpenBox({ box, parked, askName }: Props & { box: FieldBox | CardsBox })
               onChange={(next) => { parked.change(question.id, next); }}
               onSend={parked.waitFor}
               isInBox
+              onClose={box.handoff && (() => { close(); })}
             />
           ))}
-          <div className="border-line flex flex-wrap justify-between gap-2 border-t pt-2">
-            {box.more && !box.handoff ? (
-              <button
-                type="button"
-                onClick={() => {
-                  close();
-                  box.more?.();
-                }}
-                className="hover:text-focus min-h-11 cursor-pointer rounded px-1 transition-colors"
-              >
-                Mark this paragraph
-              </button>
-            ) : (
-              <span />
-            )}
-            <button type="button" onClick={() => { close(); }} className="hover:text-focus min-h-11 min-w-11 cursor-pointer rounded px-1 transition-colors">Close</button>
-          </div>
+          {!box.handoff && (
+            <div className="border-line flex flex-wrap justify-between gap-2 border-t pt-2">
+              {box.more ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    box.more?.();
+                  }}
+                  className="hover:text-focus min-h-11 cursor-pointer rounded px-1 transition-colors"
+                >
+                  Mark this paragraph
+                </button>
+              ) : (
+                <span />
+              )}
+              <button type="button" onClick={() => { close(); }} className="hover:text-focus min-h-11 min-w-11 cursor-pointer rounded px-1 transition-colors">Close</button>
+            </div>
+          )}
         </div>
       )}
     </div>

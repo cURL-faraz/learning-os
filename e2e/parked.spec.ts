@@ -213,7 +213,7 @@ test("an answer and a new wording stay however their box closes", async ({ page 
     "mark this paragraph": () => press(page, "Mark this paragraph"),
     next: async () => {
       await page.getByRole("button", { name: "Next step" }).click();
-      await page.getByRole("button", { name: "Previous" }).click();
+      await page.locator("[data-bar]").getByRole("button", { name: "Previous" }).click();
     },
     reload: () => page.reload(),
   };
@@ -227,12 +227,12 @@ test("an answer and a new wording stay however their box closes", async ({ page 
       await expect(box(page)).toHaveCount(0);
       await marker.click();
       await expect(answer).toHaveValue(words);
-      await answer.press("End");
-      await answer.pressSequentially("b");
       words += "b";
+      await answer.fill(words);
     });
   }
   await press(page, "Save answer");
+  await expect(answer).toHaveCount(0);
   await expect(box(page)).toContainText(words);
   expect(await kept(page)).toEqual([]);
 
@@ -379,7 +379,7 @@ test("Ask saves first, then opens the chat with everything typed in and no refer
   await chat.close();
 
   await expect(box(page)).toContainText("Not sent yet.");
-  await expect(box(page)).toContainText("Press Send there yourself.");
+  await expect(box(page)).toContainText("Press Send in Telegram yourself.");
   await expect(box(page).getByRole("button")).toHaveText(["Copy the question", "Close"]);
   await shoot(page, "wide-asked");
   await press(page, "Copy the question");
@@ -491,13 +491,13 @@ test.describe("on a touch screen", () => {
     await open(page);
     await select(page, "Every line looks new");
     await box(page).getByRole("button", { name: "Park a question" }).tap();
-    await field(page).fill("چرا این‌طور است؟ ".repeat(60).trim());
+    await field(page).fill("چرا این‌طور است؟ ".repeat(50).trim());
     const [chat] = await Promise.all([context.waitForEvent("page"), box(page).getByRole("button", { name: "Ask on Telegram" }).tap()]);
     await chat.close();
     await expect(box(page)).toContainText("Shortened.");
     await expect(box(page).getByRole("button")).toHaveText(["Copy the question", "Close"]);
-    expect((await box(page).boundingBox())?.height).toBeLessThan(420);
     await shoot(page, "touch-asked");
+    expect((await box(page).boundingBox())?.height).toBeLessThan(400);
     await box(page).getByRole("button", { name: "Close" }).tap();
     await asked(page).tap();
     await expect(box(page).getByRole("button", { name: "Answer it myself" })).toBeVisible();
