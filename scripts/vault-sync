@@ -114,7 +114,7 @@ stop() {
 }
 
 # Git's own words on one line, without a login that could be in an address.
-clean() { sed -E 's#://[^/@[:space:]]*@#://#g' | tail -n 5 | tr '\n' ' '; }
+clean() { sed -E 's#://[^/@[:space:]]*@#://#g' | tail -n 5 | tr '\n' ' ' | sed 's/ *$//'; }
 
 # Whether the same thing has gone on long enough, without a sleep in between.
 lasted() {
@@ -136,7 +136,7 @@ trouble() {
   say "$2 $words"
   lasted "$1" || exit 0
   lock_file="$(in_git index.lock)"
-  [ ! -e "$lock_file" ] || [ -n "$held_index" ] || fix="Another git program was cut off, and left a file that keeps every other one out. Close all git programs. Then run this in Terminal: \`rm \"$lock_file\"\`"
+  [ ! -e "$lock_file" ] || [ -n "$held_index" ] || fix="Another git program was cut off, and left a file that keeps every other one out. Close all git programs. Then run this in Terminal: \`rm $(printf %q "$lock_file")\`"
   stop "$2${words:+ Git says: $words}" "$fix"
 }
 
@@ -229,7 +229,7 @@ look_at_changes() {
 }
 
 commit_changes() {
-  local seen words before tree made own_index index staged
+  local seen words before tree made own_index index staged ended
   seen="$(names_at_risk)" || trouble changes "The names in the vault could not be compared." "" "In Terminal, open the vault folder and run \`git status\`. Its answer says what is wrong."
   [ -z "$seen" ] || stop "$(printf 'These names differ only in capitals or accents, and a Mac can keep only one of them:\n\n%s' "$(listed twice "$seen")")" "In Terminal, open the vault folder. \`git show \"HEAD:<name>\"\` shows the text of each. Save the text that is missing under a new name, and give the other file a new name too."
   seen="$(look_at_changes)"
@@ -252,15 +252,22 @@ commit_changes() {
   tree="$(GIT_INDEX_FILE="$own_index" g write-tree 2>/dev/null)" || trouble changes "Git could not take in the changes on this Mac." "" "In Terminal, open the vault folder and run \`git status\`."
   made="$before"
   if [ "$tree" != "$(g rev-parse "$before^{tree}")" ]; then
-    made="$(g commit-tree --no-gpg-sign -p "$before" -m "Notes from the Mac" "$tree" 2>&1)" || {
-      say "$(clean <<<"$made")"
+    # Only its answer: git can also give a warning. When it fails, it is asked again for its words.
+    made="$(g commit-tree --no-gpg-sign -p "$before" -m "Notes from the Mac" "$tree" 2>/dev/null)" || {
+      say "$(g commit-tree --no-gpg-sign -p "$before" -m "Notes from the Mac" "$tree" 2>&1 >/dev/null | clean)"
       stop "Git could not commit your changes." "In Terminal, open the vault folder and run \`git commit\`. Its answer says what is wrong."
     }
   fi
   if [ "$made" != "$before" ] || [ "$staged" != "$tree" ]; then
     # Git's own way to keep every other git out. So nothing can begin between the last look and the commit.
-    words="$( (set -C; cat "$own_index" >"$index.lock") 2>&1)" || trouble changes "Git could not commit the changes on this Mac." "$words" "$may_write"
-    held_index="$index.lock"
+    # A signal waits until the lock is gone again. Only this shell can know that it made the lock itself.
+    ended=""
+    trap 'ended=yes' TERM INT HUP
+    set -C
+    { held_index="$index.lock"; } 2>/dev/null >"$index.lock"
+    set +C
+    [ -n "$held_index" ] || trouble changes "Git could not commit the changes on this Mac." "" "$may_write"
+    words="$(cat "$own_index" 2>&1 >"$held_index")" || trouble changes "Git could not commit the changes on this Mac." "$words" "$may_write"
     touch -r "$own_index" "$held_index"
     check_nothing_open
     stay_on_branch
@@ -269,8 +276,10 @@ commit_changes() {
       words="$(g update-ref -m "vault-sync: notes from the Mac" "refs/heads/$branch" "$made" "$before" 2>&1)" || trouble changes "Git could not commit the changes on this Mac." "$words" "In Terminal, open the vault folder and run \`git status\`."
       say "Committed the changes on this Mac."
     fi
-    mv -f "$held_index" "$index"
+    mv -f "$held_index" "$index" || trouble changes "Git could not commit the changes on this Mac." "" "$may_write"
     held_index=""
+    trap - TERM INT HUP
+    [ -z "$ended" ] || exit 143
   fi
   over changes
 }
@@ -280,7 +289,7 @@ merge_theirs() {
   local theirs tried status files risk words kinds what
   theirs="$(g rev-parse --verify --quiet FETCH_HEAD)" || { say "GitHub sent nothing."; exit 1; }
   g merge-base --is-ancestor "$theirs" "refs/heads/$branch" && { over merge; return 0; }
-  tried="$(g merge-tree --write-tree --name-only --messages "refs/heads/$branch" "$theirs" 2>&1)"
+  tried="$(g merge-tree --write-tree --name-only --messages "refs/heads/$branch" "$theirs" 2>/dev/null)"
   status=$?
   if [ $status -eq 1 ]; then
     files="$(sed -e 1d -e '/^$/,$d' <<<"$tried" | sort -u | sed 's/^/- /')"
@@ -293,7 +302,7 @@ merge_theirs() {
     esac
     stop "$(printf '%s\n\n%s' "$what" "$files")" "In Terminal, open the vault folder and run \`git pull --no-rebase\`. $solving"
   elif [ $status -ne 0 ]; then
-    say "$(clean <<<"$tried")"
+    say "$(g merge-tree --write-tree "refs/heads/$branch" "$theirs" 2>&1 >/dev/null | clean)"
     stop "What is on GitHub does not fit with this vault." "Ask for help with this before you change anything: the two have no common history, or the vault is damaged."
   fi
   # Git replaces a file that it was told to ignore without a word, and nobody has another copy of it.
@@ -389,25 +398,93 @@ missing_ignores() {
   while IFS= read -r line; do g check-ignore -q --no-index -- "${line//\*/x}" || printf '%s\n' "$line"; done <<<"$ignores"
 }
 
-# Nothing is sent before the learner knows what. Git keeps what it already has, so that is named.
+# Of names that each end with a NUL, those that the lines above are about, one per line. A Mac does not
+# tell capitals apart.
+private_of() {
+  perl -0 -ne 'chomp; next unless m{^\.obsidian/workspace[^/]*\.json$|(^|/)\.trash/|(^|/)\.DS_Store$|^\.obsidian/plugins/[^/]+/data\.json$}i; tr/\n/?/; print "$_\n"' | sort -u
+}
+# The lines of the first text that are not in the second.
+without() { comm -23 <(printf '%s\n' "$1") <(printf '%s\n' "$2") | grep .; }
+indent() { sed 's/^/  /' <<<"$1"; }
+
+# What a sync would send, as names that each end with a NUL: from commits that GitHub lacks, from what was
+# staged, and from the folder. $theirs is the commit on GitHub, or nothing.
+in_commits() { g rev-list HEAD ${theirs:+"^$theirs"} | g diff-tree --stdin --root -r -z -c --no-commit-id --name-only --no-renames "$@"; }
+in_index() { g diff-index --cached -z --name-only --no-renames "$@" HEAD; }
+in_folder() { g ls-files -z --others --exclude-standard "$@"; }
+show_all() {
+  local all
+  all="$({ in_commits; in_index; in_folder --modified --deleted; } | tr '\n\0' '?\n' | sort -u)"
+  [ -z "$all" ] || printf 'These new, changed or deleted files are not on GitHub yet. A sync sends them:\n%s\n\n' "$(indent "$all")"
+}
+
+# Nothing is sent before the learner knows what. What is on GitHub is asked there: the index does not know.
 settle_ignores() {
-  local missing tracked count file="$vault/.gitignore"
-  missing="$(missing_ignores)"
-  tracked="$(g ls-files --cached --ignored -x '.obsidian/workspace*.json' -x .trash/ -x .DS_Store -x '.obsidian/plugins/*/data.json')"
-  [ -z "$tracked" ] || printf 'GitHub already has these files, and goes on getting their changes. If one holds a key, replace that key:\n%s\nTo take one out: git rm --cached <file>\n\n' "$(sed 's/^/  /' <<<"$tracked")"
-  [ -n "$missing" ] || return 0
-  if [ "$1" = add ]; then
-    [ ! -L "$file" ] || fail "The vault's .gitignore is a link. Add these lines yourself: $missing"
-    { [ ! -s "$file" ] || [ -z "$(tail -c 1 "$file")" ] || echo; printf '%s\n' "$missing"; } >>"$file" || fail "The vault's .gitignore cannot be written."
-    [ -z "$(missing_ignores)" ] || fail "Another rule in the vault undoes these lines of .gitignore. Look at it, then install again."
-    printf 'Added to .gitignore in the vault:\n%s\n' "$(sed 's/^/  /' <<<"$missing")"
-    return 0
+  local theirs="" words status there committed staged missing file="$vault/.gitignore" saved="" line name rules where
+  where="$(printf %q "$vault")"
+  set_ssh
+  words="$(g ls-remote --exit-code "$remote" "$remote_branch" 2>&1)"
+  status=$?
+  if [ $status -eq 0 ]; then
+    if words="$(g fetch --quiet --no-tags --no-recurse-submodules "$remote" "$remote_branch" 2>&1)"; then theirs="$(g rev-parse --verify --quiet FETCH_HEAD)"; fi
+    [ -n "$theirs" ] || status=1
   fi
-  count="$(g ls-files --modified --others --exclude-standard | sort -u | wc -l | tr -d ' ')"
-  printf 'Nothing was installed or sent. The .gitignore in the vault lacks these lines. Without them, files that change all the time go to GitHub, and settings of plugins, which may hold API keys:\n%s\n\n' "$(sed 's/^/  /' <<<"$missing")"
-  [ "$count" = 0 ] || printf 'As it is now, %s changed or new files would be sent, such as:\n%s\n\n' "$count" "$(g ls-files --modified --others --exclude-standard | sort -u | head -n 20 | sed 's/^/  /')"
-  printf 'To add the lines and go on:\n  "%s" install --add-ignores "%s"\n' "$0" "$vault"
-  exit 1
+  # 2 is git's way to say that there is no such branch.
+  [ $status -eq 0 ] || [ $status -eq 2 ] || fail "GitHub cannot be reached, so it is not known what would be sent. Nothing was installed or sent. Git says: $(clean <<<"$words")"
+
+  there="$([ -z "$theirs" ] || g ls-tree -r -z --name-only "$theirs" | private_of)"
+  committed="$(without "$(in_commits --diff-filter=d | private_of)" "$there")"
+  staged="$(without "$(without "$(in_index --diff-filter=d | private_of)" "$there")" "$committed")"
+  [ -z "$there" ] || printf 'GitHub already has these files, and goes on getting their changes. If one holds a key, replace that key:\n%s\nTo take one out: git rm --cached <file>\n\n' "$(indent "$there")"
+  missing="$(missing_ignores)"
+  if [ -n "$committed$staged" ]; then
+    show_all
+    echo "Nothing was installed or sent. Some of these files change all the time, or may hold an API key."
+    [ -z "$committed" ] || printf '\nCommits that are not on GitHub yet hold these files. A push would send them, also when a later commit took them out:\n%s\nThis script does not change your commits. If a file must stay private, do not push, and ask for help to take it out of those commits. If all of it may go to GitHub, run this, and then install again:\n  git -C %s push -u %q HEAD:%q\n' "$(indent "$committed")" "$where" "$remote" "$remote_branch"
+    if [ -n "$staged" ]; then
+      printf '\nThese files were staged (git add), so the next commit would hold them:\n%s\nThis takes them out of git and leaves them in the folder. Then install again:\n  cd %s && git rm --cached -f --' "$(indent "$staged")" "$where"
+      while IFS= read -r name; do printf ' %q' "$name"; done <<<"$staged"
+      echo
+    fi
+    exit 1
+  fi
+  if [ -z "$theirs" ]; then
+    show_all
+    printf 'Nothing was installed or sent. There is no branch %s on GitHub yet. Look at the list above. To send your commits, run this, and then install again:\n  git -C %s push -u %q HEAD:%q\n' "${remote_branch#refs/heads/}" "$where" "$remote" "$remote_branch"
+    exit 1
+  fi
+  if [ -n "$missing" ] && [ "$1" != add ]; then
+    show_all
+    printf 'Nothing was installed or sent. The .gitignore in the vault lacks these lines. Without them, files that change all the time go to GitHub, and settings of plugins, which may hold API keys:\n%s\n\nTo add the lines and go on:\n  %q install --add-ignores %s\n' "$(indent "$missing")" "$0" "$where"
+    exit 1
+  fi
+  if [ -n "$missing" ]; then
+    [ ! -L "$file" ] || fail "The vault's .gitignore is a link. Nothing was installed or sent. Add these lines yourself: $missing"
+    # A line that is there and does not work is undone by another rule. Once more would only hide that.
+    missing="$(while IFS= read -r line; do grep -qxF -- "$line" "$file" 2>/dev/null || printf '%s\n' "$line"; done <<<"$missing")"
+  fi
+  if [ -n "$missing" ]; then
+    if [ -e "$file" ]; then
+      saved="$(mktemp)" && cat "$file" >"$saved" || fail "The vault's .gitignore cannot be read. Nothing was installed or sent."
+    fi
+    { [ ! -s "$file" ] || [ -z "$(tail -c 1 "$file")" ] || echo; printf '%s\n' "$missing"; } >>"$file" || fail "The vault's .gitignore cannot be written. Nothing was installed or sent."
+  fi
+  # The real files too: a rule can make an exception for one of them.
+  name="$({ missing_ignores | tr '*' x; without "$(in_folder | private_of)" "$there"; } | sort -u)"
+  if [ -n "$name" ]; then
+    rules="$(tr '\n' '\0' <<<"$name" | g check-ignore -v -z --no-index --stdin | perl -0 -ne 'chomp; push @f, $_; if (@f == 4) { print "$f[0]:$f[1]:$f[2]\n"; @f = () }' | sort -u)"
+    if [ -n "$missing" ]; then
+      if [ -n "$saved" ]; then cat "$saved" >"$file"; else rm -f "${file:?}"; fi
+    fi
+    [ -z "$saved" ] || rm -f "${saved:?}"
+    printf 'Nothing was installed or sent, and .gitignore is as it was. A rule in the vault lets files through that change all the time or may hold an API key, such as:\n%s\n' "$(indent "$name")"
+    [ -z "$rules" ] || printf 'It is one of these (file:line:rule):\n%s\n' "$(indent "$rules")"
+    echo "Take that rule out, then install again."
+    exit 1
+  fi
+  [ -z "$saved" ] || rm -f "${saved:?}"
+  [ -z "$missing" ] || printf 'Added to .gitignore in the vault:\n%s\n\n' "$(indent "$missing")"
+  show_all
 }
 
 # The old job may need a moment to go.
@@ -451,7 +528,7 @@ install() {
   words="$(PATH="$path" /bin/bash "$folder/vault-sync" once "$vault" 2>&1)"
   if [ $? -eq 0 ]; then printf 'A first sync went well.\n%s\n' "$words"; else printf 'A first sync did not work:\n%s\n' "$words"; fi
   start_job || fail "macOS did not start the job. Try again after logging out and in."
-  printf 'Installed. The vault %s is synced every two minutes.\nTo see whether it works: "%s" status\nIf it stops, you find the file "%s" in the vault.\n' "$vault" "$folder/vault-sync" "$notice"
+  printf 'Installed. The vault %s is synced every two minutes.\nTo see whether it works: %q status\nIf it stops, you find the file "%s" in the vault.\n' "$vault" "$folder/vault-sync" "$notice"
 }
 
 # The vault of the job, from its description.
