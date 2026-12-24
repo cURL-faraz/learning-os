@@ -119,6 +119,38 @@ test("own notes save by themselves, show as text and survive a reload", async ({
   await expect(own(page).locator("strong")).toHaveText("Bold");
 });
 
+test("Edit goes on at the end of the notes, and shows it", async ({ page }) => {
+  await start();
+  const lines = Array.from({ length: 80 }, (_, index) => `Line ${index + 1}`).join("\n");
+  await databaseQuery(`insert into own_notes (learner_id, lesson_id, text, version) select id, 'how-queues-work', '${lines}', 1 from learner`);
+  await page.setViewportSize(phone);
+  await open(page, sheet);
+  await press(page, "Edit");
+  await expect(field(page)).toBeFocused();
+  const fromEnd = () => field(page).evaluate((element: HTMLTextAreaElement) => element.scrollHeight - element.clientHeight - element.scrollTop);
+  expect(await fromEnd()).toBeLessThan(2);
+  const box = await field(page).boundingBox();
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(phone.height);
+  await page.keyboard.type("!");
+  await expect(field(page)).toHaveValue(`${lines}!`);
+});
+
+test("the cursor stays where the learner puts it in notes that a reload brought back", async ({ page }) => {
+  await start();
+  await open(page, sheet);
+  const goOnline = await cutOff(page);
+  await press(page, "Write a note");
+  await field(page).fill("one two");
+  await expect(page.getByText("could not be saved")).toBeVisible();
+  await page.reload();
+  await expect(field(page)).toHaveValue("one two");
+  await field(page).focus();
+  await field(page).evaluate((element: HTMLTextAreaElement) => { element.setSelectionRange(3, 3); });
+  await page.keyboard.type("!?");
+  await expect(field(page)).toHaveValue("one!? two");
+  await goOnline();
+});
+
 test("a failed save keeps the words, also over a reload", async ({ page }) => {
   await open(page, sheet.replace("/notes", "/lessons"));
   await open(page, sheet);
@@ -198,8 +230,31 @@ test("the search finds words anywhere, without the server, and shows them", asyn
   await expect(page.getByRole("heading", { name: /When would I not want/ })).toBeInViewport();
   await page.goBack();
   await expect(search).toHaveValue("heapq");
+  await expect(page.getByText("Found in 1 lesson.")).toBeVisible();
   await page.setViewportSize(wide);
   await shoot(page, "search-wide");
+});
+
+test("the server never gets the search words, also after a reload", async ({ page }) => {
+  await learnALot();
+  await open(page, "/notes");
+  const sent: string[] = [];
+  page.on("request", (request) => { sent.push([request.url(), JSON.stringify(request.headers()), request.postData()].join(" ")); });
+  const search = page.getByRole("searchbox", { name: "Search your notes" });
+  await search.fill("heapq & 100%");
+  await search.fill("heapq");
+  await page.reload();
+  await expect(search).toHaveValue("heapq");
+  await expect(page.getByText("Found in 1 lesson.")).toBeVisible();
+  await page.locator("main").getByRole("link").first().click();
+  await expect(page).toHaveURL(/\/notes\/how-queues-work/);
+  await page.goBack();
+  await expect(search).toHaveValue("heapq");
+  await page.waitForLoadState("networkidle");
+  expect(sent.length).toBeGreaterThan(0);
+  expect(sent.filter((request) => request.includes("heapq"))).toEqual([]);
+  await search.fill("");
+  await expect(page).toHaveURL("/notes");
 });
 
 test("a lesson that left the vault or is broken still shows the learner's own part", async ({ page }) => {
@@ -311,8 +366,71 @@ test("a login that ran out keeps the words, and a log out leaves none", async ({
   await field(page).fill("y".repeat(50_001));
   await expect(page.getByText("Too long to save")).toBeVisible();
   await page.getByRole("button", { name: "Log out" }).click();
+  const ask = page.getByRole("dialog", { name: "Log out?" });
+  await expect(ask).toContainText("1 text you typed in is not saved.");
+  await ask.getByRole("button", { name: "Log out and delete it" }).click();
   await expect(page).toHaveURL("/login");
   await expect.poll(() => page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain("yyy");
+});
+
+test("log out asks once when own words and a question are not saved, and Stay keeps them", async ({ page }) => {
+  await start();
+  await page.setViewportSize(phone);
+  await open(page, "/lessons/marking-what-you-read");
+  await page.keyboard.press("p");
+  await page.keyboard.type("Half a question");
+  await page.keyboard.press("Escape");
+  await open(page, sheet);
+  await press(page, "Write a note");
+  await field(page).fill("z".repeat(50_001));
+  const logOut = page.getByRole("button", { name: "Log out", exact: true });
+  await logOut.click();
+  const ask = page.getByRole("dialog", { name: "Log out?" });
+  await expect(ask).toContainText("2 texts you typed in are not saved.");
+  await expect(ask.getByRole("button", { name: "Stay" })).toBeFocused();
+  await expect(ask.getByRole("link", { name: "See your notes" })).toHaveAttribute("href", "/notes/how-queues-work#own-notes");
+  await expectAxe(page);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForTimeout(500);
+  for (const [name, size] of Object.entries({ phone, wide })) {
+    await page.setViewportSize(size);
+    if (shots) await page.screenshot({ path: `${shots}/log-out-${name}.png` });
+  }
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeHidden();
+  await expect(logOut).toBeFocused();
+  await logOut.click();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await expect(ask).toBeHidden();
+  await logOut.click();
+  await ask.getByRole("link", { name: "See your words" }).click();
+  await expect(page).toHaveURL("/review");
+  await expect(ask).toBeHidden();
+  await expect(page.getByText("Half a question")).toBeVisible();
+  await logOut.click();
+  await ask.getByRole("button", { name: "Log out and delete them" }).click();
+  await expect(page).toHaveURL("/login");
+  await expect.poll(() => page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toMatch(/zzz|Half a question/);
+});
+
+test("notes that can still be saved are saved at log out, without a question", async ({ page }) => {
+  await start();
+  await open(page, sheet);
+  await press(page, "Write a note");
+  await field(page).fill("Typed a moment ago");
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL("/login");
+  expect(await savedNotes()).toEqual(["Typed a moment ago"]);
+});
+
+test("without JavaScript log out works", async ({ page, browser, context, baseURL }) => {
+  await open(page, "/");
+  const plain = await browser.newContext({ javaScriptEnabled: false, storageState: await context.storageState(), ...(baseURL && { baseURL }) });
+  const other = await plain.newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "Log out" }).click();
+  await expect(other).toHaveURL("/login");
+  await plain.close();
 });
 
 test("two tabs that were closed with different words lose neither", async ({ page, context }) => {

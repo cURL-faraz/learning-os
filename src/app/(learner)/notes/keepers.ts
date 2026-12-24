@@ -30,6 +30,9 @@ function draftOf(lessonId: string) {
 
 const retry = () => { for (const keeper of keepers.values()) if (!keeper.isClean()) void keeper.save(); };
 
+/** Tries once to save the notes of every lesson on this page. */
+export const saveAllNotes = () => Promise.all([...keepers.values()].map((keeper) => keeper.save()));
+
 export function keeperOf(lessonId: string, saved: OwnNotes): Keeper {
   const known = keepers.get(lessonId);
   if (known) return known;
