@@ -1,18 +1,20 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { toKeep, type Attempt, type AttemptList, type SavedAttempt } from "@/attempts";
 import type { Exercise } from "@/content";
 import { PrimaryButton, Tabs, type Tab } from "@/ui";
 import { AttemptsTab } from "./attempts-tab";
+import { callsOf } from "./calls";
 import type { EditorHandle } from "./code-editor";
 import { readDraft, readHints, saveDraft, saveHints, type Replaced } from "./draft";
 import { CodeLines } from "./code-lines";
 import { QuietButton } from "./quiet-button";
 import { nextFix, RunDetails, RunSummary } from "./run-results";
 import { createRunner, type Loading, type Run, type Runner } from "./runner";
+import { StepThrough } from "./step-through";
 
 /** Nothing else changes the opened hints while the panel shows. */
 const neverChanges = () => () => undefined;
@@ -79,6 +81,10 @@ export function ExercisePanel(props: Props) {
   /** The learner's code that a reset, an attempt or a changed starter replaced, until they write again. */
   const [replaced, setReplaced] = useState<Replaced | null>(null);
   const [isDraftSaved, setIsDraftSaved] = useState(true);
+  /** The code that the step-through is open with. */
+  const [steppedCode, setSteppedCode] = useState<{ code: string; whose: string } | null>(null);
+  const [calls] = useState(() => callsOf(exercise));
+  const getRunner = useCallback(() => runner.current, []);
   const [keysId, loadingId] = [useId(), useId()];
 
   useEffect(() => {
@@ -157,6 +163,11 @@ export function ExercisePanel(props: Props) {
     };
     setAttemptsHere((all) => [{ ...attempt, attemptedAt: new Date() }, ...all]);
     onAttempt?.(attempt);
+  }
+
+  function stepThrough(whose: string, code: string) {
+    // The sandbox runs one thing at a time.
+    if (phase === "idle") setSteppedCode({ whose, code });
   }
 
   async function getAttempts() {
@@ -265,7 +276,16 @@ export function ExercisePanel(props: Props) {
     },
     ...(theory === undefined ? [] : [{ id: "theory" as const, name: "Theory", content: theory }]),
     // It is not on the page before the learner opens it.
-    { id: "solution", name: "Solution", content: tab === "solution" && <CodeLines code={solution} /> },
+    {
+      id: "solution",
+      name: "Solution",
+      content: tab === "solution" && (
+        <div className="grid grid-cols-1 gap-4">
+          <CodeLines code={solution} />
+          <div><QuietButton isOff={phase !== "idle"} onClick={() => { stepThrough("the solution", solution); }}>Step through the solution</QuietButton></div>
+        </div>
+      ),
+    },
     {
       id: "attempts",
       name: "Attempts",
@@ -333,6 +353,9 @@ export function ExercisePanel(props: Props) {
                 Stop
               </QuietButton>
             )}
+            {phase !== "running" && (
+              <QuietButton isOff={phase !== "idle"} onClick={() => { stepThrough("your code", readCode()); }}>Step through</QuietButton>
+            )}
             <QuietButton onClick={resetOrBringBack} isPlain>
               {replaced === null ? "Reset to starter" : "Bring my code back"}
             </QuietButton>
@@ -386,6 +409,16 @@ export function ExercisePanel(props: Props) {
           {run && <RunDetails run={run} names={names} />}
         </div>
       </div>
+      {steppedCode && (
+        <StepThrough
+          {...steppedCode}
+          calls={calls}
+          getRunner={getRunner}
+          loading={loading}
+          timeLimitMs={timeLimitMs}
+          onClose={() => { setSteppedCode(null); }}
+        />
+      )}
     </section>
   );
 }

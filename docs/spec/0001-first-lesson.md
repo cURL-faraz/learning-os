@@ -102,11 +102,14 @@ tests:
       assert merge(["a","b","a","b"], ("a","b")) == ["ab","ab"]
 hints: ["…", "…"]
 solution: |
-  …
+  def merge(tokens, pair): …
+trace: merge(["a","b","c"], ("b","c"))   # optional: the call that shows best how the solution works
 ```
 ~~~
 
 The header may also hold Obsidian's `tags` and `aliases`; the app ignores them.
+
+**Step through** shows a call of an exercise line by line. The learner chooses among the calls in its tests. `trace` puts a better one first: short, and going through every branch that matters. It must call something that the solution defines; the content check reports it otherwise.
 
 Every step in a lesson has its own title. The learner's place is saved by title, so the checker reports one that is there twice.
 
