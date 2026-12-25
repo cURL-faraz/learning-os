@@ -221,8 +221,10 @@ learnerTest.describe("on a touch screen", () => {
     await expect(page.getByText("Scene 2 of 4")).toBeVisible();
 
     await scrollTo(page, "right");
+    const rightEdge = await left(page);
     await swipe(page, { x: 200 });
-    await expect.poll(() => left(page)).toBeGreaterThan(0);
+    // A quick finger gives it a push, which can take it all the way to the left.
+    await expect.poll(() => left(page)).toBeLessThan(rightEdge - 100);
     await expect(page.getByText("Scene 2 of 4")).toBeVisible();
     await scrollTo(page, "left");
     await swipe(page, { x: 200 });
