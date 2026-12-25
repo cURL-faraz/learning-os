@@ -6,11 +6,14 @@ import type { Lesson } from "@/content";
 import { planSession, type LessonSession, type NoSession, type ReviewPlan, type Session } from "@/planner";
 import { timeChoices, type TimeChoice } from "@/progress";
 import { countQuestions } from "@/questions";
+import { getOpenInterview, getTodaysQuiz } from "@/quiz";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
 import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
 import { Again } from "./again";
 import { getLearningState, getToReview, planToday, type LearningState, type NoRoadmap } from "./learning-state";
+import { InterviewRow } from "./interview/interview-row";
+import { QuizCard, QuizRow } from "./quiz/quiz-row";
 import { ChangeTime, TimeQuestion } from "./time-choice";
 import { whenIs } from "./time-zone";
 import { getToday } from "./today";
@@ -20,6 +23,8 @@ export const metadata: Metadata = { title: "Today" };
 export default async function TodayPage() {
   const { id } = await requireLearner();
   const [state, toReview, parked] = [await getLearningState(id), await getToReview(id), await countQuestions(id)];
+  const quiz = await getTodaysQuiz(id, await getToday());
+  const interview = await getOpenInterview(id);
   const done = state.kind === "ready" ? doneLessons(state) : [];
   const review = toReview ?? { items: [], nextDue: null, reviewedToday: [] };
   const minutes = state.kind === "ready" ? state.choices.minutes : null;
@@ -29,6 +34,8 @@ export default async function TodayPage() {
   // Asking for time only makes sense when an answer could change what is proposed.
   const isTimeAsked = isReviewNext && !minutes && plan.minutes > timeChoices[0];
   const isReviewNow = isReviewNext && !isTimeAsked;
+  /** After the review it is the one main thing. Before that, and beside a lesson, it is a quiet line. */
+  const isQuizNext = session?.kind === "nothing" && isAllDone(session) && !isReviewNext && quiz !== null;
   const exercises = review.items.filter(({ kind }) => kind === "exercise").length;
   const questions = review.items.filter(({ kind }) => kind === "question").length;
   const answeredToday = review.items.filter((item) => item.kind === "question" && item.isAnsweredToday).length;
@@ -37,7 +44,8 @@ export default async function TodayPage() {
       {state.kind !== "ready" && <Notice {...withoutRoadmap[state.kind]} action={vaultLink} />}
       {isReviewNow && <ReviewCard plan={plan} session={session} minutes={minutes} />}
       {isTimeAsked && <AskTime />}
-      {session && !isReviewNext && (
+      {isQuizNext && <QuizCard quiz={quiz} today={await getToday()} reason={session.reason} beside={session.hasDeep && <GoDeep />} />}
+      {session && !isReviewNext && !isQuizNext && (
         <ToDoNow
           session={session}
           minutes={minutes}
@@ -47,6 +55,8 @@ export default async function TodayPage() {
         />
       )}
       {/* What is the main thing above is not said again below. */}
+      {quiz && !isQuizNext && <QuizRow quiz={quiz} today={await getToday()} />}
+      {interview && <InterviewRow interview={interview} />}
       <Again toReview={toReviewText(exercises, isReviewNow ? answeredToday : questions, parked)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
     </>
   );
@@ -136,18 +146,23 @@ function ReviewCard({ plan, session, minutes }: { plan: ReviewPlan; session: NoS
           </p>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
             <PrimaryLink href="/review" size="large">Start</PrimaryLink>
-            {session.hasDeep && (
-              <form action={pickDepth}>
-                <input type="hidden" name="depth" value="deep" />
-                <PrimaryButton isQuiet>Go on with Deep</PrimaryButton>
-              </form>
-            )}
+            {session.hasDeep && <GoDeep />}
           </div>
         </div>
         <PathAhead slabs={Array.from({ length: Math.min(plan.questions, 6) }, () => "now" as const)} className="hidden max-h-60 w-56 md:block" />
       </section>
       {minutes && <ChangeTime choices={timeChoices} minutes={minutes} />}
     </>
+  );
+}
+
+/** Beside the main thing. */
+function GoDeep() {
+  return (
+    <form action={pickDepth}>
+      <input type="hidden" name="depth" value="deep" />
+      <PrimaryButton isQuiet>Go on with Deep</PrimaryButton>
+    </form>
   );
 }
 

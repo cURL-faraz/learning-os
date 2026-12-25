@@ -231,6 +231,25 @@ test("first what was not Got it, then what is most likely forgotten, then exerci
   expect(nextDue).toMatch(/^2026-0[4-9]/);
 });
 
+test("a question from a quiz follows the same rules as one of a lesson, and stands in the same order", async () => {
+  const about = lesson(["a"], [why("older")]);
+  const asked = (id: string, isToReview = false) => ({ lesson: about, question: { id, kind: "short" as const, prompt: "p", answer: "model", explanation: "e", nodes: [] }, isToReview });
+  await answered("older", "2026-03-01T12:00:00Z");
+  await answered("2026-03-10-1", "2026-03-10T12:00:00Z");
+  await answered("2026-03-10-2", "2026-03-10T12:00:00Z", "not-yet");
+  await answered("2026-03-10-3", "2026-03-10T12:00:00Z", "not-yet");
+  await answered("2026-03-10-3", "2026-03-25T12:00:00Z", "partly");
+  const review = await getReview(me, [about], utc("2026-03-25"), [asked("2026-03-10-1"), asked("2026-03-10-2", true), asked("2026-03-10-3", true), asked("2026-03-10-4")]);
+  expect(review.items.map((item) => item.kind === "question" && [item.question.id, item.why, item.isFromQuiz, item.isAnsweredToday])).toEqual([
+    ["2026-03-10-2", "not-got-it", true, false],
+    ["older", "due", false, false],
+    ["2026-03-10-1", "due", true, false],
+    ["2026-03-10-3", "not-got-it", true, true],
+  ]);
+  expect(review.reviewedToday).toEqual(["short"]);
+  expect((await getReview(me, [], utc("2026-03-11"), [asked("2026-03-10-1")])).nextDue).toBe("2026-03-12");
+});
+
 test("a due question whose lesson is gone or was edited breaks nothing", async () => {
   await answered("gone", "2026-03-01T12:00:00Z");
   await answered("one", "2026-03-01T12:00:00Z", "got-it", ["an option that is gone"]);

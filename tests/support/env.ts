@@ -15,6 +15,7 @@ export function stubEnv(overrides: Record<string, string | undefined> = {}): voi
     ASK_TELEGRAM_CHAT: "",
     NOTES_WRITE_TOKEN: "",
     EXCHANGE_REPOSITORY: "",
+    QUIZ_TIME_ZONE: "",
     VAULT_FOLDER: "fixtures/vault",
     ...overrides,
   };

@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { PrimaryButton, PrimaryLink } from "@/ui";
@@ -10,14 +9,16 @@ import { saveAnswer, type AnswerInput } from "../lessons/[id]/actions";
 import type { QuestionView } from "../lessons/[id]/lesson-view";
 import { openQuestion, QuestionCard, type QuestionState } from "../lessons/[id]/question-card";
 import { useDrafts } from "../parked/drafts";
+import { answerQuestionAgain, compareAnswerAgain } from "../quiz/actions";
+import { showFresh } from "../show-fresh";
 import { takeIn } from "./take-in";
 import { questionElementId } from "./topic";
 
 export interface ReviewLesson {
   id: string;
   title: string;
-  /** The first portion is 0. The others wait until the learner goes on. */
-  questions: (QuestionView & { portion: number })[];
+  /** The first portion is 0. The others wait until the learner goes on. One from a quiz has its answer there, and not in the lesson. */
+  questions: (QuestionView & { portion: number; isFromQuiz: boolean })[];
   /** The step is counted from 1. */
   exercises: { id: string; title: string; step: number; wasSkipped: boolean }[];
 }
@@ -41,17 +42,15 @@ export function ReviewList(props: {
 
   // On leaving: the screen that comes next may have been read before the last answer was saved, and the
   // browser keeps a copy of Today and of this one.
-  const router = useRouter();
   const saving = useRef<Promise<unknown>>(Promise.resolve());
-  useEffect(() => () => { void saving.current.then(() => { router.refresh(); }); }, [router]);
+  useEffect(() => () => { void saving.current.then(showFresh); }, []);
 
-  const save = async (answer: AnswerInput) => {
-    const sent = saveAnswer({ ...answer, isVisit: true });
+  const save = async (answer: AnswerInput, isFromQuiz: boolean) => {
+    const sent = isFromQuiz ? answerQuestionAgain(answer) : saveAnswer({ ...answer, isVisit: true }).then((saved) => saved?.feedback ?? null);
     saving.current = Promise.allSettled([saving.current, sent]);
-    const saved = await sent;
-    if (!saved) return null;
-    setResults((all) => ({ ...all, [answer.questionId]: saved.feedback.result }));
-    return saved.feedback;
+    const feedback = await sent;
+    if (feedback) setResults((all) => ({ ...all, [answer.questionId]: feedback.result }));
+    return feedback;
   };
 
   const asked = lessons.flatMap((lesson) => lesson.questions);
@@ -126,7 +125,8 @@ export function ReviewList(props: {
                       question={question}
                       state={questions[question.id] ?? openQuestion(question)}
                       onChange={(state) => { setQuestions((all) => ({ ...all, [question.id]: state })); }}
-                      onSave={save}
+                      onSave={(answer) => save(answer, question.isFromQuiz)}
+                      {...(question.isFromQuiz && { onCompare: () => compareAnswerAgain({ questionId: question.id }) })}
                       onLessonChanged={() => { setChanged(true); }}
                     />
                     {questions[question.id]?.feedback && (

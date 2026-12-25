@@ -114,9 +114,10 @@ Do this after the vault is connected. Without it the app works as before, and No
 |---|---|
 | `NOTES_WRITE_TOKEN` | The token from step 3 |
 | `EXCHANGE_REPOSITORY` | The exchange as `owner/name`. Leave it out to have only the notes |
+| `QUIZ_TIME_ZONE` | Optional. The time zone in which the dates of the quizzes are days, such as `Europe/Paris`. UTC without it |
 
 5. Redeploy, as in step 6 above.
-6. In the exchange repository: **Settings** > **Webhooks** > **Add webhook**, with the same address, content type and secret as for the vault. If you no longer have the secret, make a new one and put it in both webhooks and in `VAULT_WEBHOOK_SECRET`, then redeploy. Without this webhook answers still arrive, up to 15 minutes later and only while you use the app.
+6. In the exchange repository: **Settings** > **Webhooks** > **Add webhook**, with the same address, content type and secret as for the vault. If you no longer have the secret, make a new one and put it in both webhooks and in `VAULT_WEBHOOK_SECRET`, then redeploy. Without this webhook answers and quizzes still arrive, up to 15 minutes later and only while you use the app. Opening `/quiz` looks for a quiz at once.
 7. Open the app, wait a minute, and open Notes. At the bottom it says when your notes were last written.
 
 If the exchange or the vault protects its `main` branch, the app must be allowed to push to it.

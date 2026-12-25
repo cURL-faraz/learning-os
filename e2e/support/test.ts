@@ -112,6 +112,22 @@ export async function studiedForAYear() {
     select learner.id, current_date - ago, kind, 5 + (ago * 7) % 40 from learner, generate_series(0, 364) as ago, (values ('lesson'), ('review')) as kinds (kind) where ago % 5 > 0`);
 }
 
+/** Gives the learner a sample quiz for the day this many days ago, straight in the database. Its first question has the answer "In a line", its second "In a line" and "In a ring". */
+export async function addQuiz({ daysAgo = 0, title = "Standing in line", lessonId = "how-queues-work" } = {}): Promise<{ id: string; day: string }> {
+  const day = new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+  const shared = { nodes: ["queues"], explanation: "Hidden words: they stand one behind the other." };
+  const options = ["In a line", "In a heap", "In a ring"];
+  const questions = [
+    { ...shared, id: `${day}-1`, kind: "single", prompt: "How do people wait at a till?", options, answer: "In a line" },
+    { ...shared, id: `${day}-2`, kind: "multiple", prompt: "Which ways keep the order?", options, answer: ["In a line", "In a ring"] },
+    { ...shared, id: `${day}-3`, kind: "short", prompt: "Why does nobody push in?", answer: "Secret model: the order is agreed." },
+  ].map((question) => ({ lessonId, question }));
+  const [row] = await databaseQuery(
+    `insert into quiz (learner_id, origin, day, title, questions) select id, 'exchange', '${day}', '${title}', '${JSON.stringify(questions)}'::jsonb from learner returning id`,
+  );
+  return { id: (row as { id: string }).id, day };
+}
+
 /** Replaces the learner with a fresh one and creates their login session, straight in the database. */
 async function logIn(context: BrowserContext, baseURL: string) {
   const client = new Client({ connectionString: process.env["E2E_DATABASE_URL"] });

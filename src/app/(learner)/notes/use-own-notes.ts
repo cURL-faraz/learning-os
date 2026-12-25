@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { OwnNotes } from "@/notes";
 import { listen } from "../parked/drafts";
+import { showFresh } from "../show-fresh";
 import { readOwnNotes } from "./actions";
 import type { KeptNotes } from "./keeper";
 import { keeperOf, listenToUnsaved, unsavedLesson } from "./keepers";
@@ -19,7 +19,6 @@ export interface OwnNotesState extends KeptNotes {
 export function useOwnNotes(lessonId: string, saved: OwnNotes): OwnNotesState {
   const [keeper] = useState(() => keeperOf(lessonId, saved));
   const notes = useSyncExternalStore(keeper.listen, keeper.read, keeper.read);
-  const router = useRouter();
 
   useEffect(() => { keeper.takeOver(saved); }, [keeper, saved]);
   // Hears of a log out in another tab, and of drafts that other tabs change.
@@ -37,9 +36,9 @@ export function useOwnNotes(lessonId: string, saved: OwnNotes): OwnNotesState {
   // The next screen may have been read before the last words were saved.
   useEffect(
     () => () => {
-      if (!keeper.isClean() || keeper.read().hasSaved) void keeper.save().then(() => { router.refresh(); });
+      if (!keeper.isClean() || keeper.read().hasSaved) void keeper.save().then(showFresh);
     },
-    [keeper, router],
+    [keeper],
   );
 
   return { ...notes, write: keeper.write, save: keeper.save, settle: keeper.settle };

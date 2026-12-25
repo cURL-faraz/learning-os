@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { ParkedQuestion } from "@/questions";
 import { count } from "@/words";
+import { showFresh } from "../show-fresh";
 import { dropDraft, questionOf, useDrafts } from "./drafts";
 import { isAnswered, ParkedCard } from "./parked-card";
 
@@ -22,9 +22,8 @@ export function ParkedList(props: Props) {
   if (from !== props.questions) setShown({ questions: props.questions, from: props.questions });
 
   // The next screen may have been read before the last change was saved.
-  const router = useRouter();
   const saving = useRef<Promise<unknown>>(Promise.resolve());
-  useEffect(() => () => { void saving.current.then(() => { router.refresh(); }); }, [router]);
+  useEffect(() => () => { void saving.current.then(showFresh); }, []);
   const onSend = (sent: Promise<unknown>) => { saving.current = Promise.allSettled([saving.current, sent]); };
 
   const wasAnswered = new Set(from.filter(isAnswered).map(({ id }) => id));
