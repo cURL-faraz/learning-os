@@ -3,7 +3,7 @@ import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, syncRun, syncState } from "@/db";
 
-export type Kind = "notes" | "due" | "answers";
+export type Kind = "notes" | "due" | "answers" | "quizzes";
 type State = Omit<typeof syncState.$inferSelect, "files"> & { files: ReadonlyMap<string, string> | null };
 type Change = Partial<Pick<State, "files" | "checkedAt" | "writtenAt" | "failure" | "retryAt">>;
 

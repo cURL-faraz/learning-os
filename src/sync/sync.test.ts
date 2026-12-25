@@ -8,11 +8,12 @@ import type * as Env from "@/env";
 import { getDb, learner, loginAccount, questionAnswer, syncRun, syncState, vaultSnapshot } from "@/db";
 import { saveOwnNotes } from "@/notes";
 import { recordStep } from "@/progress";
+import { answerQuiz, getTodaysQuiz, openQuiz } from "@/quiz";
 import { answerInOwnWords, getAllQuestions, parkQuestion } from "@/questions";
 import type * as Questions from "@/questions";
 import { stubEnv } from "../../tests/support/env";
 import { FakeGitHubApi, FakeRepository, type Files } from "../../tests/support/fake-github-api";
-import { getSyncStatus, sync } from "./index";
+import { getSyncStatus, lookForQuiz, sync } from "./index";
 import { mayWrite } from "./paths";
 import { openRepository } from "./repository";
 
@@ -24,6 +25,23 @@ const secret = "s".repeat(32);
 const lessonId = "how-queues-work";
 const noteFile = `Notes/Auto/${lessonId}.md`;
 const atOnce = { quietMs: 0, longestMs: 0 };
+
+/** A sample quiz. `more` is put at its end. */
+const quizFile = (day: string, { title = "Queues", lesson = lessonId, more = "" } = {}) => `version: 1
+date: ${day}
+title: ${title}
+author: sample
+questions:
+${[1, 2, 3]
+  .map((number) => `  - id: ${day}-${number}
+    kind: short
+    lesson: ${lesson}
+    nodes: [queues]
+    prompt: What makes queue number ${number} fair?
+    answer: First come, first served.
+    explanation: The order of joining decides who leaves first.
+`)
+  .join("")}${more}`;
 
 let github: FakeGitHubApi;
 let vault: FakeRepository;
@@ -62,7 +80,7 @@ vi.mock("@/env", async (load) => {
 
 beforeEach(async () => {
   vault = new FakeRepository({ ...(await fixtureVault()), "Notes/Mine/own.md": "Mine", "README.md": "Hello" });
-  exchange = new FakeRepository({ "SCHEMA.md": "The format", "quizzes/2027-01-05.yaml": "a quiz" });
+  exchange = new FakeRepository({ "SCHEMA.md": "The format", "quizzes/2027-01-04.yaml": quizFile("2027-01-04") });
   github = new FakeGitHubApi({ "someone/vault": vault, "someone/exchange": exchange });
   await github.start();
   vi.stubGlobal("fetch", github.fetchFrom(realFetch));
@@ -561,6 +579,212 @@ describe("answers from the exchange", () => {
   });
 });
 
+describe("quizzes from the exchange", () => {
+  const day = "2027-01-05";
+  const file = `quizzes/${day}.yaml`;
+  const quizOf = async (on = day) => getTodaysQuiz(me, new Date(`${on}T12:00:00Z`));
+  const refused = async () => (await getSyncStatus(me)).exchange?.refused;
+  const downloads = () => github.requests.filter((request) => request.includes("exchange/git/blobs/"));
+
+  test("a good one is taken in once, and a corrected one again until it is opened", async () => {
+    exchange.push({ [file]: quizFile(day) });
+    await run();
+    expect(await quizOf()).toMatchObject({ day, title: "Queues" });
+    github.requests.length = 0;
+    await later();
+    await run();
+    expect(downloads()).toHaveLength(1); // due.json, to compare it.
+    exchange.push({ [file]: quizFile(day, { title: "Corrected" }) });
+    await later();
+    await run();
+    const quiz = await quizOf();
+    expect(quiz).toMatchObject({ title: "Corrected" });
+    await openQuiz(me, quiz?.id ?? "", new Date(`${day}T12:00:00Z`));
+    exchange.push({ [file]: quizFile(day, { title: "Too late" }) });
+    await later();
+    await run();
+    expect(await quizOf()).toMatchObject({ title: "Corrected" });
+    expect(await refused()).toEqual([]);
+  });
+
+  const hostile: [string, Files][] = [
+    ["an anchor", { [file]: quizFile(day, { more: "extra: &a secret-words" }) }],
+    ["an unknown field", { [file]: quizFile(day, { more: "secret-words: 1" }) }],
+    ["__proto__", { [file]: quizFile(day, { more: "__proto__: { date: secret-words }" }) }],
+    ["a field twice", { [file]: quizFile(day, { more: "title: secret-words" }) }],
+    ["HTML", { [file]: quizFile(day, { title: "<img src=secret-words>" }) }],
+    ["a link", { [file]: quizFile(day, { title: '"https://secret-words.test"' }) }],
+    ["hidden characters", { [file]: quizFile(day, { title: '"secret-words\\u202e"' }) }],
+    ["no text", { [file]: new Uint8Array([0xff, 0xfe, 0x00]) }],
+    ["deep nesting", { [file]: "[".repeat(20_000) }],
+    ["too much", { [file]: quizFile(day, { more: `# ${"secret-words ".repeat(6000)}` }) }],
+    ["another date than its name", { [file]: quizFile("2027-01-06") }],
+    ["no real date", { "quizzes/2027-02-31.yaml": quizFile("2027-02-31") }],
+    ["another name", { "quizzes/secret.yaml": quizFile(day) }],
+    ["another folder", { [`quizzes/x/${day}.yaml`]: quizFile(day) }],
+    ["a link to a file", { [file]: { linkTo: "../due.json" } }],
+  ];
+  test.each(hostile)("%s is left out and named without its words, and holds up nothing", async (_, files) => {
+    exchange.push({ ...files, "quizzes/2027-01-03.yaml": quizFile("2027-01-03") });
+    await start();
+    const ref = await park("Why?");
+    exchange.push({ [`questions/${day}-${ref}.yaml`]: answerFile(ref) });
+    await run();
+    expect(await quizOf()).toMatchObject({ day: "2027-01-04" });
+    expect(await quizOf("2027-01-03")).toMatchObject({ day: "2027-01-03" });
+    expect(await answers()).toEqual(["First come, first served."]);
+    expect(await refused()).toEqual([{ file: Object.keys(files)[0], reason: expect.stringMatching(/\w/) as string }]);
+    expect(JSON.stringify([await refused(), log.mock.calls])).not.toContain("secret-words");
+  });
+
+  test("one of 64 KB is not downloaded when it is larger", async () => {
+    exchange.push({ [file]: `${quizFile(day)}# ${"x".repeat(65_536)}` });
+    await run();
+    expect(await refused()).toEqual([{ file, reason: "It is larger than 64 KB" }]);
+  });
+
+  test("a lesson that the vault does not have yet is looked for again", async () => {
+    exchange.push({ [file]: quizFile(day, { lesson: "a-new-lesson" }) });
+    await run();
+    expect(await refused()).toEqual([{ file, reason: expect.stringContaining("a lesson that the vault does not have") as string }]);
+    expect(await quizOf()).toMatchObject({ day: "2027-01-04" });
+    vault.push({ "Lessons/a-new-lesson/lesson.md": String(vault.files[`Lessons/${lessonId}/lesson.md`]).replace(`id: ${lessonId}`, "id: a-new-lesson") });
+    await refreshContent();
+    await later();
+    await run();
+    expect(await quizOf()).toMatchObject({ day });
+    expect(await refused()).toEqual([]);
+  });
+
+  test("a lesson with a mistake in it is still a lesson of the vault", async () => {
+    vault.push({ [`Lessons/${lessonId}/lesson.md`]: "broken" });
+    await refreshContent();
+    exchange.push({ [file]: quizFile(day) });
+    await run();
+    expect(await quizOf()).toMatchObject({ day });
+  });
+
+  test("a file that GitHub does not give is named, and the others arrive", async () => {
+    exchange.push({ [file]: quizFile(day) });
+    let count = 0;
+    github.before = (request) => (request.includes("exchange/git/blobs/") && ++count === 1 ? { status: 503 } : undefined);
+    await run();
+    expect(await refused()).toEqual([{ file: "quizzes/2027-01-04.yaml", reason: "GitHub did not give it. The app tries again" }]);
+    expect(await quizOf()).toMatchObject({ day });
+  });
+
+  test("a limit that stops the answers stops the quizzes as well", async () => {
+    await start();
+    const ref = await park("Why?");
+    exchange.push({ [`questions/${day}-${ref}.yaml`]: answerFile(ref) });
+    github.before = (request) => (request.includes("exchange/git/blobs/") ? { status: 429 } : undefined);
+    await run();
+    expect(downloads()).toHaveLength(1);
+    github.before = () => undefined;
+    await later();
+    await run();
+    expect(await quizOf("2027-01-04")).not.toBeNull();
+  });
+
+  test("when the vault cannot be read, a quiz waits and is not refused", async () => {
+    await (await getDb()).delete(vaultSnapshot);
+    github.before = (request) => (request.includes("someone/vault") ? { status: 503 } : undefined);
+    await run();
+    expect(await getSyncStatus(me)).toMatchObject({ exchange: { failure: expect.any(String) as string, refused: [] } });
+    github.before = () => undefined;
+    await refreshContent();
+    await later();
+    await run();
+    expect(await quizOf("2027-01-04")).not.toBeNull();
+  });
+
+  test("an old run that lost its hold takes in nothing", async () => {
+    const db = await getDb();
+    let store: Promise<unknown> | undefined;
+    github.before = (request) => {
+      if (request.includes("exchange/git/blobs/")) store ??= db.update(syncRun).set({ holder: randomUUID(), heldUntil: new Date(Date.now() + 60_000) }).execute();
+      return undefined;
+    };
+    await run();
+    await store;
+    expect(store).toBeDefined();
+    expect(await quizOf("2027-01-04")).toBeNull();
+  });
+
+  test("the exchange is listed once for both folders", async () => {
+    await run();
+    expect(github.requests.filter((request) => /exchange\/git\/(ref|trees)/.test(request)).length).toBeLessThanOrEqual(4);
+  });
+
+  test("a question that was not got makes its nodes weak and is on its lesson's cheat sheet", async () => {
+    await start();
+    exchange.push({ [file]: quizFile(day) });
+    await run();
+    const quiz = await quizOf();
+    await answerQuiz(me, quiz?.id ?? "", { revision: 1, questionId: `${day}-1`, response: ["Magic <% x %>"], selfRating: "not-yet" }, new Date(`${day}T12:00:00Z`));
+    expect(due().weak).toEqual([]);
+    await run();
+    expect(due().weak).toEqual(["queues"]);
+    expect(vault.files[noteFile]).toContain("What makes queue number 1 fair?");
+    expect(vault.files[noteFile]).toContain("From a quiz");
+    expect(vault.files[noteFile]).not.toContain("<%");
+    expect(vault.files[noteFile]).not.toContain("queue number 2");
+  });
+});
+
+describe("looking for a quiz at once", () => {
+  const checked = async (moment: Date | null) => (await getDb()).update(syncState).set({ checkedAt: moment }).where(eq(syncState.kind, "quizzes"));
+  const looks = () => github.requests.filter((request) => request.includes("exchange/git/")).length;
+
+  test("looks when the last look was over a minute ago, and is done when the quiz is there", async () => {
+    await run();
+    exchange.push({ "quizzes/2027-01-05.yaml": quizFile("2027-01-05") });
+    await checked(new Date(Date.now() - 61_000));
+    await lookForQuiz(me);
+    expect(await getTodaysQuiz(me, new Date("2027-01-05T12:00:00Z"))).toMatchObject({ day: "2027-01-05" });
+    expect(background).toHaveLength(1);
+    await background[0]?.();
+  });
+
+  test("does not look again within the minute, nor right after a failure", async () => {
+    await run();
+    github.requests.length = 0;
+    await lookForQuiz(me);
+    expect(background).toEqual([]);
+    github.before = () => ({ status: 503 });
+    await checked(null);
+    await lookForQuiz(me);
+    await background.pop()?.();
+    github.requests.length = 0;
+    await lookForQuiz(me);
+    expect(background).toEqual([]);
+    expect(looks()).toBe(0);
+  });
+
+  test("waits for the run of another instance, but not for ever", async () => {
+    await run();
+    await checked(null);
+    await (await getDb()).update(syncRun).set({ holder: randomUUID(), heldUntil: new Date(Date.now() + 60_000) });
+    const begun = Date.now();
+    const look = lookForQuiz(me, 5_000);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await checked(new Date());
+    await look;
+    expect(Date.now() - begun).toBeLessThan(4_000);
+    await checked(null);
+    await lookForQuiz(me, 300);
+    expect(Date.now() - begun).toBeLessThan(5_000);
+  });
+
+  test("without an exchange there is nothing to look at", async () => {
+    settings({ EXCHANGE_REPOSITORY: "" });
+    await freshEnv();
+    await lookForQuiz(me);
+    expect(background).toEqual([]);
+    expect(github.requests).toEqual([]);
+  });
+});
+
 describe("the webhook", () => {
   const push = async (repository: string, paths: string[], { key = secret, ref = "refs/heads/main" } = {}) => {
     const { POST } = await import("../../tests/support/webhook");
@@ -592,6 +816,15 @@ describe("the webhook", () => {
     // Even when that work never ran, the next chance has it.
     await run();
     expect(await answers()).toEqual(["First come, first served."]);
+  });
+
+  test("a quiz that arrives is read again, although the exchange was read just now", async () => {
+    await run();
+    exchange.push({ "quizzes/2027-01-05.yaml": quizFile("2027-01-05") });
+    expect(await push("someone/exchange", ["quizzes/2027-01-05.yaml"])).toEqual({ status: 200, body: { accepted: true } });
+    expect(background).toHaveLength(1);
+    await run();
+    expect(await getTodaysQuiz(me, new Date("2027-01-05T12:00:00Z"))).toMatchObject({ day: "2027-01-05" });
   });
 
   test("a push to the vault reads it, and brings the notes up to date", async () => {

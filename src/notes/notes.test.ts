@@ -175,6 +175,7 @@ test.each(nasty)("%j anywhere in a sheet leaves the file whole", (words) => {
     marks: [{ id: "m", kind: "highlight", meaning: "confusing", stepTitle: "One", quote: words, before: "", after: "", place: null }],
     questions: [{ id: "q", ref: "qaaaa", lessonId: "queues", stepTitle: "One", quote: words, before: "", after: "", question: words, step: 0, range: null, ownAnswer: words, answer: { html: "", markdown: words, sources: [{ title: words, url: null }] } }],
     answers: new Map([["missed", { state: "answered", isToReview: true, answer: { result: "partly", response: [words] } }]]),
+    quizQuestions: [{ question: { id: "2027-01-05-1", kind: "single", prompt: words, options: [words, "b"], answer: words, explanation: words, nodes: [] }, progress: { state: "answered", isToReview: true, answer: { result: "not-yet", response: ["b"] } } }],
     code: [{ exerciseId: "take", code: words }],
     ownNotes: words,
   };
@@ -292,7 +293,7 @@ test("entries stand in the order of the lesson, however they were made, and alwa
   const marks = [at("late", 1, 5), at("second", 0, 20), at("first", 0, 3)].map((mark) => ({ ...mark, kind: "highlight" as const, meaning: "example" as const }));
   const asked = (id: string, from: number) => ({ id, ref: id, lessonId: "queues", stepTitle: "One", quote: "x", before: "", after: "", question: id, step: 0, range: { from, to: from + 1 }, ownAnswer: "a", answer: null });
   const twoCodes = structuredClone(lesson);
-  const sheet = makeCheatSheet({ lessonId: "queues", lesson: twoCodes, marks, questions: [asked("b", 9), asked("a", 2)], answers: new Map(), code: [{ exerciseId: "opened", code: "2" }, { exerciseId: "take", code: "1" }], ownNotes: "" });
+  const sheet = makeCheatSheet({ lessonId: "queues", lesson: twoCodes, marks, questions: [asked("b", 9), asked("a", 2)], answers: new Map(), quizQuestions: [], code: [{ exerciseId: "opened", code: "2" }, { exerciseId: "take", code: "1" }], ownNotes: "" });
   expect(sheet.highlights[0]?.entries.map(({ quote }) => quote)).toEqual(["first", "second", "late"]);
   expect(sheet.questions.map(({ question }) => question)).toEqual(["a", "b"]);
   expect(sheet.code.map(({ code }) => code)).toEqual(["1", "2"]);

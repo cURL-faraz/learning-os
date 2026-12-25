@@ -11,6 +11,8 @@ export interface SheetInput {
   questions: readonly ParkedQuestion[];
   /** By question id. */
   answers: ReadonlyMap<string, QuestionProgress>;
+  /** Asked about this lesson in quizzes. */
+  quizQuestions: readonly { question: Question; progress: QuestionProgress }[];
   code: readonly { exerciseId: string; code: string }[];
   ownNotes: string;
 }
@@ -25,6 +27,8 @@ export interface HighlightEntry extends Entry {
 }
 export type QuestionEntry = Entry & Pick<ParkedQuestion, "question" | "quote" | "ownAnswer" | "answer">;
 export interface ReviewEntry extends Entry {
+  /** Then it has no place in the lesson. */
+  isFromQuiz: boolean;
   prompt: string;
   result: "partly" | "not-yet";
   /** What the learner chose or wrote. */
@@ -68,7 +72,7 @@ function inOrder<T>(entries: readonly T[], placeOf: (entry: T) => { step: number
  * Puts the cheat sheet together. It shows an answer only of a question that was answered, and no
  * solution at all: only code that the learner wrote and that passed.
  */
-export function makeCheatSheet({ lessonId, lesson, marks, questions, answers, code, ownNotes }: SheetInput): CheatSheet {
+export function makeCheatSheet({ lessonId, lesson, marks, questions, answers, quizQuestions, code, ownNotes }: SheetInput): CheatSheet {
   const parts = (lesson?.steps ?? []).flatMap(({ core }, step) => core.map((part) => ({ part, step })));
   const exercises = new Map<string, { exercise: Exercise; step: number; from: number }>();
   const asked: { question: Question; step: number }[] = [];
@@ -94,11 +98,13 @@ export function makeCheatSheet({ lessonId, lesson, marks, questions, answers, co
     questions: inOrder(answered, ({ step, range }) => ({ step, from: range?.from ?? -1 }))
       .map(({ id, step, question, quote, ownAnswer, answer }) => ({ id: `question-${id}`, step, question, quote, ownAnswer, answer })),
     openQuestions: questions.length - answered.length,
-    toReview: asked.flatMap(({ question, step }): ReviewEntry[] => {
-      const given = answers.get(question.id)?.answer;
+    toReview: [
+      ...asked.map(({ question, step }) => ({ question, step, given: answers.get(question.id)?.answer })),
+      ...quizQuestions.map(({ question, progress }) => ({ question, step: null, given: progress.answer })),
+    ].flatMap(({ question, step, given }): ReviewEntry[] => {
       if (!given || given.result === "got-it") return [];
       const { id, prompt, answer, explanation } = question;
-      return [{ id: `answer-${id}`, step, prompt, result: given.result, response: given.response, answer: [answer].flat(), explanation }];
+      return [{ id: `answer-${id}`, step, isFromQuiz: step === null, prompt, result: given.result, response: given.response, answer: [answer].flat(), explanation }];
     }),
     code: inOrder(code, ({ exerciseId }) => exercises.get(exerciseId) ?? { step: null, from: 0 }).map(({ exerciseId, code }) => {
       const known = exercises.get(exerciseId);

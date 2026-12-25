@@ -1,12 +1,12 @@
 import { getEnv } from "@/env";
-import { taken } from "./answer-file";
+import { taken } from "./arrived-file";
 import { getState } from "./state";
 
 export interface SyncStatus {
   /** Null when notes are not written to a vault. */
   notes: { writtenAt: Date | null; isChecked: boolean; failure: string | null } | null;
   /** Null when no exchange is connected. */
-  exchange: { failure: string | null; /** Answers that were left out. The names come from outside. */ refused: { file: string; reason: string }[] } | null;
+  exchange: { failure: string | null; /** Answers and quizzes that were left out. The names come from outside. */ refused: { file: string; reason: string }[] } | null;
 }
 
 const longestName = 80;
@@ -21,13 +21,13 @@ export async function getSyncStatus(learnerId: string): Promise<SyncStatus> {
   const { sync, vault } = getEnv();
   const notes = sync && vault?.kind === "github" ? await getState(learnerId, "notes", vault.repository) : undefined;
   const exchange = sync?.exchange;
-  const [due, answers] = exchange ? await Promise.all([getState(learnerId, "due", exchange), getState(learnerId, "answers", exchange)]) : [];
+  const [due, answers, quizzes] = exchange ? await Promise.all((["due", "answers", "quizzes"] as const).map((kind) => getState(learnerId, kind, exchange))) : [];
   return {
     notes: notes === undefined ? null : { writtenAt: notes?.writtenAt ?? null, isChecked: Boolean(notes?.checkedAt), failure: notes?.failure ?? null },
     exchange: exchange
       ? {
-          failure: answers?.failure ?? due?.failure ?? null,
-          refused: [...(answers?.files ?? [])].flatMap(([path, stored]) => {
+          failure: answers?.failure ?? quizzes?.failure ?? due?.failure ?? null,
+          refused: [...(answers?.files ?? []), ...(quizzes?.files ?? [])].flatMap(([path, stored]) => {
             const reason = stored.slice(stored.indexOf(" ") + 1);
             return reason === taken ? [] : [{ file: shownName(path), reason }];
           }),

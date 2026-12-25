@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Lesson, Roadmap } from "@/content";
+import type { Lesson, Question, Roadmap } from "@/content";
 import type { ReviewItem } from "@/progress";
 import type { ParkedQuestion } from "@/questions";
 
@@ -9,6 +9,8 @@ export interface DueInput {
   lessons: ReadonlyMap<string, Lesson>;
   doneLessons: ReadonlySet<string>;
   review: readonly ReviewItem[];
+  /** Those from quizzes that are to review. */
+  quizQuestions: readonly Question[];
   questions: readonly ParkedQuestion[];
   /** Lessons with a mistake in them, which can't be read for now. They keep what was said of them. */
   broken: ReadonlySet<string>;
@@ -45,10 +47,10 @@ export function visibleText(text: string): string {
 const unique = (items: readonly string[]) => [...new Set(items)].sort();
 
 /** The one rule for "weak": the nodes of everything on the Review screen. An exercise counts for its lesson's nodes. */
-const weakNodes = (review: readonly ReviewItem[], nodesOf: (lesson: string) => string[]) =>
-  unique(review.flatMap((item) => (item.kind === "question" ? item.question.nodes : nodesOf(item.lesson.id))));
+const weakNodes = (review: readonly ReviewItem[], quizQuestions: readonly Question[], nodesOf: (lesson: string) => string[]) =>
+  unique([...review.flatMap((item) => (item.kind === "question" ? item.question.nodes : nodesOf(item.lesson.id))), ...quizQuestions.flatMap(({ nodes }) => nodes)]);
 
-export function makeDue({ roadmaps, lessons, doneLessons, review, questions, broken, hasBrokenRoadmap, previous }: DueInput): Due {
+export function makeDue({ roadmaps, lessons, doneLessons, review, quizQuestions, questions, broken, hasBrokenRoadmap, previous }: DueInput): Due {
   const nodes = roadmaps.flatMap(({ layers }) => layers.flatMap((layer) => layer.nodes));
   const nodesBefore = new Map(hasBrokenRoadmap ? previous?.taught.map((entry) => [entry.lesson, entry.nodes]) : []);
   const nodesOf = (lesson: string) => unique([...nodes.filter((node) => node.lesson === lesson).map(({ id }) => id), ...(nodesBefore.get(lesson) ?? [])]);
@@ -66,7 +68,7 @@ export function makeDue({ roadmaps, lessons, doneLessons, review, questions, bro
       const keyPoints = lesson?.keyPoints ?? (lesson ? [lesson.outcome] : []);
       return { lesson: id, title: visibleText(lesson?.title ?? id), nodes: nodesOf(id), keyPoints: keyPoints.map(visibleText) };
     }),
-    weak: unique([...weakNodes(review, nodesOf), ...(previous?.weak.filter((node) => keptNodes.has(node)) ?? [])]),
+    weak: unique([...weakNodes(review, quizQuestions, nodesOf), ...(previous?.weak.filter((node) => keptNodes.has(node)) ?? [])]),
     parked: open.map(({ ref, lessonId, question }) => ({ ref, lesson: lessonId, question: visibleText(question) })).sort((a, b) => (a.ref < b.ref ? -1 : 1)),
   };
 }
