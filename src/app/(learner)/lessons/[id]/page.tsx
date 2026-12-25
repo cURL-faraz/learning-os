@@ -8,6 +8,7 @@ import { getOwnNotes } from "@/notes";
 import { getLessonProgress } from "@/progress";
 import { getAnswerProvider, getQuestions } from "@/questions";
 import { PrimaryLink } from "@/ui";
+import { StudyTimer } from "../../study-time/study-timer";
 import { LessonPlayer } from "./lesson-player";
 import { readStanding, viewLesson } from "./lesson-view";
 import { readFirstStep, readSessionEnd } from "./session-end";
@@ -40,18 +41,21 @@ export default async function LessonPage({ params, searchParams }: {
   const visited = readFirstStep(step, lesson.steps.length);
   const [marks, questions, ownNotes] = await Promise.all([getMarks(learner.id, lesson), getQuestions(learner.id, lesson), getOwnNotes(learner.id, lesson.id)]);
   return (
-    <LessonPlayer
-      lesson={await viewLesson(lesson, progress.questions)}
-      initial={visited ?? progress.step}
-      marks={marks}
-      parkedQuestions={questions}
-      ownNotes={ownNotes}
-      askName={getAnswerProvider()?.name ?? null}
-      furthest={progress.furthestStep}
-      visitUntil={visited === null ? null : progress.savedStep}
-      sessionEnd={readSessionEnd(until, progress)}
-      standing={await readStanding(learner.id, progress)}
-    />
+    <>
+      <StudyTimer kind="lesson" />
+      <LessonPlayer
+        lesson={await viewLesson(lesson, progress.questions)}
+        initial={visited ?? progress.step}
+        marks={marks}
+        parkedQuestions={questions}
+        ownNotes={ownNotes}
+        askName={getAnswerProvider()?.name ?? null}
+        furthest={progress.furthestStep}
+        visitUntil={visited === null ? null : progress.savedStep}
+        sessionEnd={readSessionEnd(until, progress)}
+        standing={await readStanding(learner.id, progress)}
+      />
+    </>
   );
 }
 

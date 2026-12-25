@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { localDay, whenIs } from "./time-zone";
+import { localDay, shownDay, whenIs } from "./time-zone";
 
 test.each([
   ["Pacific/Auckland", "2026-03-02"],
@@ -18,4 +18,8 @@ test.each([
   ["2028-02-29", "on 29 February 2028"],
 ])("when %s is, on 29 December 2026", (day, words) => {
   expect(whenIs(day, "2026-12-29")).toBe(words);
+});
+
+test("a day in full", () => {
+  expect(shownDay("2026-03-01")).toBe("1 March 2026");
 });

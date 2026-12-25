@@ -139,7 +139,7 @@ test("an answer that was saved is never called lost, also when what comes after 
   const select = db.select.bind(db) as (fields?: object) => unknown;
   // Only the query for the schedule reads exactly these.
   vi.spyOn(db, "select").mockImplementation(((fields?: object) => {
-    if (Object.keys(fields ?? {}).join() === "questionId,result,answeredAt") throw new Error("The connection is gone.");
+    if (Object.keys(fields ?? {}).join() === "questionId,nodeIds,result,answeredAt") throw new Error("The connection is gone.");
     return select(fields);
   }) as typeof db.select);
   const saved = await saveAnswer({ lessonId, questionId: "queue-order", response: ["The one who came last"] });

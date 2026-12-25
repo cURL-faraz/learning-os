@@ -2,14 +2,16 @@ import Link from "next/link";
 import type { Interview } from "@/quiz";
 import { count } from "@/words";
 
-/** Where an open interview is, in words, and what the link to it says. */
+/** Where an open interview is: under its own heading, as a sentence without one, and what the link to it says. */
 export function describeOpen({ state, endsAt, questions }: Interview, now = new Date()) {
   const toCompare = questions.filter(({ given, answer }) => given && !answer).length;
-  if (state !== "running") return { text: `${count(toCompare, "answer")} to compare`, action: "Compare" };
-  return now < endsAt ? { text: "The time is running", action: "Go on" } : { text: "Time is up. You can finish the answer you were at", action: "Finish it" };
+  if (state !== "running") return { text: `${count(toCompare, "answer")} to compare`, sentence: `Your mock interview has ${toCompare === 1 ? "an answer" : "answers"} to compare`, action: "Compare" };
+  return now < endsAt
+    ? { text: "The time is running", sentence: "Your mock interview is running", action: "Go on" }
+    : { text: "Time is up. You can finish the answer you were at", sentence: "Time is up in your mock interview", action: "Finish it" };
 }
 
-/** One quiet line on Today while an interview is not finished. */
+/** One quiet line for an interview that is not finished. */
 export function InterviewRow({ interview }: { interview: Interview }) {
   const { text, action } = describeOpen(interview);
   return (

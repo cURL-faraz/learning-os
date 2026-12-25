@@ -6,25 +6,26 @@ import type { Lesson } from "@/content";
 import { planSession, type LessonSession, type NoSession, type ReviewPlan, type Session } from "@/planner";
 import { timeChoices, type TimeChoice } from "@/progress";
 import { countQuestions } from "@/questions";
-import { getOpenInterview, getTodaysQuiz } from "@/quiz";
+import { getBankOffer } from "@/quiz";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
 import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
 import { Again } from "./again";
-import { getLearningState, getToReview, planToday, type LearningState, type NoRoadmap } from "./learning-state";
-import { InterviewRow } from "./interview/interview-row";
-import { QuizCard, QuizRow } from "./quiz/quiz-row";
+import { getLearningState, getToReview, getWaiting, ifVaultCanBeRead, planToday, readLessons, type LearningState, type NoRoadmap } from "./learning-state";
+import { QuizCard } from "./quiz/quiz-card";
+import { WayIn } from "./quiz/way-in";
 import { ChangeTime, TimeQuestion } from "./time-choice";
 import { whenIs } from "./time-zone";
-import { getToday } from "./today";
+import { getLearnerDay, getToday } from "./today";
 
 export const metadata: Metadata = { title: "Today" };
 
 export default async function TodayPage() {
   const { id } = await requireLearner();
   const [state, toReview, parked] = [await getLearningState(id), await getToReview(id), await countQuestions(id)];
-  const quiz = await getTodaysQuiz(id, await getToday());
-  const interview = await getOpenInterview(id);
+  const waiting = await getWaiting(id);
+  const { quiz, interview } = waiting ?? { quiz: null, interview: null };
+  const offer = waiting && !quiz && !interview ? await ifVaultCanBeRead(async () => getBankOffer(id, readLessons, await getLearnerDay())) : null;
   const done = state.kind === "ready" ? doneLessons(state) : [];
   const review = toReview ?? { items: [], nextDue: null, reviewedToday: [] };
   const minutes = state.kind === "ready" ? state.choices.minutes : null;
@@ -50,13 +51,12 @@ export default async function TodayPage() {
           session={session}
           minutes={minutes}
           hasWaiting={questions > 0}
+          isInterviewOpen={interview !== null}
           canDoMore={planToday(review, null).questions > 0}
           comingBack={review.nextDue && `The next question comes back ${whenIs(review.nextDue, await getToday())}.`}
         />
       )}
-      {/* What is the main thing above is not said again below. */}
-      {quiz && !isQuizNext && <QuizRow quiz={quiz} today={await getToday()} />}
-      {interview && <InterviewRow interview={interview} />}
+      {waiting && <WayIn {...waiting} canMake={offer?.kind === "ready" ? offer.questions : null} isQuizAbove={isQuizNext} today={await getToday()} />}
       <Again toReview={toReviewText(exercises, isReviewNow ? answeredToday : questions, parked)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
     </>
   );
@@ -67,19 +67,21 @@ interface ToDoNowProps {
   minutes: TimeChoice | null;
   /** Questions are to review, but no longer today. */
   hasWaiting: boolean;
+  /** Then the day is not done, only its review. */
+  isInterviewOpen: boolean;
   /** With more time, some of them would be proposed today. */
   canDoMore: boolean;
   /** When the next question is due, in a sentence. */
   comingBack: string | null;
 }
 
-function ToDoNow({ session, minutes, hasWaiting, canDoMore, comingBack }: ToDoNowProps) {
+function ToDoNow({ session, minutes, hasWaiting, isInterviewOpen, canDoMore, comingBack }: ToDoNowProps) {
   // When there is nothing to start, asking for time would only lead to a dead end.
   if (session.kind === "nothing") {
     if (isAllDone(session) && hasWaiting) {
       return (
         <>
-          <Notice title="Done for today" text={`${session.reason} What is left to review can wait.`} action={nextStep(session)} />
+          <Notice title={isInterviewOpen ? "Enough review for today" : "Done for today"} text={`${session.reason} What is left to review can wait.`} action={nextStep(session)} />
           {minutes && canDoMore && <ChangeTime choices={timeChoices} minutes={minutes} />}
         </>
       );

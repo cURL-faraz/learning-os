@@ -1,6 +1,5 @@
-import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { addQuiz, databaseQuery, expect, learnerTest as test } from "./support/test";
+import { addQuiz, databaseQuery, expect, learnerTest as test, screenChecker } from "./support/test";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -174,13 +173,13 @@ test("left for a day, it ends by itself, and typed words can still be compared",
   await expect(page.getByText("Question 2 of 3")).toBeVisible();
   await page.goto("/");
   const row = page.getByRole("region", { name: "Mock interview" });
-  await expect(row).toContainText("The time is running");
+  await expect(row).toContainText("Your mock interview is running");
   await letPass("11 minutes");
   await page.reload();
-  await expect(row).toContainText("Time is up. You can finish the answer you were at");
+  await expect(row).toContainText("Time is up in your mock interview");
   await letPass("2 days");
   await page.reload();
-  await expect(row).toContainText("1 answer to compare");
+  await expect(row).toContainText("Your mock interview has an answer to compare");
   await row.getByRole("link", { name: "Compare" }).click();
   await expect(page.getByText("Answer 1 of 1")).toBeVisible();
 
@@ -258,20 +257,7 @@ test("when no quiz has arrived, the app makes one from the bank and says so, onc
 for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]] as const) {
   test(`every screen of the interview fits and passes axe on a ${name}, in both themes`, async ({ page }) => {
     test.slow();
-    await page.setViewportSize({ width, height });
-    const check = async (screen: string) => {
-      for (const colorScheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme });
-        await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(resolve); }));
-        await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth), screen).toBeLessThanOrEqual(width);
-        expect((await new AxeBuilder({ page }).analyze()).violations, `${screen} in ${colorScheme}`).toEqual([]);
-        const small = await page.locator("main").locator("a, button, label:has(input)").evaluateAll((all) =>
-          all.filter((one) => one.checkVisibility()).map((one) => one.getBoundingClientRect()).filter(({ width, height }) => width < 44 || height < 44).length);
-        expect(small, `${screen} has small targets`).toBe(0);
-        if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/${name}-${colorScheme}-${screen}.png`, fullPage: true });
-      }
-    };
+    const check = await screenChecker(page, name, width, height);
     await page.goto("/interview");
     await check("too-few");
     await databaseQuery(done);

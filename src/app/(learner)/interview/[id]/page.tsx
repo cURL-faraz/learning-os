@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireLearner } from "@/auth";
 import { getEarlierQuizzes, getInterview } from "@/quiz";
+import { StudyTimer } from "../../study-time/study-timer";
 import { InterviewPlayer } from "../interview-player";
 import { viewInterview } from "../interview-view";
 
@@ -14,5 +15,10 @@ export default async function OneInterviewPage({ params }: { params: Promise<{ i
   const id = z.uuid().safeParse((await params).id).data;
   const interview = id === undefined ? null : await getInterview(learner.id, id);
   if (!interview) redirect("/interview");
-  return <InterviewPlayer key={interview.id} interview={await viewInterview(interview)} hasEarlier={(await getEarlierQuizzes(learner.id)).length > 0} />;
+  return (
+    <>
+      <InterviewPlayer key={interview.id} interview={await viewInterview(interview)} hasEarlier={(await getEarlierQuizzes(learner.id)).length > 0} />
+      <StudyTimer kind="interview" />
+    </>
+  );
 }

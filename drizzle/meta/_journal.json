@@ -92,6 +92,13 @@
       "when": 1798183827508,
       "tag": "0012_bank_and_interview",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798185448935,
+      "tag": "0013_study_time",
+      "breakpoints": true
     }
   ]
 }

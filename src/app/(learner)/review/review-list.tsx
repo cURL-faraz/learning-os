@@ -12,6 +12,7 @@ import { useDrafts } from "../parked/drafts";
 import { answerQuestionAgain, compareAnswerAgain } from "../quiz/actions";
 import { showFresh } from "../show-fresh";
 import { takeIn } from "./take-in";
+import { questionElementId } from "./topic";
 
 export interface ReviewLesson {
   id: string;
@@ -118,7 +119,7 @@ export function ReviewList(props: {
                   </div>
                 ))}
                 {lesson.questions.map((question) => (
-                  <div key={question.id}>
+                  <div key={question.id} id={questionElementId(question.id)}>
                     <QuestionCard
                       lessonId={lesson.id}
                       question={question}
