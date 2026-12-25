@@ -6,9 +6,9 @@ import { schedulesOf, type Schedule } from "@/schedule";
 import { readWork } from "./lessons";
 
 /** One question or exercise to come back to. Without the earlier answer: it is answered from memory. */
-export type ReviewItem = { lesson: Lesson; /** Counted from 0. */ step: number } & (
-  | { kind: "question"; question: Question; /** `due` was Got it the last time, so nothing about it is weak. */ why: "not-got-it" | "due"; isAnsweredToday: boolean }
-  | { kind: "exercise"; exercise: Exercise; wasSkipped: boolean }
+export type ReviewItem = { lesson: Lesson } & (
+  | { kind: "question"; question: Question; /** The lesson does not hold it itself. */ isFromQuiz: boolean; /** `due` was Got it the last time, so nothing about it is weak. */ why: "not-got-it" | "due"; isAnsweredToday: boolean }
+  | { kind: "exercise"; exercise: Exercise; /** Counted from 0. */ step: number; wasSkipped: boolean }
 );
 
 export interface Review {
@@ -20,35 +20,40 @@ export interface Review {
   reviewedToday: Question["kind"][];
 }
 
-/** Everything to review in these lessons (ADR 9 and 12). Worked out from what the learner did, and stored nowhere. */
-export async function getReview(learnerId: string, lessons: readonly Lesson[], day: LearnerDay): Promise<Review> {
+/** A question that no lesson holds itself, such as one from a quiz, with the lesson it is about. */
+export interface AskedElsewhere {
+  lesson: Lesson;
+  question: Question;
+  /** From its latest answer. */
+  isToReview: boolean;
+}
+
+/** Everything to review in these lessons and quizzes (ADR 9 and 12). Worked out from what the learner did, and stored nowhere. */
+export async function getReview(learnerId: string, lessons: readonly Lesson[], day: LearnerDay, fromQuizzes: readonly AskedElsewhere[] = []): Promise<Review> {
   const work = await readWork(await getDb(), learnerId, [...lessons]);
   const schedules = await getSchedules(learnerId, day);
+  const parts = lessons.flatMap((lesson) => lesson.steps.flatMap(({ core }, step) => core.map((part) => ({ lesson, step, part }))));
+  const asked = [
+    ...parts.flatMap(({ lesson, part }) =>
+      part.kind === "question" ? { lesson, question: part.question, isFromQuiz: false, isMissed: work.questions.get(part.question.id)?.isToReview ?? false } : []),
+    ...fromQuizzes.map(({ isToReview, ...one }) => ({ ...one, isFromQuiz: true, isMissed: isToReview })),
+  ];
   const questions: { item: ReviewItem; rank: number }[] = [];
-  const exercises: ReviewItem[] = [];
   const reviewedToday: Question["kind"][] = [];
   let nextDue: string | null = null;
-  for (const lesson of lessons) {
-    for (const [step, { core }] of lesson.steps.entries()) {
-      for (const part of core) {
-        if (part.kind === "question") {
-          const { question } = part;
-          const { isDue = false, recall = 0, dueDay, lastDay, isReviewedToday } = schedules.get(question.id) ?? {};
-          const isMissed = work.questions.get(question.id)?.isToReview ?? false;
-          const isAnsweredToday = lastDay === day.today;
-          if (isReviewedToday) reviewedToday.push(question.kind);
-          // What was missed comes before anything that is only due, but not again on the same day.
-          const rank = isAnsweredToday ? 2 : isMissed ? recall - 1 : recall;
-          if (isMissed || isDue) questions.push({ item: { kind: "question", lesson, step, question, why: isMissed ? "not-got-it" : "due", isAnsweredToday }, rank });
-          else if (dueDay && (!nextDue || dueDay < nextDue)) nextDue = dueDay;
-        } else if (part.kind === "exercise") {
-          const { exercise } = part;
-          const progress = work.exercises.get(exercise.id);
-          if (progress?.isToReview) exercises.push({ kind: "exercise", lesson, step, exercise, wasSkipped: progress.state === "skipped" });
-        }
-      }
-    }
+  for (const { isMissed, ...one } of asked) {
+    const { isDue = false, recall = 0, dueDay, lastDay, isReviewedToday } = schedules.get(one.question.id) ?? {};
+    const isAnsweredToday = lastDay === day.today;
+    if (isReviewedToday) reviewedToday.push(one.question.kind);
+    // What was missed comes before anything that is only due, but not again on the same day.
+    const rank = isAnsweredToday ? 2 : isMissed ? recall - 1 : recall;
+    if (isMissed || isDue) questions.push({ item: { kind: "question", ...one, why: isMissed ? "not-got-it" : "due", isAnsweredToday }, rank });
+    else if (dueDay && (!nextDue || dueDay < nextDue)) nextDue = dueDay;
   }
+  const exercises = parts.flatMap(({ lesson, step, part }): ReviewItem[] => {
+    const progress = part.kind === "exercise" ? work.exercises.get(part.exercise.id) : undefined;
+    return part.kind === "exercise" && progress?.isToReview ? [{ kind: "exercise", lesson, step, exercise: part.exercise, wasSkipped: progress.state === "skipped" }] : [];
+  });
   return { items: [...questions.sort((a, b) => a.rank - b.rank).map(({ item }) => item), ...exercises], nextDue, reviewedToday };
 }
 

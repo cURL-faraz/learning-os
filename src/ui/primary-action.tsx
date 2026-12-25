@@ -37,9 +37,9 @@ export function PrimaryButton({ ref, children, onClick, isQuiet = false, isOff =
 }
 
 /** `large` is for a screen whose whole point is this one link. */
-export function PrimaryLink({ href, children, size }: { href: string; children: ReactNode; size?: "large" }) {
+export function PrimaryLink({ href, children, size, prefetch }: { href: string; children: ReactNode; size?: "large"; prefetch?: false }) {
   return (
-    <Link href={href} className={`${look} ${size === "large" ? "min-h-16 min-w-48 text-xl" : normal}`}>
+    <Link href={href} {...(prefetch === false && { prefetch })} className={`${look} ${size === "large" ? "min-h-16 min-w-48 text-xl" : normal}`}>
       {children}
     </Link>
   );

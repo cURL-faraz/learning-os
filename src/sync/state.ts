@@ -3,7 +3,7 @@ import { and, eq, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, syncRun, syncState } from "@/db";
 
-export type Kind = "notes" | "due" | "answers";
+export type Kind = "notes" | "due" | "answers" | "quizzes";
 type State = Omit<typeof syncState.$inferSelect, "files"> & { files: ReadonlyMap<string, string> | null };
 type Change = Partial<Pick<State, "files" | "checkedAt" | "writtenAt" | "failure" | "retryAt">>;
 
@@ -45,9 +45,17 @@ const HELD_MS = 120_000;
 const heldUntil = () => sql`now() + ${`${HELD_MS} milliseconds`}::interval`;
 const heldBy = (learnerId: string, holder: string) => and(eq(syncRun.learnerId, learnerId), eq(syncRun.holder, holder));
 
-export async function askForRun(learnerId: string): Promise<void> {
+/** Urgent when someone waits for it. Asking once more without hurry does not take that back. */
+export async function askForRun(learnerId: string, isUrgent = false): Promise<void> {
   const db = await getDb();
-  await db.insert(syncRun).values({ learnerId, askedAt: sql`now()` }).onConflictDoUpdate({ target: syncRun.learnerId, set: { askedAt: sql`now()` } });
+  const asked = { askedAt: sql`now()`, ...(isUrgent && { isUrgent }) };
+  await db.insert(syncRun).values({ learnerId, ...asked }).onConflictDoUpdate({ target: syncRun.learnerId, set: asked });
+}
+
+/** Right before a run that does all that was asked until then. */
+export async function noteBegun(learnerId: string, holder: string, askedAt: string): Promise<void> {
+  const db = await getDb();
+  await db.update(syncRun).set({ isUrgent: false }).where(and(heldBy(learnerId, holder), lte(syncRun.askedAt, sql`${askedAt}::timestamptz`)));
 }
 
 /** Null when another instance is at it. */
@@ -59,16 +67,16 @@ export async function becomeHolder(learnerId: string): Promise<string | null> {
   return taken.length ? holder : null;
 }
 
-/** Stays the holder, and says how long ago something was asked. Null when another instance took over. */
-export async function stayHolder(learnerId: string, holder: string): Promise<{ askedAt: string; quietMs: number } | null> {
+/** Stays the holder, and says how long ago something was asked and whether someone waits. Null when another instance took over. */
+export async function stayHolder(learnerId: string, holder: string): Promise<{ askedAt: string; quietMs: number; isUrgent: boolean } | null> {
   const db = await getDb();
   const [row] = await db
     .update(syncRun)
     .set({ heldUntil: heldUntil() })
     .where(heldBy(learnerId, holder))
     // As text: a Date would lose the microseconds, and with them which of two moments came first.
-    .returning({ askedAt: sql<string>`${syncRun.askedAt}::text`, quietMs: sql<string>`extract(epoch from now() - ${syncRun.askedAt}) * 1000` });
-  return row ? { askedAt: row.askedAt, quietMs: Number(row.quietMs) } : null;
+    .returning({ askedAt: sql<string>`${syncRun.askedAt}::text`, quietMs: sql<string>`extract(epoch from now() - ${syncRun.askedAt}) * 1000`, isUrgent: syncRun.isUrgent });
+  return row ? { ...row, quietMs: Number(row.quietMs) } : null;
 }
 
 /** False when something was asked after `askedAt`: then there is more to do. */

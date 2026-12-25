@@ -1,0 +1,1 @@
+ALTER TABLE "sync_run" ADD COLUMN "is_urgent" boolean DEFAULT false NOT NULL;

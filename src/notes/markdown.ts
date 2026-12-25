@@ -49,12 +49,12 @@ export function cheatSheetMarkdown(sheet: CheatSheet, appUrl: string): string {
     ]),
     ...part(
       "Answers to review",
-      toReview.flatMap(({ prompt, result, response, answer, explanation, step }) => [
+      toReview.flatMap(({ prompt, result, response, answer, explanation, step, isFromQuiz }) => [
         `### ${oneLine(prompt)}`,
         `**Your answer: ${resultNames[result]}**\n\n${bullets(response)}`,
         `**The answer**\n\n${bullets(answer)}`,
         lines(explanation),
-        place(step),
+        isFromQuiz ? "From a quiz" : place(step),
       ]),
     ),
     ...part("Your code", code.flatMap(({ title, code, step }) => [`### ${oneLine(title)}`, codeBlock(code, "python"), place(step)])),

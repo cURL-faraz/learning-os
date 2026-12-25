@@ -156,3 +156,54 @@ test("what was missed comes before what is only due", async () => {
   await answer("q11", "not-yet", new Date(Date.now() - DAY));
   expect((await show("review")).match(/Prompt \d+/g)?.[0]).toBe("Prompt 11");
 });
+
+const daysAgo = (days: number) => new Date(Date.now() - days * DAY);
+/** A quiz with these results so far, of so many single questions about lesson a. */
+async function addQuiz(questions: number, results: ("got-it" | "not-yet")[] = [], ago = 0) {
+  const { getDb, questionAnswer, quiz } = await import("@/db");
+  const day = daysAgo(ago).toISOString().slice(0, 10);
+  const asked = Array.from({ length: questions }, (_, index) => ({ lessonId: "a", question: { id: `${day}-${index + 1}`, kind: "single", prompt: `Quiz prompt ${index}.`, options: ["this", "that"], answer: "this", explanation: "E", nodes: [] } }));
+  const db = await getDb();
+  const at = daysAgo(ago);
+  const [row] = await db.insert(quiz).values({ learnerId: "me", origin: "exchange", day, title: "A quiz", questions: asked, openedAt: results.length ? at : null, finishedAt: results.length === questions ? at : null }).returning();
+  const answer = (index: number, result: "got-it" | "not-yet", answeredAt: Date, quizId: string | null = null) =>
+    db.insert(questionAnswer).values({ learnerId: "me", quizId, lessonId: "a", questionId: `${day}-${index + 1}`, nodeIds: [], response: [result === "got-it" ? "this" : "that"], result, answeredAt });
+  for (const [index, result] of results.entries()) await answer(index, result, at, row?.id);
+  return { answer };
+}
+
+test("questions from a quiz are in the same portion, order and count as those of lessons", async () => {
+  await start(6, 5);
+  const { answer } = await addQuiz(8, ["got-it", "got-it", "got-it", "got-it", "got-it", "got-it", "got-it", "not-yet"], 9);
+  expect(await show("today")).toContain("10 questions, about 10 minutes");
+  const review = await show("review");
+  expect(review).toContain("10 questions for now.");
+  expect(review.match(/Quiz prompt \d|Prompt \d+/g)?.[0]).toBe("Quiz prompt 7");
+  // Answered again, they are a part of today's portion.
+  for (let index = 0; index < 8; index++) await answer(index, "got-it", new Date());
+  expect(await show("today")).toContain("Time to review 2 questions, about 2 minutes");
+  await start(6, 5, { hasNext: true, minutes: 25 });
+  await addQuiz(8, Array.from({ length: 8 }, () => "got-it" as const), 9);
+  expect(await show("today")).toMatch(/To review More than 10 questions Go to Review/);
+});
+
+test("with all lessons done there is one main thing: the review, then the quiz that waits, then nothing", async () => {
+  const { answer } = await start(1, 5);
+  await addQuiz(3);
+  let today = await show("today");
+  expect(today).toContain("Time to review 1 question");
+  expect(today).toMatch(/Quiz 3 questions Take the quiz/);
+  expect(today).not.toContain("A quiz is waiting");
+  await answer("q0", "not-yet", new Date());
+  today = await show("today");
+  expect(today).toMatch(/A quiz is waiting 3 questions .* Take the quiz/);
+  expect(today.match(/Take the quiz/g)).toHaveLength(1);
+  expect(today).not.toMatch(/Done for today|Time to review/);
+  // Beside a lesson it stays quiet.
+  await start(1, 5, { hasNext: true, minutes: 25 });
+  await addQuiz(3);
+  today = await show("today");
+  expect(today).toContain("Lesson b");
+  expect(today).toMatch(/Quiz 3 questions Take the quiz/);
+  expect(today).not.toContain("A quiz is waiting");
+});

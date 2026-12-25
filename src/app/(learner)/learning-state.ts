@@ -1,6 +1,7 @@
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
 import { planReview, type PlannerInput, type ReviewPlan } from "@/planner";
 import { getChoices, getProgress, getReview, type Choices, type LessonRecord, type Review } from "@/progress";
+import { getQuizQuestions } from "@/quiz";
 import { getLearnerDay, getToday } from "./today";
 
 export interface LearningState {
@@ -44,11 +45,18 @@ export async function getLearningState(learnerId: string): Promise<LearningState
   return { kind: "ready", choices, lessons, progress, input };
 }
 
-/** Everything to review, in every lesson the learner started. Null when the vault cannot be read. */
+/** Everything to review, in every lesson the learner started and every quiz, as far as its lesson can be opened. Null when the vault cannot be read. */
 export async function getToReview(learnerId: string): Promise<Review | null> {
   const started = await getProgress(learnerId, []);
+  const asked = await getQuizQuestions(learnerId);
   try {
-    return await getReview(learnerId, [...(await readLessons(started.keys())).values()], await getLearnerDay());
+    const lessons = await readLessons(started.keys());
+    const about = await readLessons(asked.map(({ lessonId }) => lessonId));
+    const fromQuizzes = asked.flatMap(({ lessonId, question, progress: { isToReview } }) => {
+      const lesson = about.get(lessonId);
+      return lesson ? [{ lesson, question, isToReview }] : [];
+    });
+    return await getReview(learnerId, [...lessons.values()], await getLearnerDay(), fromQuizzes);
   } catch (error) {
     if (error instanceof ContentSourceError) return null;
     throw error;

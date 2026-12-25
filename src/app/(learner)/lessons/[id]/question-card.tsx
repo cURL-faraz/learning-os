@@ -21,8 +21,15 @@ interface Props {
   question: QuestionView;
   state: QuestionState;
   onChange: (state: QuestionState) => void;
-  /** Saves the answer and gives the feedback on it, or null when the lesson was edited. */
-  onSave: (answer: AnswerInput) => Promise<Feedback | null>;
+  /**
+   * Saves the answer and gives the feedback on it, or null when the lesson was edited. With a `response` when
+   * another answer was there first, and the feedback is on that one.
+   */
+  onSave: (answer: AnswerInput) => Promise<(Feedback & { response?: string[] }) | null>;
+  /** Gives the model answer of a short question, or null like `onSave`. Without it, the question is one of the lesson. */
+  onCompare?: () => Promise<string | null>;
+  /** A quiz asks only once. */
+  canAnswerAgain?: boolean;
   /** The lesson was edited, and this question can no longer be answered as it is here. */
   onLessonChanged: () => void;
 }
@@ -31,28 +38,30 @@ export const ratings = resultNames;
 const button =
   "border-edge hover:border-focus aria-disabled:border-line aria-disabled:text-muted min-h-12 cursor-pointer rounded-lg border px-5 font-medium transition-colors aria-disabled:cursor-default";
 
-export function QuestionCard({ lessonId, question, state, onChange, onSave, onLessonChanged }: Props) {
+export function QuestionCard({ lessonId, question, state, onChange, onSave, onCompare, onLessonChanged, canAnswerAgain = true }: Props) {
   const { id: questionId, kind, prompt, options } = question;
   const { response, modelAnswer, feedback } = state;
   const [isWaiting, setWaiting] = useState(false);
-  const [failure, setFailure] = useState("");
+  const [failure, setFailure] = useState<{ text: string; tryAgain: () => void } | null>(null);
   const below = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLElement>(null);
   const promptId = useId();
   const canAnswer = !isWaiting && response.some((text) => text.trim());
 
   /** Asks the server, then shows what it gave. The pressed button goes away, so the focus moves on. */
-  async function ask<T>(request: () => Promise<T | null>, next: (answer: T) => QuestionState, ifItFails: string) {
+  async function ask<T>(request: () => Promise<T | null>, next: (answer: T) => QuestionState, ifItFails: NonNullable<typeof failure>) {
     if (!canAnswer) return;
     setWaiting(true);
-    setFailure("");
     try {
       const answer = await request();
       if (answer === null) {
         onLessonChanged();
         return;
       }
-      flushSync(() => { onChange(next(answer)); });
+      flushSync(() => {
+        setFailure(null);
+        onChange(next(answer));
+      });
       below.current?.focus();
     } catch {
       setFailure(ifItFails);
@@ -62,13 +71,17 @@ export function QuestionCard({ lessonId, question, state, onChange, onSave, onLe
   }
   function save(selfRating?: Feedback["result"]) {
     const answer = { lessonId, questionId, response, ...(selfRating && { selfRating }) };
-    void ask(() => onSave(answer), (given) => ({ response, feedback: given }), "Your answer could not be saved.");
+    void ask(
+      () => onSave(answer),
+      ({ response: first, ...given }) => ({ response: first ?? response, feedback: given }),
+      { text: "Your answer could not be saved.", tryAgain: () => { save(selfRating); } },
+    );
   }
   function compare() {
     void ask(
-      () => showModelAnswer({ lessonId, questionId }),
+      () => (onCompare ? onCompare() : showModelAnswer({ lessonId, questionId })),
       (answer) => ({ response, modelAnswer: answer }),
-      "The model answer could not be loaded.",
+      { text: "The model answer could not be loaded.", tryAgain: compare },
     );
   }
   function startAgain() {
@@ -92,7 +105,10 @@ export function QuestionCard({ lessonId, question, state, onChange, onSave, onLe
             maxLength={5000}
             readOnly={isWaiting}
             value={response[0] ?? ""}
-            onChange={(event) => { onChange({ response: [event.target.value] }); }}
+            onChange={(event) => {
+              setFailure(null);
+              onChange({ response: [event.target.value] });
+            }}
             className="bg-surface border-edge mt-4 block w-full rounded-lg border px-4 py-3"
           />
         )
@@ -101,7 +117,9 @@ export function QuestionCard({ lessonId, question, state, onChange, onSave, onLe
           {...{ promptId, kind, options, response, feedback }}
           name={questionId}
           onPick={(picked) => {
-            if (!isWaiting) onChange({ response: picked });
+            if (isWaiting) return;
+            setFailure(null);
+            onChange({ response: picked });
           }}
         />
       )}
@@ -116,7 +134,7 @@ export function QuestionCard({ lessonId, question, state, onChange, onSave, onLe
           }}
           className={`${button} mt-4`}
         >
-          {kind === "short" ? "Compare" : "Check"}
+          {failure ? "Try again" : kind === "short" ? "Compare" : "Check"}
         </button>
       )}
 
@@ -143,17 +161,22 @@ export function QuestionCard({ lessonId, question, state, onChange, onSave, onLe
                 : feedback.result === "got-it" ? "That’s right" : "Not quite"}
             </p>
             <p dir="auto" className="mt-1 whitespace-pre-wrap">{feedback.explanation}</p>
-            <button
-              type="button"
-              onClick={startAgain}
-              className="text-muted hover:text-ink min-h-11 cursor-pointer underline underline-offset-4"
-            >
-              Answer again
-            </button>
+            {canAnswerAgain && (
+              <button
+                type="button"
+                onClick={startAgain}
+                className="text-muted hover:text-ink min-h-11 cursor-pointer underline underline-offset-4"
+              >
+                Answer again
+              </button>
+            )}
           </>
         )}
       </div>
-      <p role="status">{failure && <span className="mt-3 block">{failure} Try once more.</span>}</p>
+      <p role="status">{failure && !isWaiting && <span className="mt-4 block">{failure.text}</span>}</p>
+      {failure && modelAnswer !== undefined && (
+        <button type="button" aria-disabled={isWaiting} onClick={failure.tryAgain} className={`${button} mt-3`}>Try again</button>
+      )}
     </section>
   );
 }

@@ -60,6 +60,11 @@ export class FakeRepository {
     return sha;
   }
 
+  /** Someone else takes files away. */
+  remove(...paths: string[]): string {
+    const tree = new Map([...this.tree].filter(([path]) => !paths.includes(path)));
+    return (this.head = this.addCommit({ tree: this.addTree(tree), parents: [this.head], message: "Someone else" }));
+  }
   /** What someone else pushes: files on top of the latest ones. */
   push(files: Files): string {
     const tree = new Map(this.tree);
