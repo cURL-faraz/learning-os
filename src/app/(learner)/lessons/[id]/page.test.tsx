@@ -1,7 +1,6 @@
-import { createHmac } from "node:crypto";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
-import { LEARNER_GITHUB_ID, stubEnv } from "../../../../../tests/support/env";
+import { logIn } from "../../../../../tests/support/log-in";
 import { browserCookies } from "../../../../../tests/support/next-headers";
 import { FakeGitHub, writeVault } from "../../../../../tests/support/vault";
 
@@ -16,22 +15,6 @@ const nothing = { state: "left", result: null, isToReview: false };
 beforeEach(() => {
   delete (globalThis as { learningOsVault?: unknown }).learningOsVault;
 });
-
-/** Loads the app afresh, with a learner who is logged in. */
-async function logIn(env: Record<string, string>) {
-  vi.resetModules();
-  stubEnv({ BETTER_AUTH_SECRET: secret, ...env });
-  const { getDb, learner, loginAccount, loginSession, vaultSnapshot } = await import("@/db");
-  const db = await getDb();
-  await db.delete(learner);
-  await db.delete(vaultSnapshot);
-  const token = "token";
-  await db.insert(learner).values({ id: "me", name: "Learner", email: "learner@example.test" });
-  await db.insert(loginAccount).values({ id: "a", providerId: "github", accountId: LEARNER_GITHUB_ID, userId: "me" });
-  await db.insert(loginSession).values({ id: "s", token, userId: "me", expiresAt: new Date(Date.now() + 3_600_000) });
-  const signature = createHmac("sha256", secret).update(token).digest("base64");
-  browserCookies.set("learning-os.session_token", `${token}.${signature}`);
-}
 
 async function show(): Promise<string> {
   const { default: LessonPage } = await import("./page");
@@ -134,6 +117,36 @@ test("the last answer makes the lesson done, once the exercise passed or was ski
   expect(last?.standing).toEqual(done);
   // The panel reports it again after a reload.
   expect(await saveSolutionOpened({ lessonId, exerciseId })).toEqual(done);
+});
+
+test("in a done lesson, a question that is due again is to review as well", async () => {
+  await logIn({});
+  const { saveAnswer } = await import("./actions");
+  const { getDb, questionAnswer } = await import("@/db");
+  const past = { learnerId: "me", lessonId, nodeIds: [], response: ["The one who came first"], result: "got-it" as const, answeredAt: new Date("2026-01-01") };
+  await (await getDb()).insert(questionAnswer).values({ ...past, questionId: "queue-order" });
+  const standing = async (questionId: string, response: string[]) => (await saveAnswer({ lessonId, questionId, response }))?.standing.questions["queue-order"];
+  expect(await standing("queue-examples", ["queue"])).toEqual({ state: "answered", result: "got-it", isToReview: true });
+  expect(await standing("queue-order", ["The one who came first"])).toEqual({ state: "answered", result: "got-it", isToReview: false });
+});
+
+test("an answer that was saved is never called lost, also when what comes after it fails", async () => {
+  await logIn({});
+  const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { saveAnswer } = await import("./actions");
+  const { getDb, questionAnswer } = await import("@/db");
+  const db = await getDb();
+  const select = db.select.bind(db) as (fields?: object) => unknown;
+  // Only the query for the schedule reads exactly these.
+  vi.spyOn(db, "select").mockImplementation(((fields?: object) => {
+    if (Object.keys(fields ?? {}).join() === "questionId,result,answeredAt") throw new Error("The connection is gone.");
+    return select(fields);
+  }) as typeof db.select);
+  const saved = await saveAnswer({ lessonId, questionId: "queue-order", response: ["The one who came last"] });
+  expect(saved).toMatchObject({ feedback: { result: "not-yet" }, standing: { questions: { "queue-order": { isToReview: true } } } });
+  expect(said).toHaveBeenCalledTimes(1);
+  vi.restoreAllMocks();
+  expect(await db.select().from(questionAnswer)).toHaveLength(1);
 });
 
 test("Review gives neither an earlier answer nor its feedback", async () => {

@@ -1,7 +1,7 @@
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
-import type { PlannerInput } from "@/planner";
-import { getChoices, getProgress, getReview, type Choices, type LessonRecord, type ReviewItem } from "@/progress";
-import { getToday } from "./today";
+import { planReview, type PlannerInput, type ReviewPlan } from "@/planner";
+import { getChoices, getProgress, getReview, type Choices, type LessonRecord, type Review } from "@/progress";
+import { getLearnerDay, getToday } from "./today";
 
 export interface LearningState {
   kind: "ready";
@@ -45,14 +45,20 @@ export async function getLearningState(learnerId: string): Promise<LearningState
 }
 
 /** Everything to review, in every lesson the learner started. Null when the vault cannot be read. */
-export async function getToReview(learnerId: string): Promise<ReviewItem[] | null> {
+export async function getToReview(learnerId: string): Promise<Review | null> {
   const started = await getProgress(learnerId, []);
   try {
-    return await getReview(learnerId, [...(await readLessons(started.keys())).values()]);
+    return await getReview(learnerId, [...(await readLessons(started.keys())).values()], await getLearnerDay());
   } catch (error) {
     if (error instanceof ContentSourceError) return null;
     throw error;
   }
+}
+
+/** What is left of today's portion, for Today and Review alike. What was answered today waits for another day. */
+export function planToday({ items, reviewedToday }: Review, minutes: Choices["minutes"]): ReviewPlan {
+  const waiting = items.flatMap((item) => (item.kind === "question" && !item.isAnsweredToday ? item.question.kind : []));
+  return planReview(waiting, minutes, reviewedToday);
 }
 
 /** For questions, which are shown and asked also when their lesson cannot be read now. */

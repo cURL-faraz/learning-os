@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { answerFixtureQuestions, databaseQuery, expect, learnerTest, test } from "./support/test";
+import { answeredWeeksAgo, answerFixtureQuestions, databaseQuery, expect, learnerTest, manyQuestions, test, withVaultFiles } from "./support/test";
 
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
@@ -82,6 +82,15 @@ learnerTest("Review and Today with something to review fit 375px and pass axe in
   await page.goto("/");
   await expect(page.getByText("1 exercise and 2 questions")).toBeVisible();
   await expectScreensToFit(page, ["/", "/review", "/notes", "/notes#q=queue", "/notes/how-queues-work"]);
+});
+
+learnerTest("Today and Review after weeks away fit 375px and pass axe in both themes", async ({ page }) => {
+  await withVaultFiles(page, manyQuestions, async () => {
+    await answeredWeeksAgo();
+    await page.goto("/");
+    await expect(page.getByText("10 questions, about 10 minutes")).toBeVisible();
+    await expectScreensToFit(page, ["/", "/review"]);
+  });
 });
 
 learnerTest("the roadmap with its panel passes axe on a wide screen", async ({ page }) => {

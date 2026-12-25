@@ -8,7 +8,7 @@ import { getLesson, type Lesson, type Question } from "@/content";
 import { meanings, passStopMark, saveMarks as saveMarksOf } from "@/marks";
 import { getAttempts, LessonChangedError, recordAnswer, recordAttempt, recordSkip, recordSolutionOpened, recordStep, type LessonProgress } from "@/progress";
 import { syncSoon } from "@/sync";
-import { feedbackOn, standingOf, type Feedback } from "./lesson-view";
+import { feedbackOn, readStanding, type Feedback } from "./lesson-view";
 import type { Standing } from "./standing";
 
 // Each action checks who asks first, and reads the lesson itself: the page only names things. What the
@@ -33,7 +33,7 @@ export async function savePlace(place: z.input<typeof placeSchema>): Promise<Sta
   const learner = await requireLearner();
   syncSoon(learner.id);
   const { lessonId, step, isOpening, isVisit } = placeSchema.parse(place);
-  const standing = await standingAfter(lessonId, async (lesson) => {
+  const standing = await standingAfter(learner.id, lessonId, async (lesson) => {
     const progress = await recordStep(learner.id, lesson, step, { isVisit });
     if (!isVisit) await passStopMark(learner.id, lesson, step);
     return progress;
@@ -91,7 +91,7 @@ export async function saveAnswer(answer: AnswerInput): Promise<{ feedback: Feedb
     const progress = await recordAnswer(learner.id, lesson, { questionId, response, ...(selfRating && { selfRating }) }, { isVisit });
     const saved = progress.questions.get(questionId)?.answer;
     if (!saved) throw new Error("The answer was not saved.");
-    return { feedback: feedbackOn(findQuestion(lesson, questionId), saved.result), standing: standingOf(progress) };
+    return { feedback: feedbackOn(findQuestion(lesson, questionId), saved.result), standing: await readStanding(learner.id, progress) };
   });
 }
 
@@ -109,7 +109,7 @@ export async function saveAttempt(attempt: z.input<typeof attemptSchema>): Promi
   const learner = await requireLearner();
   syncSoon(learner.id);
   const { lessonId, exerciseId, isVisit, ...run } = attemptSchema.parse(attempt);
-  return standingAfter(lessonId, (lesson) => recordAttempt(learner.id, lesson, exerciseId, run, { isVisit }));
+  return standingAfter(learner.id, lessonId, (lesson) => recordAttempt(learner.id, lesson, exerciseId, run, { isVisit }));
 }
 
 const attemptsSchema = z.object({ lessonId: id, exerciseId: id });
@@ -125,7 +125,7 @@ export async function saveSolutionOpened(opened: z.input<typeof exerciseSchema>)
   const learner = await requireLearner();
   syncSoon(learner.id);
   const { lessonId, exerciseId, isVisit } = exerciseSchema.parse(opened);
-  return standingAfter(lessonId, (lesson) => recordSolutionOpened(learner.id, lesson, exerciseId, { isVisit }));
+  return standingAfter(learner.id, lessonId, (lesson) => recordSolutionOpened(learner.id, lesson, exerciseId, { isVisit }));
 }
 
 /** From "Skip for now". */
@@ -133,11 +133,11 @@ export async function saveSkip(skipped: z.input<typeof exerciseSchema>): Promise
   const learner = await requireLearner();
   syncSoon(learner.id);
   const { lessonId, exerciseId, isVisit } = exerciseSchema.parse(skipped);
-  return standingAfter(lessonId, (lesson) => recordSkip(learner.id, lesson, exerciseId, { isVisit }));
+  return standingAfter(learner.id, lessonId, (lesson) => recordSkip(learner.id, lesson, exerciseId, { isVisit }));
 }
 
-function standingAfter(lessonId: string, save: (lesson: Lesson) => Promise<LessonProgress>): Promise<Standing | null> {
-  return nullIfChanged(async () => standingOf(await save(await openLesson(lessonId))));
+function standingAfter(learnerId: string, lessonId: string, save: (lesson: Lesson) => Promise<LessonProgress>): Promise<Standing | null> {
+  return nullIfChanged(async () => readStanding(learnerId, await save(await openLesson(lessonId))));
 }
 
 async function nullIfChanged<T>(action: () => Promise<T>): Promise<T | null> {

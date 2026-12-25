@@ -3,15 +3,17 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { requireLearner } from "@/auth";
 import type { Lesson } from "@/content";
-import { planSession, type LessonSession, type NoSession } from "@/planner";
-import { timeChoices, type ReviewItem, type TimeChoice } from "@/progress";
+import { planSession, type LessonSession, type NoSession, type ReviewPlan, type Session } from "@/planner";
+import { timeChoices, type TimeChoice } from "@/progress";
 import { countQuestions } from "@/questions";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
 import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
 import { Again } from "./again";
-import { getLearningState, getToReview, type LearningState, type NoRoadmap } from "./learning-state";
+import { getLearningState, getToReview, planToday, type LearningState, type NoRoadmap } from "./learning-state";
 import { ChangeTime, TimeQuestion } from "./time-choice";
+import { whenIs } from "./time-zone";
+import { getToday } from "./today";
 
 export const metadata: Metadata = { title: "Today" };
 
@@ -19,31 +21,62 @@ export default async function TodayPage() {
   const { id } = await requireLearner();
   const [state, toReview, parked] = [await getLearningState(id), await getToReview(id), await countQuestions(id)];
   const done = state.kind === "ready" ? doneLessons(state) : [];
+  const review = toReview ?? { items: [], nextDue: null, reviewedToday: [] };
+  const minutes = state.kind === "ready" ? state.choices.minutes : null;
+  const session = state.kind === "ready" ? planSession(minutes ?? timeChoices[0], state.input) : null;
+  const plan = planToday(review, minutes);
+  const isReviewNext = session?.kind === "nothing" && isAllDone(session) && plan.questions > 0;
+  // Asking for time only makes sense when an answer could change what is proposed.
+  const isTimeAsked = isReviewNext && !minutes && plan.minutes > timeChoices[0];
+  const isReviewNow = isReviewNext && !isTimeAsked;
+  const exercises = review.items.filter(({ kind }) => kind === "exercise").length;
+  const questions = review.items.filter(({ kind }) => kind === "question").length;
+  const answeredToday = review.items.filter((item) => item.kind === "question" && item.isAnsweredToday).length;
   return (
     <>
-      <ToDoNow state={state} />
-      <Again toReview={toReviewText(toReview ?? [], parked)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
+      {state.kind !== "ready" && <Notice {...withoutRoadmap[state.kind]} action={vaultLink} />}
+      {isReviewNow && <ReviewCard plan={plan} session={session} minutes={minutes} />}
+      {isTimeAsked && <AskTime />}
+      {session && !isReviewNext && (
+        <ToDoNow
+          session={session}
+          minutes={minutes}
+          hasWaiting={questions > 0}
+          canDoMore={planToday(review, null).questions > 0}
+          comingBack={review.nextDue && `The next question comes back ${whenIs(review.nextDue, await getToday())}.`}
+        />
+      )}
+      {/* What is the main thing above is not said again below. */}
+      <Again toReview={toReviewText(exercises, isReviewNow ? answeredToday : questions, parked)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
     </>
   );
 }
 
-function ToDoNow({ state }: { state: LearningState | NoRoadmap }) {
-  if (state.kind !== "ready") return <Notice {...withoutRoadmap[state.kind]} action={vaultLink} />;
+interface ToDoNowProps {
+  session: Session;
+  minutes: TimeChoice | null;
+  /** Questions are to review, but no longer today. */
+  hasWaiting: boolean;
+  /** With more time, some of them would be proposed today. */
+  canDoMore: boolean;
+  /** When the next question is due, in a sentence. */
+  comingBack: string | null;
+}
 
-  const { minutes } = state.choices;
-  const session = planSession(minutes ?? timeChoices[0], state.input);
+function ToDoNow({ session, minutes, hasWaiting, canDoMore, comingBack }: ToDoNowProps) {
   // When there is nothing to start, asking for time would only lead to a dead end.
   if (session.kind === "nothing") {
-    return <Notice title={titleOf(session)} text={session.reason} action={nextStep(session)} />;
+    if (isAllDone(session) && hasWaiting) {
+      return (
+        <>
+          <Notice title="Done for today" text={`${session.reason} What is left to review can wait.`} action={nextStep(session)} />
+          {minutes && canDoMore && <ChangeTime choices={timeChoices} minutes={minutes} />}
+        </>
+      );
+    }
+    return <Notice title={titleOf(session)} text={isAllDone(session) && comingBack ? `${session.reason} ${comingBack}` : session.reason} action={nextStep(session)} />;
   }
-  if (!minutes) {
-    return (
-      <>
-        <h1>How much time do you have?</h1>
-        <TimeQuestion choices={timeChoices} />
-      </>
-    );
-  }
+  if (!minutes) return <AskTime />;
   return <SessionCard session={session} minutes={minutes} />;
 }
 
@@ -81,6 +114,52 @@ function SessionCard({ session, minutes }: { session: LessonSession; minutes: Ti
   );
 }
 
+/** Nothing at this depth is left to start, and nothing needs a fix first. */
+const isAllDone = ({ why }: NoSession) => why === "all-done" || why === "job-ready-done" || why === "waiting";
+
+/** The main thing when every lesson is done. */
+function ReviewCard({ plan, session, minutes }: { plan: ReviewPlan; session: NoSession; minutes: TimeChoice | null }) {
+  return (
+    <>
+      <section
+        aria-labelledby="session"
+        className="bg-surface border-line grid items-center gap-x-10 gap-y-8 rounded-2xl border p-6 sm:p-10 md:grid-cols-[1fr_auto]"
+      >
+        <div>
+          <h1 id="session">Time to review</h1>
+          <p className="mt-4 text-xl">
+            <span className="font-semibold">{count(plan.questions, "question")}</span>
+            <span className="text-muted">, about {count(plan.minutes, "minute")}</span>
+          </p>
+          <p className="text-muted mt-2 mb-8 max-w-[44ch]">
+            {session.reason} Answering from memory now helps you keep it.{plan.isPart && " These come first, and the rest can wait."}
+          </p>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+            <PrimaryLink href="/review" size="large">Start</PrimaryLink>
+            {session.hasDeep && (
+              <form action={pickDepth}>
+                <input type="hidden" name="depth" value="deep" />
+                <PrimaryButton isQuiet>Go on with Deep</PrimaryButton>
+              </form>
+            )}
+          </div>
+        </div>
+        <PathAhead slabs={Array.from({ length: Math.min(plan.questions, 6) }, () => "now" as const)} className="hidden max-h-60 w-56 md:block" />
+      </section>
+      {minutes && <ChangeTime choices={timeChoices} minutes={minutes} />}
+    </>
+  );
+}
+
+function AskTime() {
+  return (
+    <>
+      <h1>How much time do you have?</h1>
+      <TimeQuestion choices={timeChoices} />
+    </>
+  );
+}
+
 /** The last done lessons that can be opened, the latest first. */
 function doneLessons({ lessons, progress }: LearningState): Lesson[] {
   return [...progress]
@@ -90,13 +169,15 @@ function doneLessons({ lessons, progress }: LearningState): Lesson[] {
 }
 
 const DONE_SHOWN = 3;
+const MANY = 10;
 
 /** What is on Review, in words. Null when there is nothing. */
-function toReviewText(toReview: ReviewItem[], parked: { open: number; answered: number }): string | null {
-  if (toReview.length + parked.open + parked.answered === 0) return null;
-  const amountOf = (kind: ReviewItem["kind"]) => toReview.filter((item) => item.kind === kind).length;
-  const left = [...amounts(amountOf("exercise"), amountOf("question")), ...(parked.open ? [count(parked.open, "parked question")] : [])];
-  return left.length ? listOf(left) : "Your answered questions";
+function toReviewText(exercises: number, questions: number, parked: { open: number; answered: number }): string | null {
+  if (exercises + questions + parked.open + parked.answered === 0) return null;
+  // A large number would only weigh on the learner.
+  const amount = questions > MANY ? [...amounts(exercises, 0), `more than ${MANY} questions`] : amounts(exercises, questions);
+  const left = [...amount, ...(parked.open ? [count(parked.open, "parked question")] : [])];
+  return left.length ? listOf(left).replace(/^more/, "More") : "Your answered questions";
 }
 
 /** What to come back to stays quiet: the next lesson is the main thing on Today. */
