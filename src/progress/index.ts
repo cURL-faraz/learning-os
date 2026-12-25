@@ -19,6 +19,7 @@ export {
   type QuestionProgress,
 } from "./lessons";
 export { getAttempts, getPassingCode } from "./attempts";
+export { getAnswersTo, getQuizAnswers, recordQuestionAnswer } from "./quiz-answers";
 export { getReview, type ReviewItem } from "./review";
 export { LessonChangedError, type Answer } from "./answers";
 export type { Place, ShownStep } from "./place";

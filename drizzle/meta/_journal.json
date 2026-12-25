@@ -71,6 +71,13 @@
       "when": 1798138066686,
       "tag": "0009_furthest_step",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798178750805,
+      "tag": "0010_quiz",
+      "breakpoints": true
     }
   ]
 }

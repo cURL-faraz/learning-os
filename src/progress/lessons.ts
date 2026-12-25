@@ -302,8 +302,9 @@ async function passedAmong(tx: Tx, learnerId: string, ids: string[]): Promise<Se
   return new Set(rows.map(({ exerciseId }) => exerciseId));
 }
 
-async function readQuestions(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work["questions"]> {
-  const questions = lessons.flatMap(questionsOf);
+const readQuestions = (tx: Tx, learnerId: string, lessons: Lesson[]) => readAnswersTo(tx, learnerId, lessons.flatMap(questionsOf));
+
+export async function readAnswersTo(tx: Tx, learnerId: string, questions: Question[]): Promise<Work["questions"]> {
   if (!questions.length) return new Map<string, QuestionProgress>();
   const { questionId, response, result, answeredAt } = questionAnswer;
   const rows = await tx

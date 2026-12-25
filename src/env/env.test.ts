@@ -39,6 +39,7 @@ test.each([
   ["VAULT_READ_TOKEN", "two\nlines"],
   ["VAULT_WEBHOOK_SECRET", "short"],
   ["SHOW_EXAMPLES", "perhaps"],
+  ["QUIZ_TIME_ZONE", "Nowhere/Special"],
   ["ASK_TELEGRAM_CHAT", "@sample_answers"],
   ["ASK_TELEGRAM_CHAT", "https://t.me/sample_answers"],
   ["ASK_TELEGRAM_CHAT", "sample_answers?text=x"],
@@ -63,6 +64,12 @@ test.each([
   ["sample_answers_bot", "sample_answers_bot"],
 ])("ASK_TELEGRAM_CHAT %j gives %j", async (value, expected) => {
   expect((await load({ ASK_TELEGRAM_CHAT: value })).ASK_TELEGRAM_CHAT).toBe(expected);
+});
+
+test("the quizzes' time zone is UTC when none is set", async () => {
+  expect((await load()).QUIZ_TIME_ZONE).toBe("UTC");
+  vi.resetModules();
+  expect((await load({ QUIZ_TIME_ZONE: "Europe/Paris" })).QUIZ_TIME_ZONE).toBe("Europe/Paris");
 });
 
 const remote = "postgres://someone:hidden-word@db.example.test/app";
