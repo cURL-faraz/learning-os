@@ -21,15 +21,17 @@ export interface QuestionAnswer {
   selfRating?: Answer["result"] | undefined;
   /** When it was given, if that was not now. */
   at?: Date | undefined;
+  /** When the learner saw the right answer, if that was later. */
+  comparedAt?: Date | undefined;
 }
 
 /** Throws when the answer does not fit the question. In one quiz or interview the first answer to a question stays. */
-export async function recordQuestionAnswer(tx: Pick<Db, "insert">, learnerId: string, { quizId, interviewId, lessonId, question, response, selfRating, at }: QuestionAnswer): Promise<void> {
+export async function recordQuestionAnswer(tx: Pick<Db, "insert">, learnerId: string, { quizId, interviewId, lessonId, question, response, selfRating, at, comparedAt }: QuestionAnswer): Promise<void> {
   const given = readResponse(question, response);
   if (!given) throw new LessonChangedError(`This answer does not fit the question "${question.id}".`);
   await tx
     .insert(questionAnswer)
-    .values({ learnerId, quizId, ...(interviewId && { interviewId }), lessonId, questionId: question.id, nodeIds: question.nodes, response: given, result: judge(question, given, selfRating), answeredAt: at ?? sql`clock_timestamp()` })
+    .values({ learnerId, quizId, ...(interviewId && { interviewId }), lessonId, questionId: question.id, nodeIds: question.nodes, response: given, result: judge(question, given, selfRating), answeredAt: at ?? sql`clock_timestamp()`, comparedAt: comparedAt ?? null })
     .onConflictDoNothing();
 }
 

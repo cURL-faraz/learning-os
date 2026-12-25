@@ -8,7 +8,7 @@ import { readWork } from "./lessons";
 
 /** One question or exercise to come back to. Without the earlier answer: it is answered from memory. */
 export type ReviewItem = { lesson: Lesson } & (
-  | { kind: "question"; question: Question; /** The lesson does not hold it itself. */ isFromQuiz: boolean; /** `due` was Got it the last time, so nothing about it is weak. */ why: "not-got-it" | "due"; isAnsweredToday: boolean }
+  | { kind: "question"; question: Question; /** The lesson does not hold it itself. */ isFromQuiz: boolean; /** `due` was Got it the last time, so nothing about it is weak. */ why: "not-got-it" | "due"; /** Or compared, when it was given in an interview. */ isAnsweredToday: boolean }
   | { kind: "exercise"; exercise: Exercise; /** Counted from 0. */ step: number; wasSkipped: boolean }
 );
 
@@ -17,7 +17,7 @@ export interface Review {
   items: ReviewItem[];
   /** The day on which the next of the other questions is due. */
   nextDue: string | null;
-  /** What kind of question each one was that was answered today and on an earlier day. */
+  /** What kind of question each one was that was answered or compared today, and answered on an earlier day. */
   reviewedToday: Question["kind"][];
 }
 
@@ -43,8 +43,7 @@ export async function getReview(learnerId: string, lessons: readonly Lesson[], d
   const reviewedToday: Question["kind"][] = [];
   let nextDue: string | null = null;
   for (const { isMissed, ...one } of asked) {
-    const { isDue = false, recall = 0, dueDay, lastDay, isReviewedToday } = schedules.get(one.question.id) ?? {};
-    const isAnsweredToday = lastDay === day.today;
+    const { isDue = false, recall = 0, dueDay, isSeenToday: isAnsweredToday = false, isReviewedToday } = schedules.get(one.question.id) ?? {};
     if (isReviewedToday) reviewedToday.push(one.question.kind);
     // What was missed comes before anything that is only due, but not again on the same day.
     const rank = isAnsweredToday ? 2 : isMissed ? recall - 1 : recall;
@@ -65,9 +64,9 @@ export async function getSchedules(learnerId: string, day: LearnerDay, questionI
 
 /** Every answer the learner gave, the oldest first, or only those to these questions. Results are as they were saved. */
 export async function getAnswerHistory(learnerId: string, questionIds?: string[]) {
-  const { questionId, nodeIds, result, answeredAt, id } = questionAnswer;
+  const { questionId, nodeIds, result, answeredAt, comparedAt, id } = questionAnswer;
   return (await getDb())
-    .select({ questionId, nodeIds, result, answeredAt })
+    .select({ questionId, nodeIds, result, answeredAt, comparedAt })
     .from(questionAnswer)
     .where(and(eq(questionAnswer.learnerId, learnerId), questionIds && inArray(questionId, questionIds)))
     .orderBy(asc(answeredAt), asc(id));

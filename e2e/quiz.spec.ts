@@ -344,9 +344,25 @@ test("log out tells the words of two quizzes apart", async ({ page }) => {
     await question(page, third).getByRole("textbox").fill(`Words ${daysAgo}`);
   }
   await page.getByRole("button", { name: "Log out" }).click();
-  const names = await page.getByRole("dialog", { name: "Log out?" }).getByRole("link").allTextContents();
-  expect(names).toHaveLength(2);
+  const links = page.getByRole("dialog", { name: "Log out?" }).getByRole("link");
+  await expect(links).toHaveCount(2);
+  const names = await links.allTextContents();
   expect(new Set(names).size).toBe(2);
+});
+
+test("log out does not ask about words that are saved, and still does about others", async ({ page }) => {
+  const { id, day } = await addQuiz();
+  await page.goto("/quiz");
+  await goToThird(page);
+  await question(page, third).getByRole("textbox").fill("Mine");
+  await expect.poll(() => drafts(page)).toBe(1);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Log out" }).click();
+  await page.getByRole("dialog", { name: "Log out?" }).getByRole("button", { name: "Stay" }).click();
+  // As after a save whose reply got lost.
+  await databaseQuery(`insert into question_answer (learner_id, quiz_id, lesson_id, question_id, node_ids, response, result) select id, '${id}', 'how-queues-work', '${day}-3', '{queues}', '["Mine"]', 'partly' from learner`);
+  await page.getByRole("button", { name: "Log out" }).click();
+  await expect(page).toHaveURL(/\/login/);
 });
 
 test("a file that changes: before the quiz is opened it counts, after that it does not", async ({ page }) => {

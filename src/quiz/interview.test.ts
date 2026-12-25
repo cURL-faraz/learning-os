@@ -6,7 +6,7 @@ import type { LearnerDay } from "@/days";
 import { getDb, interview, learner, lessonProgress, questionAnswer } from "@/db";
 import { getAnswerHistory, getAnswersTo, getSchedules } from "@/progress";
 import { stubEnv } from "../../tests/support/env";
-import { compareGiven, getInterview, getInterviewOffer, getLeftInterviews, getOpenInterview, giveAnswer, judgeGiven, makeQuiz, startInterview } from "./index";
+import { compareGiven, getBankOffer, getInterview, getInterviewOffer, getLeftInterviews, getOpenInterview, getSavedWords, giveAnswer, judgeGiven, makeQuiz, startInterview } from "./index";
 
 let me = "";
 const day: LearnerDay = { today: "2027-01-20", timeZone: undefined };
@@ -179,9 +179,28 @@ test("an answer is from the moment it was given, however late it is compared, an
   for (const questionId of ["a", "b"]) await judgeGiven(me, id, { questionId, selfRating: "not-yet" }, after(2 * DAY));
   expect((await getAnswerHistory(me)).map(({ questionId, result, answeredAt }) => [questionId, result, answeredAt])).toEqual([["a", "not-yet", after(1)], ["b", "not-yet", after(2)], ["a", "got-it", after(DAY)]]);
   expect((await getAnswersTo(me, [short("a")])).get("a")).toMatchObject({ isToReview: false, answer: { response: ["Later"] } });
-  const schedules = await getSchedules(me, { today: "2027-01-22", timeZone: undefined });
-  expect(schedules.get("b")).toMatchObject({ lastDay: "2027-01-20", isDue: true });
-  expect(schedules.get("a")).toMatchObject({ lastDay: "2027-01-21", isReviewedToday: false });
+  const on = (today: string) => getSchedules(me, { today, timeZone: undefined });
+  // Compared on this day, so they were seen then.
+  expect((await on("2027-01-22")).get("b")).toMatchObject({ lastDay: "2027-01-20", isSeenToday: true, isDue: false });
+  expect((await on("2027-01-23")).get("b")).toMatchObject({ lastDay: "2027-01-20", isSeenToday: false, isDue: true });
+  expect((await on("2027-01-22")).get("a")).toMatchObject({ lastDay: "2027-01-21", isSeenToday: true });
+});
+
+test("on the day it is compared, nothing asks its questions again, and the day after there are enough", async () => {
+  const id = await begin();
+  for (const questionId of ["a", "b", "c"]) await give(id, questionId, ["Mine"]);
+  const [nextDay, dayAfter] = ["2027-01-21", "2027-01-22"].map((today) => ({ today, timeZone: undefined }));
+  if (!nextDay || !dayAfter) throw new Error("There is no day.");
+  const offers = async (day: LearnerDay, minutes: number) => [await getInterviewOffer(me, read, day, after(minutes)), await getBankOffer(me, read, day, after(minutes))];
+  // It waits, however many days go by.
+  for (const offer of await offers(nextDay, DAY)) expect(offer).toMatchObject({ kind: "too-few", ready: 0, next: "after-waiting" });
+  for (const questionId of ["a", "b"]) await judgeGiven(me, id, { questionId, selfRating: "not-yet" }, after(DAY));
+  for (const offer of await offers(nextDay, DAY)) expect(offer).toMatchObject({ kind: "too-few", ready: 0, next: "after-waiting" });
+  await judgeGiven(me, id, { questionId: "c", selfRating: "not-yet" }, after(DAY));
+  for (const offer of await offers(nextDay, DAY)) expect(offer).toEqual({ kind: "too-few", ready: 0, isLeftOut: true, next: "tomorrow" });
+  expect(await startInterview(me, 10, read, nextDay, after(DAY))).toBeNull();
+  // And it is so.
+  for (const offer of await offers(dayAfter, 2 * DAY)) expect(offer.kind).toBe("ready");
 });
 
 test("one from before the moments were kept counts from when the interview ended", async () => {
@@ -190,6 +209,17 @@ test("one from before the moments were kept counts from when the interview ended
   await (await getDb()).update(interview).set({ givenAt: {} });
   await judgeGiven(me, id, { questionId: "a", selfRating: "got-it" }, after(DAY));
   expect((await getAnswerHistory(me))[0]?.answeredAt).toEqual(after(4));
+});
+
+test("it says what is saved of the learner's words, for each place that is asked for, and nothing else", async () => {
+  const id = await begin();
+  await give(id, "a", ["Mine"]);
+  await give(id, "b", null);
+  const places = [["interview", id, "a"], ["interview", id, "b"], ["interview", id, "c"], ["interview", randomUUID(), "a"], ["quiz", id, "a"]] as const;
+  const asked = places.map(([kind, id, questionId]) => ({ kind, id, questionId }));
+  expect(await getSavedWords(me, asked)).toEqual(["Mine", null, null, null, null]);
+  expect(await getSavedWords("someone", asked)).toEqual([null, null, null, null, null]);
+  expect(await getSavedWords(me, [])).toEqual([]);
 });
 
 test("words that the database cannot hold as they are do not get lost", async () => {

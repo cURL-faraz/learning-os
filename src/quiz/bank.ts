@@ -44,13 +44,13 @@ export async function readBank(shelf: Shelf, readLessons: ReadLessons, day: Lear
   /** The same rule as for `weak` in `due.json`: a topic with a question whose latest answer was not Got it. */
   const weak = new Set(all.flatMap(({ question }) => (progress.get(question.id)?.isToReview ? question.nodes : [])));
   const known = all.map((asked) => {
-    const { isDue = false, recall = 0, lastDay = "" } = schedules.get(asked.question.id) ?? {};
+    const { isDue = false, recall = 0, lastDay = "", isSeenToday = false } = schedules.get(asked.question.id) ?? {};
     const isWeak = (progress.get(asked.question.id)?.isToReview ?? false) || asked.question.nodes.some((node) => weak.has(node));
-    return { asked, isDue, recall, lastDay, rank: isDue ? 0 : isWeak ? 1 : 2 };
+    return { asked, isDue, recall, lastDay, isSeenToday, rank: isDue ? 0 : isWeak ? 1 : 2 };
   });
-  const free = known.filter(({ asked, lastDay }) => lastDay !== day.today && !waiting.has(asked.question.id));
+  const free = known.filter(({ asked, isSeenToday }) => !isSeenToday && !waiting.has(asked.question.id));
   free.sort((a, b) => a.rank - b.rank || (a.isDue ? a.recall - b.recall : compare(a.lastDay, b.lastDay)) || compare(a.asked.question.id, b.asked.question.id));
-  // What was answered today is free then, and what waits only if it does not wait any more.
+  // What was answered or compared today is free then, and what waits only if it does not wait any more.
   const waitingTomorrow = waitingOn(shelf, addDays(day.today, 1), new Date(now.getTime() + 24 * 60 * 60_000));
   const freeTomorrow = known.filter(({ asked }) => !waitingTomorrow.has(asked.question.id));
   return {

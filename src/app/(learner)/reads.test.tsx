@@ -47,12 +47,13 @@ async function readsOf(page: () => Promise<{ default: () => Promise<React.ReactN
   return reads.sort();
 }
 
-test.each([["Today", () => import("./page")], ["Stats", () => import("./stats/page")]])("%s reads each thing once", async (_, page) => {
+const pages = [["Today", () => import("./page")], ["Stats", () => import("./stats/page")]] as const;
+test.each(pages.flatMap(([name, page]) => [[name, "a done lesson", page], [name, "no done lesson", page]] as const))("%s reads each thing once, with %s", async (_, lessons, page) => {
   await logIn({ VAULT_FOLDER: await writeVault(vault) });
   const { getDb, lessonProgress, questionAnswer, quiz, interview } = await import("@/db");
   const db = await getDb();
   const long = new Date("2026-01-01");
-  await db.insert(lessonProgress).values({ learnerId: "me", lessonId: "a", trail: ["One"], doneAt: long });
+  await db.insert(lessonProgress).values({ learnerId: "me", lessonId: "a", trail: ["One"], doneAt: lessons === "a done lesson" ? long : null });
   await db.insert(questionAnswer).values({ learnerId: "me", lessonId: "a", questionId: "q1", nodeIds: ["a"], response: ["this"], result: "got-it", answeredAt: long });
   const asked = [{ lessonId: "a", question: { id: "2026-01-01-1", kind: "single", prompt: "P", options: ["this", "that"], answer: "this", explanation: "E", nodes: ["a"] } }];
   await db.insert(quiz).values({ learnerId: "me", origin: "exchange", day: "2026-01-01", title: "T", questions: asked, openedAt: long, finishedAt: long });

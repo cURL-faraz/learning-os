@@ -267,6 +267,24 @@ test("Today always has one way to the quiz, with words that are true, and none w
   expect((await showWayIn()).ways).toEqual([`/interview/${open}`, "/quiz"]);
 });
 
+test("without a done lesson there is a way to the quiz as soon as the app can make one from earlier quizzes", async () => {
+  await start(3, 5, { hasNext: true, minutes: 25 });
+  const { getDb, lessonProgress, quiz } = await import("@/db");
+  const db = await getDb();
+  await db.update(lessonProgress).set({ doneAt: null });
+  expect((await showWayIn()).ways).toEqual([]);
+  await addQuiz(3);
+  // Finished some days ago.
+  const long = new Date(Date.now() - 5 * DAY);
+  await db.update(quiz).set({ day: long.toISOString().slice(0, 10), openedAt: long, finishedAt: long });
+  const shown = await showWayIn();
+  expect(shown.today).toContain("Quiz and mock interview The app can make a quiz of 3 questions Go to the quiz");
+  expect(shown).toMatchObject({ ways: ["/quiz"], rows: 1 });
+  // One was finished today.
+  await db.update(quiz).set({ finishedAt: new Date() });
+  expect((await showWayIn()).ways).toEqual(["/quiz"]);
+});
+
 test("when the quiz is the main thing, no row says it again, and an interview still has its own", async () => {
   await start(3, 0);
   await addQuiz(3);
@@ -288,6 +306,25 @@ test("with an interview that is not finished, Today does not say that all is don
   const today = await show("today");
   expect(today).not.toContain(calm);
   expect(today).toContain("Enough review for today");
+});
+
+test("an interview of an earlier day that is compared today leaves Today calm, and its questions wait on Review", async () => {
+  await start(3, 5);
+  const id = await addInterview();
+  const { getDb, interview, questionAnswer } = await import("@/db");
+  const db = await getDb();
+  // It asked all three.
+  await db.update(interview).set({ finishedAt: new Date(), endedAt: new Date() });
+  const given = new Date(Date.now() - DAY);
+  const compared = (comparedAt: Date | null) => ["q0", "q1", "q2"].map((questionId) => ({ learnerId: "me", lessonId: "a", questionId, interviewId: id, nodeIds: [], response: ["that"], result: "not-yet" as const, answeredAt: given, comparedAt }));
+  await db.insert(questionAnswer).values(compared(new Date()));
+  const today = await show("today");
+  expect(today).toContain(calm);
+  expect(today).not.toMatch(/Time to review|The app can make/);
+  expect(today).toMatch(/To review 3 questions Go to Review/);
+  // On another day they are the main thing again.
+  await db.update(questionAnswer).set({ comparedAt: null });
+  expect(await show("today")).toContain("Time to review 3 questions");
 });
 
 test("a done lesson that is gone from the vault still leaves the way to the quiz", async () => {

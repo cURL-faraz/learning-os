@@ -21,6 +21,17 @@ async function begin(page: Page, minutes: 10 | 20 = 10) {
   await expect(page.getByText("Question 1 of 3")).toBeVisible();
 }
 
+/** The next answer gets through, and its reply gets lost. The page also asks for news by itself, and that is left alone. */
+async function loseReply(page: Page) {
+  let isLost = false;
+  await page.route("**/interview/**", async (route) => {
+    if (isLost || !route.request().postData()?.includes('"isEnd"')) return route.fallback();
+    isLost = true;
+    await route.fetch();
+    return route.abort();
+  });
+}
+
 test("an interview with the keyboard: no results in between, then each answer is compared", async ({ page }) => {
   const sent: string[] = [];
   await databaseQuery(done);
@@ -101,6 +112,8 @@ test("a screen reader hears the time at the start, at half, at the last minute a
     heard.push(region?.textContent ?? "");
     if (region) new MutationObserver(() => { heard.push(region.textContent); }).observe(region, { childList: true, characterData: true, subtree: true });
   });
+  // The page has asked for the time of the server once. An answer to that after the clock moved would set it back.
+  await page.waitForLoadState("networkidle");
   for (let minute = 0; minute < 11; minute++) await page.clock.runFor(60_000);
   const heard = await page.evaluate(() => (window as unknown as { heard: string[] }).heard.filter(Boolean));
   expect(heard).toEqual(["10 minutes left.", "5 minutes left.", "About a minute left.", "Time is up. You can finish this answer."]);
@@ -134,13 +147,7 @@ test("a lost reply and a second try store an answer once, and two tabs lose no w
   await other.goto("/interview");
   await expect(other.getByText("Question 1 of 3")).toBeVisible();
   await words(page).fill("From the first");
-  let isLost = false;
-  await page.route("**/interview/**", async (route) => {
-    if (route.request().method() !== "POST" || isLost) return route.fallback();
-    isLost = true;
-    await route.fetch();
-    return route.abort();
-  });
+  await loseReply(page);
   await button(page, "Next question").click();
   await expect(page.getByText("That could not be saved.")).toBeVisible();
   await button(page, "Try again").click();
@@ -200,13 +207,7 @@ for (const isFirstLeftOut of [false, true]) {
 test("a lost reply says nothing about the next question, and the focus moves there", async ({ page }) => {
   await begin(page);
   await words(page).fill("Saved, but nobody heard");
-  let isLost = false;
-  await page.route("**/interview/**", async (route) => {
-    if (route.request().method() !== "POST" || isLost) return route.fallback();
-    isLost = true;
-    await route.fetch();
-    return route.abort();
-  });
+  await loseReply(page);
   await button(page, "Next question").click();
   await expect(page.getByText("That could not be saved.")).toBeVisible();
   await comeBack(page);
@@ -216,6 +217,32 @@ test("a lost reply says nothing about the next question, and the focus moves the
   await expect(page.getByRole("region", { name: "Words you did not save" })).toHaveCount(0);
   expect(await given()).toEqual({ "queue-fair": ["Saved, but nobody heard"] });
 });
+
+for (const [next, check] of [
+  ["the page of the interviews does not call its words unsaved", async (page: Page) => {
+    await page.goto("/interview");
+    await expect(heading(page)).toHaveText("Mock interview");
+    // They were in this browser until the page knew better.
+    await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("parked-draft:")).length)).toBe(0);
+    await expect(page.getByRole("region", { name: "Words you did not save" })).toHaveCount(0);
+  }],
+  ["log out does not ask about them", async (page: Page) => {
+    await page.goto("/");
+    await button(page, "Log out").click();
+    await expect(page).toHaveURL(/\/login/);
+  }],
+] as const) {
+  test(`an interview that was ended early, and whose last reply got lost: ${next}`, async ({ page }) => {
+    await begin(page);
+    await words(page).fill("  Saved, but nobody heard ");
+    await loseReply(page);
+    await button(page, "End early").click();
+    await button(page, "End it now").click();
+    await expect(page.getByText("That could not be saved.")).toBeVisible();
+    expect(await given()).toEqual({ "queue-fair": [expect.stringContaining("Saved, but nobody heard")] });
+    await check(page);
+  });
+}
 
 test("left for a day, it ends by itself, and typed words can still be compared", async ({ page }) => {
   await begin(page);
@@ -260,7 +287,7 @@ test("without three questions it says what is missing, and an interview is in th
   await page.goto("/quiz");
   await expect(heading(page)).toHaveText("No quiz for now");
   await expect(page.getByText("It needs 3 questions, and none is ready.")).toBeVisible();
-  await expect(page.getByText("Those you answered today, or that wait in a quiz or an interview, are left out.")).toBeVisible();
+  await expect(page.getByText("Those you answered or compared today, or that wait in a quiz or an interview, are left out.")).toBeVisible();
   await addQuiz();
   await page.goto("/");
   await expect(page.getByRole("region", { name: "Mock interview" })).toBeVisible();

@@ -130,7 +130,7 @@ export async function compareGiven(learnerId: string, id: string, questionId: st
   return one?.given && one.question.kind === "short" ? one.question.answer : null;
 }
 
-/** It counts from when it was given, however late it is compared. Before that moment was kept: from when the interview ended. */
+/** It counts from when it was given, however late it is compared. The day of comparing is one more on which it was seen (`seenIn`). Before that moment was kept: from when the interview ended. */
 const givenAtOf = (row: InterviewRow, questionId: string) => {
   const at = row.givenAt[questionId];
   return at === undefined ? (row.endedAt ?? endOf(row)) : new Date(at);
@@ -142,7 +142,7 @@ export async function judgeGiven(learnerId: string, id: string, { questionId, se
     const asked = questions.find(({ question }) => question.id === questionId);
     if (state === "running" || !asked?.given || asked.answer) return {};
     if (asked.question.kind === "short" && !selfRating) throw new LessonChangedError("A short answer needs the learner's own rating.");
-    await recordQuestionAnswer(tx, learnerId, { quizId: null, interviewId: id, lessonId: asked.lessonId, question: asked.question, response: asked.given, selfRating, at: givenAtOf(row, questionId) });
+    await recordQuestionAnswer(tx, learnerId, { quizId: null, interviewId: id, lessonId: asked.lessonId, question: asked.question, response: asked.given, selfRating, at: givenAtOf(row, questionId), comparedAt: now });
     return {};
   });
 }
