@@ -1,0 +1,33 @@
+import type { Roadmap } from "@/content";
+import type { Review } from "@/progress";
+import type { Strength } from "@/stats";
+import { sectionId } from "../review/section-id";
+
+/** A node with answers. */
+export interface Topic extends Strength {
+  id: string;
+  title: string;
+  /** What helps with it, or null when nothing can be opened. */
+  help: { href: string; name: "Go to its questions" | "Open its lesson" } | null;
+}
+
+const order: Record<Strength["level"], number> = { weak: 0, "getting-there": 1, strong: 2, "too-early": 3 };
+const shareOf = ({ results }: Strength) => results.reduce((sum, result) => sum + { "got-it": 1, partly: 0.5, "not-yet": 0 }[result], 0) / results.length;
+
+/** Every node on a roadmap that has answers, the weakest first. A node on two roadmaps is one topic. */
+export function topicsOf(roadmaps: readonly Roadmap[], strengths: ReadonlyMap<string, Strength>, lessons: ReadonlyMap<string, unknown>, review: Review | null): Topic[] {
+  const topics = new Map<string, Topic>();
+  for (const { id, title, lesson } of roadmaps.flatMap(({ layers }) => layers.flatMap(({ nodes }) => nodes))) {
+    const strength = strengths.get(id);
+    // One of two roadmaps may have the node without its lesson.
+    if (!strength || topics.get(id)?.help) continue;
+    const asked = review?.items.find((item) => item.kind === "question" && item.question.nodes.includes(id));
+    const help = asked
+      ? ({ href: `/review#${sectionId(asked.lesson.id, 0)}`, name: "Go to its questions" } as const)
+      : lesson !== undefined && lessons.has(lesson)
+        ? ({ href: `/lessons/${lesson}`, name: "Open its lesson" } as const)
+        : null;
+    topics.set(id, { ...strength, id, title, help });
+  }
+  return [...topics.values()].sort((a, b) => order[a.level] - order[b.level] || shareOf(a) - shareOf(b));
+}

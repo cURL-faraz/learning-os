@@ -13,6 +13,9 @@ export function whenIs(day: string, today: string): string {
   return `on ${new Date(day).toLocaleDateString("en-GB", { ...options, timeZone: "UTC" })}`;
 }
 
+/** `1 March 2026`. */
+export const shownDay = (day: string): string => new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
 /** In the learner's own time, or UTC and saying so. */
 export function shownMoment(moment: Date, timeZone?: string): string {
   const options = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;
