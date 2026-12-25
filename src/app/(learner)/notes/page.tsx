@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requireLearner } from "@/auth";
 import { getCheatSheets, getOwnFiles, textOfFile, textsOf, type CheatSheet } from "@/notes";
+import { getEarlierQuizzes } from "@/quiz";
 import { getSyncStatus } from "@/sync";
 import { PrimaryLink } from "@/ui";
 import { count } from "@/words";
@@ -30,6 +32,11 @@ export default async function NotesPage() {
         <NotesList sheets={all} />
       ) : (
         <div className="mt-8"><PrimaryLink href="/">Go to Today</PrimaryLink></div>
+      )}
+      {(await getEarlierQuizzes(id)).length > 0 && (
+        <p className="border-line mt-12 border-t pt-4">
+          <Link href="/quiz/earlier" className="inline-flex min-h-11 items-center underline underline-offset-4">Earlier quizzes and their solutions</Link>
+        </p>
       )}
       <SyncStatus status={await getSyncStatus(id)} unread={unread} timeZone={await getTimeZone()} />
     </div>

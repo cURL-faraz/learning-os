@@ -143,3 +143,31 @@ test("a draft keeps its id and what was sent under it, until it becomes another 
   expect(items.size).toBe(1);
   expect((await openPage()).findDraft("park")).toMatchObject({ id: other.id, words: "How" });
 });
+
+test("words for a quiz are kept and told at log out, but are no words about a question that is parked", async () => {
+  const page = await openPage();
+  const place = page.placeOf.quiz("quiz-a", "2027-01-05-1");
+  const known = page.keepDraft(null, write(place, "One by one"));
+  const [waiting] = page.readWaiting();
+  expect(waiting && page.askedIn(waiting)).toEqual({ kind: "quiz", id: "quiz-a", questionId: "2027-01-05-1" });
+  expect(page.parkedDrafts()).toEqual([]);
+  expect((await openPage()).findDraft(place)?.words).toBe("One by one");
+  page.dropDraft(known);
+  expect(page.readWaiting()).toEqual([]);
+});
+
+test("words of a quiz that turn out to be saved go, also those of another tab, but no others", async () => {
+  const page = await openPage();
+  const place = page.placeOf.quiz("quiz-a", "2027-01-05-1");
+  page.keepDraft(null, write(place, " Mine "));
+  page.keepDraft(null, write(place, "Mine"));
+  page.keepDraft(null, write(place, "Another"));
+  page.keepDraft(null, write(page.placeOf.quiz("quiz-b", "2027-01-05-1"), "Mine"));
+  page.dropSavedDrafts(place, "Mine");
+  expect(page.readWaiting().map(({ words }) => words).sort()).toEqual(["Another", "Mine"]);
+  expect(items.size).toBe(2);
+  // Typed in another tab since this page looked.
+  (await openPage()).keepDraft(null, write(place, "Mine"));
+  page.dropSavedDrafts(place, "Mine");
+  expect(items.size).toBe(2);
+});

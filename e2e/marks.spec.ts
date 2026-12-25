@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
-import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
+import type { Page, Request } from "@playwright/test";
+import { databaseQuery, expect, goToStep, holdAction, learnerTest as test, withVaultFiles } from "./support/test";
 
 const lesson = "/lessons/marking-what-you-read";
 const shots = process.env["SHOTS"];
@@ -522,6 +522,25 @@ test("leaving and coming back with the browser's Back button shows the new mark"
   await page.goBack();
   await expect(page.locator("mark")).toHaveCount(1);
 });
+
+for (const [late, isLate] of [
+  ["the reply that drops the old copy", (request: Request) => new URL(request.url()).pathname === "/"],
+  ["the save of the mark", (request: Request) => (request.postData() ?? "").includes('"quote"')],
+] as const) {
+  test(`coming back before ${late} has arrived shows the new mark`, async ({ page }) => {
+    const { isHeld, letThrough } = await holdAction(page, isLate);
+    await open(page);
+    await select(page, "Every line looks new");
+    await choose(page, "Key idea");
+    await page.getByRole("link", { name: "Today" }).click();
+    await expect(page).toHaveURL("/");
+    await isHeld();
+    await page.goBack();
+    await expect(page).not.toHaveURL("/");
+    letThrough();
+    await expect(page.locator("mark")).toHaveCount(1);
+  });
+}
 
 for (const [size, viewport] of Object.entries({ phone, wide })) {
   test(`marks and their menu fit and pass axe in both themes: ${size}`, async ({ page }) => {

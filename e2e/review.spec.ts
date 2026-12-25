@@ -41,8 +41,9 @@ test("fail, skip, answer wrong, done with a summary, review, answer right, nothi
   await expect(page.locator("dl dd")).toHaveText(["1 skipped", "1 Got it, 2 Not yet", "1 exercise and 2 questions"]);
 
   await page.getByRole("link", { name: "Go to Today" }).click();
-  await expect(heading(page)).toHaveText("You are up to date");
-  await expect(page.getByText("1 exercise and 2 questions")).toBeVisible();
+  // They were answered today, so they wait quietly.
+  await expect(heading(page)).toHaveText("Done for today");
+  await expect(page.getByText("1 exercise and 2 questions", { exact: true })).toBeVisible();
   await page.reload();
   await page.getByRole("link", { name: "Go to Review" }).click();
   await expect(heading(page)).toHaveText("Review");

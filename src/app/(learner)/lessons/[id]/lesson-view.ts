@@ -9,7 +9,8 @@ import {
   type Scene,
   type Step,
 } from "@/content";
-import type { Answer, LessonProgress } from "@/progress";
+import { getSchedules, type Answer, type LessonProgress } from "@/progress";
+import { getLearnerDay } from "../../today";
 import type { Standing } from "./standing";
 
 /** What the learner may see once a question was answered. */
@@ -44,13 +45,25 @@ export interface LessonView extends Pick<Lesson, "id" | "title" | "timeBox" | "o
   steps: StepView[];
 }
 
-export function standingOf({ status, isEndSeen, exercises, questions }: LessonProgress): Standing {
+/**
+ * To review is also what is due again, as on Review. When that cannot be read, the rest is still true: what
+ * the learner did was saved before, and must not look lost.
+ */
+export async function readStanding(learnerId: string, { status, isEndSeen, exercises, questions }: LessonProgress): Promise<Standing> {
+  let schedules: Awaited<ReturnType<typeof getSchedules>> = new Map();
+  try {
+    schedules = await getSchedules(learnerId, await getLearnerDay(), [...questions.keys()]);
+  } catch (error) {
+    console.error("What is due could not be read.", error);
+  }
   return {
     isDone: status === "done",
     isEndSeen,
     exercises: Object.fromEntries([...exercises].map(([id, { state, isToReview }]) => [id, { state, isToReview }] as const)),
     questions: Object.fromEntries(
-      [...questions].map(([id, { state, answer, isToReview }]) => [id, { state, result: answer?.result ?? null, isToReview }] as const),
+      [...questions].map(([id, { state, answer, isToReview }]) =>
+        [id, { state, result: answer?.result ?? null, isToReview: isToReview || (schedules.get(id)?.isDue ?? false) }] as const,
+      ),
     ),
   };
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "question_answer" ADD COLUMN "compared_at" timestamp with time zone;

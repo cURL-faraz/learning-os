@@ -47,6 +47,10 @@ export interface MappedRoadmap {
 
 type Context = Omit<PlannerInput, "roadmaps" | "hasBrokenRoadmap">;
 
+/** The lesson's title where it can be opened, else the node's own. */
+export const titleOfNode = ({ lesson, title }: RoadmapNode, lessons: ReadonlyMap<string, { title: string }>): string =>
+  (lesson === undefined ? undefined : lessons.get(lesson)?.title) ?? title;
+
 /** The nodes of a roadmap at this depth and every started one, each with its state. */
 export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
   const { depth, lessons, progress } = context;
@@ -54,7 +58,7 @@ export function mapRoadmap(roadmap: Roadmap, context: Context): MappedRoadmap {
   const byId = new Map(all.map((node) => [node.id, node]));
   const isInDepth = (node: RoadmapNode) => depth === "deep" || node.depth === "job-ready";
   const outlineOf = (node: RoadmapNode) => (node.lesson === undefined ? undefined : lessons.get(node.lesson));
-  const titleOf = (node: RoadmapNode) => outlineOf(node)?.title ?? node.title;
+  const titleOf = (node: RoadmapNode) => titleOfNode(node, lessons);
   const recordOf = (node: RoadmapNode) => (node.lesson === undefined ? undefined : progress.get(node.lesson));
   const isDone = (node: RoadmapNode) => recordOf(node)?.status === "done";
 

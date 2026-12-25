@@ -2,6 +2,7 @@ import type { Lesson } from "@/content";
 import { getAllMarks } from "@/marks";
 import { getAnswers, getPassingCode, getProgress } from "@/progress";
 import { getAllQuestions } from "@/questions";
+import { getQuizQuestions } from "@/quiz";
 import { cheatSheetMarkdown } from "./markdown";
 import { getAllOwnNotes } from "./own-notes";
 import { makeCheatSheet, type CheatSheet } from "./sheet";
@@ -24,8 +25,9 @@ export async function getCheatSheets(learnerId: string, readLessons: ReadLessons
   const questions = Map.groupBy(await getAllQuestions(learnerId, read), ({ lessonId }) => lessonId);
   const ownNotes = await getAllOwnNotes(learnerId);
   const code = Map.groupBy(await getPassingCode(learnerId), ({ lessonId }) => lessonId);
+  const quizQuestions = Map.groupBy((await getQuizQuestions(learnerId)).filter(({ progress }) => progress.isToReview), ({ lessonId }) => lessonId);
   const withNotes = [...ownNotes].flatMap(([id, text]) => (text.trim() ? id : []));
-  const ids = [...new Set([...started.keys(), ...marks.keys(), ...questions.keys(), ...withNotes, ...code.keys()])];
+  const ids = [...new Set([...started.keys(), ...marks.keys(), ...questions.keys(), ...withNotes, ...code.keys(), ...quizQuestions.keys()])];
   await read(ids);
   const answers = await getAnswers(learnerId, lessons.values());
   const touchedAt = (id: string) => started.get(id)?.touchedAt.getTime() ?? 0;
@@ -38,6 +40,7 @@ export async function getCheatSheets(learnerId: string, readLessons: ReadLessons
         marks: marks.get(lessonId) ?? [],
         questions: questions.get(lessonId) ?? [],
         answers,
+        quizQuestions: quizQuestions.get(lessonId) ?? [],
         code: code.get(lessonId) ?? [],
         ownNotes: ownNotes.get(lessonId) ?? "",
       }),

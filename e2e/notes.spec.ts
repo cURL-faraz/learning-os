@@ -42,6 +42,18 @@ async function cutOff(page: Page) {
   await page.route("**/*", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
   return () => page.unroute("**/*");
 }
+/**
+ * From here on this tab gets no reply, and what it sends arrives only with `arrives`. It holds inside the page, because a
+ * tab that closes tries once more to save, and by then the browser may have forgotten that the tab was offline.
+ */
+const loseReplies = (page: Page, { arrives = false } = {}) =>
+  page.evaluate((arrives) => {
+    const send = window.fetch.bind(window);
+    window.fetch = async (...request) => {
+      if (arrives) await send(...request);
+      throw new TypeError("Failed to fetch");
+    };
+  }, arrives);
 
 /** What a learner leaves behind in some weeks, straight in the database. */
 async function learnALot() {
@@ -470,15 +482,14 @@ test("two tabs that were closed with different words lose neither", async ({ pag
     await open(tab, sheet);
     await press(tab, "Write a note");
   }
-  // For the whole browser: a tab that closes tries once more to save.
-  await context.setOffline(true);
   for (const [tab, words] of [[page, "From the first tab"], [other, "From the second tab"]] as const) {
+    await loseReplies(tab);
     await field(tab).fill(words);
     await expect(tab.getByText("Your notes could not be saved.")).toBeVisible();
   }
   await page.close({ runBeforeUnload: false });
   await other.close({ runBeforeUnload: false });
-  await context.setOffline(false);
+  expect(await savedNotes()).toEqual([]);
   const next = await context.newPage();
   await open(next, sheet);
   await expect(next.getByText("You also wrote this earlier, and it was not saved:")).toBeVisible();
@@ -493,6 +504,33 @@ test("two tabs that were closed with different words lose neither", async ({ pag
   await expect(own(next)).toContainText("From the first tab");
   await expect(next.getByText("You also wrote this earlier")).toHaveCount(0);
 });
+
+for (const arrives of ["first", "second"] as const) {
+  test(`two tabs that were closed with different words lose neither when the save of the ${arrives} one did arrive`, async ({ page, context }) => {
+    await start();
+    const other = await context.newPage();
+    for (const tab of [page, other]) {
+      await open(tab, sheet);
+      await press(tab, "Write a note");
+    }
+    for (const [tab, name] of [[page, "first"], [other, "second"]] as const) {
+      await loseReplies(tab, { arrives: name === arrives });
+      await field(tab).fill(`From the ${name} tab`);
+      await expect(tab.getByText("Your notes could not be saved.")).toBeVisible();
+    }
+    await page.close({ runBeforeUnload: false });
+    await other.close({ runBeforeUnload: false });
+    const waiting = arrives === "first" ? "second" : "first";
+    expect(await savedNotes()).toEqual([`From the ${arrives} tab`]);
+    const next = await context.newPage();
+    await open(next, sheet);
+    await expect(next.getByText("These notes were also changed in another tab or on another device:")).toBeVisible();
+    await expect(field(next)).toHaveValue(`From the ${waiting} tab`);
+    await expect(next.getByLabel("The other notes")).toHaveText(`From the ${arrives} tab`);
+    await press(next, "Keep both");
+    await expect.poll(savedNotes).toEqual([`From the ${waiting} tab\n\nFrom the ${arrives} tab`]);
+  });
+}
 
 test("the lesson has the words that were just written on the sheet, and knows them as the learner's own", async ({ page }) => {
   await start();

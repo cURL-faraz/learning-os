@@ -23,9 +23,14 @@ One term per concept. Use these words in code, UI, tests and prompts.
 | **Done** | A lesson whose last step was seen, with each exercise passed or skipped and each question answered. It stays done | complete, finished |
 | **Left** | What still holds a lesson back from being done | missing, incomplete |
 | **Got it / Partly / Not yet** | The three results of an answer | correct/wrong, score |
-| **To review** | Questions whose latest answer is not "Got it", and exercises skipped or opened and not passed since. The **Review** screen shows them | mistakes, backlog |
+| **To review** | Questions whose latest answer is not "Got it" or that are due, and exercises skipped or opened and not passed since. The **Review** screen shows them | mistakes, backlog |
 | **Visit** | Opening one step of a lesson from Review. It leaves the saved place as it is (ADR 9) | jump, detour |
-| **Quiz** | A set of questions served together | exam, test |
+| **Due** | A question whose time to come back has come, by FSRS (ADR 12) | overdue, late |
+| **Quiz** | A set of 3 to 8 questions served together, at most one a day | exam, test |
+| **Bank** | The checked questions of done lessons and earlier quizzes, from which the app makes a quiz | pool, archive |
+| **Mock interview** | Questions from the bank against the clock, with results only at the end | exam mode |
+| **Strength** | How well a node holds: Strong, Getting there, Weak or Too early to say | mastery, level, score |
+| **Study time** | Minutes in which the learner was active in a lesson, quiz, review or interview | screen time |
 | **Question** | One item in a quiz | quiz item, problem |
 | **Session** | What Today proposes for the time available | plan, sprint |
 | **Time box** | The minutes a lesson is meant to take | duration, estimate |

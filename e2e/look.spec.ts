@@ -1,6 +1,6 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { answerFixtureQuestions, databaseQuery, expect, learnerTest, test } from "./support/test";
+import { answeredWeeksAgo, answerFixtureQuestions, databaseQuery, expect, learnerTest, manyQuestions, studiedForAYear, test, withVaultFiles, yearOfLessons } from "./support/test";
 
 const background = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 
@@ -84,6 +84,39 @@ learnerTest("Review and Today with something to review fit 375px and pass axe in
   await expectScreensToFit(page, ["/", "/review", "/notes", "/notes#q=queue", "/notes/how-queues-work"]);
 });
 
+learnerTest("Today and Review after weeks away fit 375px and pass axe in both themes", async ({ page }) => {
+  await withVaultFiles(page, manyQuestions, async () => {
+    await answeredWeeksAgo();
+    await page.goto("/");
+    await expect(page.getByText("10 questions, about 10 minutes")).toBeVisible();
+    await expectScreensToFit(page, ["/", "/review"]);
+  });
+});
+
+learnerTest("Stats with nothing, one lesson and a year fits 375px and passes axe in both themes", async ({ page }) => {
+  await expectScreensToFit(page, ["/stats"]);
+  await databaseQuery(
+    "insert into lesson_progress (learner_id, lesson_id, trail, done_at) select id, 'how-queues-work', '{a}', now() from learner",
+  );
+  await answerFixtureQuestions();
+  await expectScreensToFit(page, ["/stats"]);
+  await withVaultFiles(page, yearOfLessons, async () => {
+    await studiedForAYear();
+    await expectScreensToFit(page, ["/stats"]);
+  });
+});
+
+learnerTest("the main menu fits 320px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  for (const path of ["/", "/stats"]) {
+    await page.goto(path);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    const tops = await page.getByRole("navigation", { name: "Main" }).getByRole("link").evaluateAll((links) => links.map((link) => link.getBoundingClientRect().top));
+    expect(tops).toHaveLength(4);
+    expect(new Set(tops).size).toBe(1);
+  }
+});
+
 learnerTest("the roadmap with its panel passes axe on a wide screen", async ({ page }) => {
   await page.goto("/roadmap");
   await expect(page.getByRole("complementary")).toBeVisible();
@@ -97,7 +130,7 @@ test("public screens fit 375px and pass axe in both themes", async ({ page }) =>
 learnerTest("everything is reachable by keyboard, with a visible focus ring", async ({ page }) => {
   await page.goto("/");
   const stops: string[] = [];
-  for (let i = 0; i < 11; i++) {
+  for (let i = 0; i < 12; i++) {
     await page.keyboard.press("Tab");
     const stop = await page.evaluate(() => {
       const element = document.activeElement as HTMLElement;
@@ -115,6 +148,7 @@ learnerTest("everything is reachable by keyboard, with a visible focus ring", as
     "Today",
     "Roadmap",
     "Notes",
+    "Stats",
     "Same as device",
     "Log out",
     "10minutes",

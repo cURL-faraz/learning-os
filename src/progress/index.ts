@@ -6,6 +6,8 @@ export {
   getAnswers,
   getLessonProgress,
   getProgress,
+  progressOf,
+  readLessonRows,
   recordAnswer,
   recordAttempt,
   recordSkip,
@@ -18,8 +20,10 @@ export {
   type LessonStatus,
   type QuestionProgress,
 } from "./lessons";
+export { getEvidence, readSavedAnswers, type Evidence, type SavedAnswer } from "./evidence";
 export { getAttempts, getPassingCode } from "./attempts";
-export { getReview, type ReviewItem } from "./review";
-export { LessonChangedError, type Answer } from "./answers";
+export { answersIn, getAnswersTo, getInterviewAnswers, getQuizAnswers, recordQuestionAnswer } from "./quiz-answers";
+export { getAnswerHistory, getReview, getSchedules, type AskedElsewhere, type Review, type ReviewItem } from "./review";
+export { LessonChangedError, readResponse, type Answer } from "./answers";
 export type { Place, ShownStep } from "./place";
 export { chooseDepth, chooseTime, getChoices, timeChoices, type Choices, type Depth, type TimeChoice } from "./choices";

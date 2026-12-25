@@ -166,8 +166,71 @@ export const questionAnswer = pgTable(
     response: jsonb("response").$type<unknown>().notNull(),
     result: text("result", { enum: ["got-it", "partly", "not-yet"] }).notNull(),
     answeredAt: moment("answered_at").notNull().defaultNow(),
+    /** When the learner compared an answer from an interview, and so saw the right one. Null means the same as `answered_at`. */
+    comparedAt: moment("compared_at"),
+    /** The quiz it was given in. Null for one given in a lesson or on Review. */
+    quizId: uuid("quiz_id").references(() => quiz.id, { onDelete: "set null" }),
+    /** The mock interview it was given in. */
+    interviewId: uuid("interview_id").references(() => interview.id, { onDelete: "set null" }),
   },
-  (table) => [index("question_answer_question_idx").on(table.learnerId, table.questionId)],
+  (table) => [
+    index("question_answer_question_idx").on(table.learnerId, table.questionId),
+    // A quiz asks each question once, also with two screens open.
+    uniqueIndex("question_answer_quiz_idx").on(table.quizId, table.questionId),
+    uniqueIndex("question_answer_interview_idx").on(table.interviewId, table.questionId),
+  ],
+);
+
+/**
+ * A quiz. It follows its file until it is opened, and stays as it is from then on (ADR 13). The quiz module
+ * owns it; what was answered is in `question_answer`.
+ */
+export const quiz = pgTable(
+  "quiz",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    learnerId: learnerId(),
+    origin: text("origin", { enum: ["exchange", "bank"] }).notNull(),
+    /** The day it is for, where its author is. One from the bank is for the learner's own day. */
+    day: date("day", { mode: "string" }).notNull(),
+    title: text("title").notNull(),
+    /** With their answers. The quiz module checks them. */
+    questions: jsonb("questions").$type<unknown>().notNull(),
+    /** Goes up when a corrected file takes the place of the first. A page names the one it shows. */
+    revision: integer("revision").notNull().default(1),
+    openedAt: moment("opened_at"),
+    /** When its last question was answered. */
+    finishedAt: moment("finished_at"),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    uniqueIndex("quiz_exchange_day_idx").on(table.learnerId, table.day).where(sql`${table.origin} = 'exchange'`),
+    uniqueIndex("quiz_bank_day_idx").on(table.learnerId, table.day).where(sql`${table.origin} = 'bank'`),
+  ],
+);
+
+/**
+ * A mock interview, with its questions as they were when it began (ADR 13). The quiz module owns it. An answer
+ * goes to `question_answer` once the learner has compared it.
+ */
+export const interview = pgTable(
+  "interview",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    learnerId: learnerId(),
+    minutes: integer("minutes").notNull(),
+    questions: jsonb("questions").$type<unknown>().notNull(),
+    /** By question id: what was chosen or written, or null when it was left out. */
+    given: jsonb("given").$type<Record<string, string[] | null>>().notNull().default({}),
+    /** By question id: when that was. Those from before this was kept are not in it. */
+    givenAt: jsonb("given_at").$type<Record<string, string>>().notNull().default({}),
+    beganAt: moment("began_at").notNull(),
+    /** Null for one that is not over, or that was left and ended by itself. */
+    endedAt: moment("ended_at"),
+    /** When its last answer was compared. */
+    finishedAt: moment("finished_at"),
+  },
+  (table) => [index("interview_learner_idx").on(table.learnerId, table.beganAt)],
 );
 
 /** The learner's last choices on Today and Roadmap, the same on every device. */
@@ -247,7 +310,7 @@ export const syncState = pgTable(
   "sync_state",
   {
     learnerId: learnerId(),
-    kind: text("kind", { enum: ["notes", "due", "answers"] }).notNull(),
+    kind: text("kind", { enum: ["notes", "due", "answers", "quizzes"] }).notNull(),
     repository: text("repository").notNull(),
     /** By path: the hash of a file that was written or what it says, or what became of one that was read. The sync module checks it. */
     files: jsonb("files").$type<unknown>(),
@@ -270,6 +333,8 @@ export const syncRun = pgTable("sync_run", {
   holder: uuid("holder"),
   /** A holder that ended early is not waited for longer than this. */
   heldUntil: moment("held_until"),
+  /** Someone is waiting for the next run, so it begins without waiting for a quiet moment. */
+  isUrgent: boolean("is_urgent").notNull().default(false),
 });
 
 /** What the learner wrote on a lesson's cheat sheet, as Markdown. The notes module owns it. */
@@ -285,3 +350,23 @@ export const ownNotes = pgTable(
   },
   (table) => [primaryKey({ columns: [table.learnerId, table.lessonId] })],
 );
+
+/** The minutes the learner studied on each of their days. The studytime module owns both tables. */
+export const studyTime = pgTable(
+  "study_time",
+  {
+    learnerId: learnerId(),
+    day: date("day", { mode: "string" }).notNull(),
+    kind: text("kind", { enum: ["lesson", "quiz", "review", "interview"] }).notNull(),
+    minutes: integer("minutes").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.day, table.kind] })],
+);
+
+/** Up to when study time is counted, so that no stretch of time counts twice. One row, for all tabs and devices. */
+export const studyClock = pgTable("study_clock", {
+  learnerId: learnerId().primaryKey(),
+  countedUntil: moment("counted_until").notNull(),
+  /** The last message that counted. */
+  messageId: uuid("message_id").notNull(),
+});

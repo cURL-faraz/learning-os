@@ -3,6 +3,8 @@ import type { Attempt } from "@/attempts";
 import type { Exercise, Lesson, Part, Question } from "@/content";
 import { exerciseAttempt, getDb, lessonProgress, openedSolution, questionAnswer, skippedExercise, type Db } from "@/db";
 import { getStops } from "@/marks";
+import { storable } from "@/text";
+import type { Evidence, SavedAnswer } from "./evidence";
 import { judge, LessonChangedError, readResponse, type Answer } from "./answers";
 import { goTo, hasReachedEnd, nowhere, placeIn, stepOf, trailTo, type Place, type ShownStep, type Trails } from "./place";
 
@@ -64,6 +66,9 @@ const isLeftIn = ({ exercises, questions }: Work) => (part: Part): boolean => {
   return part.kind === "question" && questions.get(part.question.id)?.state === "left";
 };
 
+/** In the order they were started. */
+export const readLessonRows = (db: Pick<Db, "select">, learnerId: string) => db.select().from(lessonProgress).where(eq(lessonProgress.learnerId, learnerId)).orderBy(lessonProgress.startedAt);
+
 /**
  * Every lesson the learner started or finished, by id and in the order they were started, with the place
  * in the lesson as it is now. Lessons that are not here are new. One that was not passed in keeps its status, at step 0.
@@ -72,11 +77,12 @@ const isLeftIn = ({ exercises, questions }: Work) => (part: Part): boolean => {
 export async function getProgress(
   learnerId: string,
   lessons: Iterable<Lesson>,
+  evidence?: Evidence,
 ): Promise<ReadonlyMap<string, LessonRecord>> {
   const db = await getDb();
   const byId = new Map([...lessons].map((lesson) => [lesson.id, lesson]));
-  const rows = await db.select().from(lessonProgress).where(eq(lessonProgress.learnerId, learnerId)).orderBy(lessonProgress.startedAt);
-  const isLeft = isLeftIn(await readWork(db, learnerId, [...byId.values()]));
+  const rows = evidence?.lessons ?? (await readLessonRows(db, learnerId));
+  const isLeft = isLeftIn(await readWork(db, learnerId, [...byId.values()], evidence));
   const stops = await getStops(db, learnerId, byId.values());
   const records = new Map(
     rows.map((row): [string, LessonRecord] => {
@@ -112,9 +118,6 @@ export async function recordStep(learnerId: string, lesson: Lesson, shown: Shown
 
 /** Only a page from before code was saved leaves the rest out. */
 type NewAttempt = Pick<Attempt, "passed" | "durationMs"> & { [Key in "id" | "code" | "results"]?: Attempt[Key] | undefined };
-
-/** Postgres takes no zero character, and no half of a surrogate pair in JSON. A learner's code can hold and print both. */
-const storable = (text: string) => text.toWellFormed().replaceAll("\0", "\uFFFD");
 
 /** One run of an exercise's tests. The same id twice is saved once. */
 export async function recordAttempt(
@@ -252,33 +255,23 @@ export async function getAnswers(learnerId: string, lessons: Iterable<Lesson>): 
 }
 
 /** The one place that says what is left and what is to review (ADR 9). */
-export async function readWork(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work> {
+export async function readWork(tx: Tx, learnerId: string, lessons: Lesson[], evidence?: Evidence): Promise<Work> {
   return {
-    exercises: await readExercises(tx, learnerId, lessons),
-    questions: await readQuestions(tx, learnerId, lessons),
+    exercises: await readExercises(tx, learnerId, lessons, evidence),
+    questions: evidence ? progressOf(lessons.flatMap(questionsOf), evidence.answers) : await readQuestions(tx, learnerId, lessons),
   };
 }
 
-async function readExercises(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work["exercises"]> {
+type ExerciseEvents = Pick<Evidence, "passed" | "opened" | "skipped">;
+
+async function readExercises(tx: Tx, learnerId: string, lessons: Lesson[], evidence?: ExerciseEvents): Promise<Work["exercises"]> {
   const ids = lessons.flatMap(exercisesOf).map(({ id }) => id);
   if (!ids.length) return new Map<string, ExerciseProgress>();
-  const passed = await passedAmong(tx, learnerId, ids);
-  const rows = await tx
-    .select({ exerciseId: openedSolution.exerciseId })
-    .from(openedSolution)
-    .where(
-      and(
-        eq(openedSolution.learnerId, learnerId),
-        inArray(openedSolution.exerciseId, ids),
-        eq(openedSolution.beforePassing, true),
-      ),
-    );
-  const opened = new Set(rows.map(({ exerciseId }) => exerciseId));
-  const skips = await tx
-    .select({ exerciseId: skippedExercise.exerciseId })
-    .from(skippedExercise)
-    .where(and(eq(skippedExercise.learnerId, learnerId), inArray(skippedExercise.exerciseId, ids)));
-  const skipped = new Set(skips.map(({ exerciseId }) => exerciseId));
+  const { passed, opened, skipped } = evidence ?? {
+    passed: await passedAmong(tx, learnerId, ids),
+    opened: await openedAmong(tx, learnerId, ids),
+    skipped: await skippedAmong(tx, learnerId, ids),
+  };
   return new Map<string, ExerciseProgress>(
     ids.map((id) => {
       const state = passed.has(id) ? "passed" : skipped.has(id) ? "skipped" : "left";
@@ -288,22 +281,28 @@ async function readExercises(tx: Tx, learnerId: string, lessons: Lesson[]): Prom
   );
 }
 
-async function passedAmong(tx: Tx, learnerId: string, ids: string[]): Promise<Set<string>> {
-  const rows = await tx
-    .selectDistinctOn([exerciseAttempt.exerciseId], { exerciseId: exerciseAttempt.exerciseId })
-    .from(exerciseAttempt)
-    .where(
-      and(
-        eq(exerciseAttempt.learnerId, learnerId),
-        inArray(exerciseAttempt.exerciseId, ids),
-        eq(exerciseAttempt.passed, true),
-      ),
-    );
-  return new Set(rows.map(({ exerciseId }) => exerciseId));
+const idsOf = (rows: { exerciseId: string }[]): Set<string> => new Set(rows.map(({ exerciseId }) => exerciseId));
+
+/** Those of these exercises that have passed, or of all. */
+export async function passedAmong(tx: Pick<Db, "selectDistinctOn">, learnerId: string, ids?: string[]): Promise<Set<string>> {
+  const { exerciseId, learnerId: who, passed } = exerciseAttempt;
+  return idsOf(await tx.selectDistinctOn([exerciseId], { exerciseId }).from(exerciseAttempt).where(and(eq(who, learnerId), ids && inArray(exerciseId, ids), eq(passed, true))));
 }
 
-async function readQuestions(tx: Tx, learnerId: string, lessons: Lesson[]): Promise<Work["questions"]> {
-  const questions = lessons.flatMap(questionsOf);
+/** The same for those whose solution was opened before they passed. */
+export async function openedAmong(tx: Pick<Db, "select">, learnerId: string, ids?: string[]): Promise<Set<string>> {
+  const { exerciseId, learnerId: who, beforePassing } = openedSolution;
+  return idsOf(await tx.select({ exerciseId }).from(openedSolution).where(and(eq(who, learnerId), ids && inArray(exerciseId, ids), eq(beforePassing, true))));
+}
+
+export async function skippedAmong(tx: Pick<Db, "select">, learnerId: string, ids?: string[]): Promise<Set<string>> {
+  const { exerciseId, learnerId: who } = skippedExercise;
+  return idsOf(await tx.select({ exerciseId }).from(skippedExercise).where(and(eq(who, learnerId), ids && inArray(exerciseId, ids))));
+}
+
+const readQuestions = (tx: Tx, learnerId: string, lessons: Lesson[]) => readAnswersTo(tx, learnerId, lessons.flatMap(questionsOf));
+
+export async function readAnswersTo(tx: Tx, learnerId: string, questions: Question[]): Promise<Work["questions"]> {
   if (!questions.length) return new Map<string, QuestionProgress>();
   const { questionId, response, result, answeredAt } = questionAnswer;
   const rows = await tx
@@ -311,7 +310,12 @@ async function readQuestions(tx: Tx, learnerId: string, lessons: Lesson[]): Prom
     .from(questionAnswer)
     .where(and(eq(questionAnswer.learnerId, learnerId), inArray(questionId, questions.map(({ id }) => id))))
     .orderBy(questionId, desc(answeredAt), desc(questionAnswer.id));
-  const latest = new Map(rows.map((row) => [row.questionId, row]));
+  return progressOf(questions, rows);
+}
+
+/** From these answers, of which the last one to a question is the latest. */
+export function progressOf(questions: readonly Question[], answers: readonly Pick<SavedAnswer, "questionId" | "response" | "result">[]): Work["questions"] {
+  const latest = new Map(answers.map((row) => [row.questionId, row]));
   return new Map<string, QuestionProgress>(
     questions.map((question) => {
       const saved = latest.get(question.id);

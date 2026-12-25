@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Results } from "@/attempts";
 import type { Lesson, Part } from "@/content";
+import type { LearnerDay } from "@/days";
 import { exerciseAttempt, getDb, learner, lessonProgress, openedSolution, questionAnswer, skippedExercise } from "@/db";
 import { saveMarks } from "@/marks";
 import { planSession } from "@/planner";
@@ -10,11 +11,13 @@ import { stubEnv } from "../../tests/support/env";
 import {
   chooseDepth,
   chooseTime,
+  getAnswerHistory,
   getAttempts,
   getChoices,
   getLessonProgress,
   getProgress,
   getReview,
+  getSchedules,
   recordAnswer,
   recordAttempt,
   recordSkip,
@@ -70,10 +73,20 @@ const answer = async (now: Lesson, questionId: string, response: string[], selfR
   (await recordAnswer(me, now, { questionId, response, ...(selfRating && { selfRating }) })).questions.get(questionId)?.answer?.result;
 /** What is left to review, by id. */
 const toReview = async (...lessons: Lesson[]) =>
-  (await getReview(me, lessons)).map((item) => (item.kind === "question" ? item.question.id : item.exercise.id));
+  (await getReview(me, lessons, thisDay())).items.map((item) => (item.kind === "question" ? item.question.id : item.exercise.id));
+const utc = (today: string): LearnerDay => ({ today, timeZone: undefined });
+const thisDay = () => utc(new Date().toISOString().slice(0, 10));
 /** The learner is at this step of the lesson as it is now. */
 const recordStep = (learnerId: string, now: Lesson, index: number, isSeen = true) =>
   recordStepAt(learnerId, now, { index, title: now.steps[index]?.title ?? "", isSeen });
+const unstorable = "Zero \0 and half \uD83D.";
+
+test("typed words that the database cannot hold as they are are saved without those characters", async () => {
+  const now = lesson(["a"], [short]);
+  const { questions } = await recordAnswer(me, now, { questionId: "why", response: [unstorable], selfRating: "partly" });
+  expect(questions.get("why")?.answer).toEqual({ response: ["Zero \uFFFD and half \uFFFD."], result: "partly" });
+});
+
 const withExercises = (titles: string[], exercises: Record<number, string>): Lesson => {
   const plain = lesson(titles);
   return {
@@ -180,7 +193,7 @@ test("to review are the questions without Got it, and the exercises skipped or o
   await recordAttempt(me, hard, "passed", { passed: true, durationMs: 1 });
   await recordSolutionOpened(me, hard, "passed");
   expect(await toReview(quiz, hard)).toEqual(["one", "why", "opened", "skipped"]);
-  expect(await getReview(me, [hard])).toMatchObject([
+  expect((await getReview(me, [hard], thisDay())).items).toMatchObject([
     { kind: "exercise", step: 1, wasSkipped: false },
     { kind: "exercise", step: 2, wasSkipped: true },
   ]);
@@ -192,6 +205,97 @@ test("to review are the questions without Got it, and the exercises skipped or o
   // Only the latest answer counts.
   await answer(quiz, "one", ["A"]);
   expect(await toReview(quiz, hard)).toEqual(["one"]);
+});
+
+/** An answer from some day in the past, straight in the database. */
+const answered = async (questionId: string, at: string, result: "got-it" | "partly" | "not-yet" = "got-it", response: unknown = ["mine"]) => {
+  await (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId: "l", questionId, nodeIds: [], response, result, answeredAt: new Date(at) });
+};
+const why = (id: string): Part => ({ kind: "question", question: { id, kind: "short", prompt: "p", answer: "model", explanation: "e", nodes: [] } });
+
+test("a question that was Got it comes back on its day, and says it is there because it is due", async () => {
+  const quiz = lesson(["a"], [why("q")]);
+  await answered("q", "2026-03-01T12:00:00Z");
+  expect(await getReview(me, [quiz], utc("2026-03-02"))).toEqual({ items: [], nextDue: "2026-03-03", reviewedToday: [] });
+  expect(await getReview(me, [quiz], utc("2026-03-03"))).toMatchObject({ items: [{ kind: "question", question: { id: "q" }, why: "due" }], nextDue: null });
+  // Where it is a day later already.
+  expect((await getReview(me, [quiz], { today: "2026-03-03", timeZone: "Pacific/Kiritimati" })).items).toEqual([]);
+  // Got it today is not due today; not Got it stays, whatever its day.
+  await answer(quiz, "q", ["mine"], "got-it");
+  expect(await toReview(quiz)).toEqual([]);
+  await answer(quiz, "q", ["mine"], "partly");
+  expect((await getReview(me, [quiz], thisDay())).items).toMatchObject([{ why: "not-got-it" }]);
+});
+
+test("first what was not Got it, then what is most likely forgotten, then exercises", async () => {
+  const quiz = lesson(["a", "b"], [why("fresher"), why("missed"), why("older"), why("later"), exercise("task")]);
+  await answered("fresher", "2026-03-20T12:00:00Z");
+  await answered("missed", "2026-03-24T12:00:00Z", "not-yet");
+  await answered("older", "2026-03-01T12:00:00Z");
+  for (const day of ["2026-03-01", "2026-03-03", "2026-03-20"]) await answered("later", `${day}T12:00:00Z`);
+  await recordSkip(me, quiz, "task");
+  const { items, nextDue } = await getReview(me, [quiz], utc("2026-03-25"));
+  expect(items.map((item) => (item.kind === "question" ? item.question.id : item.exercise.id))).toEqual(["missed", "older", "fresher", "task"]);
+  expect(nextDue).toMatch(/^2026-0[4-9]/);
+});
+
+test("a question from a quiz follows the same rules as one of a lesson, and stands in the same order", async () => {
+  const about = lesson(["a"], [why("older")]);
+  const asked = (id: string, isToReview = false) => ({ lesson: about, question: { id, kind: "short" as const, prompt: "p", answer: "model", explanation: "e", nodes: [] }, isToReview });
+  await answered("older", "2026-03-01T12:00:00Z");
+  await answered("2026-03-10-1", "2026-03-10T12:00:00Z");
+  await answered("2026-03-10-2", "2026-03-10T12:00:00Z", "not-yet");
+  await answered("2026-03-10-3", "2026-03-10T12:00:00Z", "not-yet");
+  await answered("2026-03-10-3", "2026-03-25T12:00:00Z", "partly");
+  const review = await getReview(me, [about], utc("2026-03-25"), [asked("2026-03-10-1"), asked("2026-03-10-2", true), asked("2026-03-10-3", true), asked("2026-03-10-4")]);
+  expect(review.items.map((item) => item.kind === "question" && [item.question.id, item.why, item.isFromQuiz, item.isAnsweredToday])).toEqual([
+    ["2026-03-10-2", "not-got-it", true, false],
+    ["older", "due", false, false],
+    ["2026-03-10-1", "due", true, false],
+    ["2026-03-10-3", "not-got-it", true, true],
+  ]);
+  expect(review.reviewedToday).toEqual(["short"]);
+  expect((await getReview(me, [], utc("2026-03-11"), [asked("2026-03-10-1")])).nextDue).toBe("2026-03-12");
+});
+
+test("what was compared today stands last like what was answered today, counts for the portion, and comes back tomorrow at the earliest", async () => {
+  const quiz = lesson(["a"], ["missed", "held", "older"].map(why));
+  const compare = async (questionId: string, result: "got-it" | "not-yet") =>
+    (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId: "l", questionId, nodeIds: [], response: ["mine"], result, answeredAt: new Date("2026-03-01T12:00:00Z"), comparedAt: new Date("2026-03-09T12:00:00Z") });
+  await compare("missed", "not-yet");
+  await compare("held", "got-it");
+  await answered("older", "2026-03-01T12:00:00Z");
+  const shown = async (day: string) => (await getReview(me, [quiz], utc(day))).items.map((item) => item.kind === "question" && [item.question.id, item.isAnsweredToday]);
+  expect(await shown("2026-03-09")).toEqual([["older", false], ["missed", true]]);
+  expect(await getReview(me, [quiz], utc("2026-03-09"))).toMatchObject({ nextDue: "2026-03-10", reviewedToday: ["short", "short"] });
+  expect((await shown("2026-03-10")).map((one) => one && one[1])).toEqual([false, false, false]);
+});
+
+test("a due question whose lesson is gone or was edited breaks nothing", async () => {
+  await answered("gone", "2026-03-01T12:00:00Z");
+  await answered("one", "2026-03-01T12:00:00Z", "got-it", ["an option that is gone"]);
+  await answered("many", "2026-03-01T12:00:00Z", "got-it", { not: "an answer" });
+  const { items, nextDue } = await getReview(me, [lesson(["a"], [single, multiple])], utc("2026-04-01"));
+  // They were right, so they come back when due, as they are now.
+  expect(items).toMatchObject([{ question: { id: "one" }, why: "due" }, { question: { id: "many" }, why: "due" }]);
+  expect(nextDue).toBeNull();
+  expect(await getReview(me, [], utc("2026-04-01"))).toEqual({ items: [], nextDue: null, reviewedToday: [] });
+  // The schedule itself knows every question that was ever answered, in a lesson or not.
+  expect([...(await getSchedules(me, utc("2026-04-01"))).keys()].sort()).toEqual(["gone", "many", "one"]);
+  expect([...(await getSchedules(me, utc("2026-04-01"), ["one", "never"])).keys()]).toEqual(["one"]);
+});
+
+test("some thousand answers are read with one query", async () => {
+  const db = await getDb();
+  await db.insert(questionAnswer).values(
+    Array.from({ length: 3000 }, (_, index) => ({ learnerId: me, lessonId: "l", questionId: `q${index % 300}`, nodeIds: [], response: ["mine"], result: "got-it" as const, answeredAt: new Date(Date.UTC(2026, 0, 1, index)) })),
+  );
+  const select = vi.spyOn(db, "select");
+  const start = performance.now();
+  expect((await getSchedules(me, utc("2028-06-01"))).size).toBe(300);
+  // It takes about 30, most of it in the database. The rest is room for a busy machine.
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect(select).toHaveBeenCalledTimes(1);
 });
 
 test("of two answers at once, the one saved last is the latest", async () => {
@@ -607,4 +711,15 @@ test("a lesson whose place was never saved is started at its stop mark, for the 
   const place = { status: "started", step: 1, lastStep: 2, isAtStop: true };
   expect(await getLessonProgress(me, marked)).toMatchObject(place);
   expect((await getProgress(me, [marked])).get("l")).toMatchObject({ ...place, doneAt: null, touchedAt: expect.any(Date) as Date });
+});
+
+test("every answer ever given comes in order, also those to questions that no lesson has", async () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 2, 1, 12, 0, second));
+  const row = (questionId: string, second: number, result: "got-it" | "partly") =>
+    ({ learnerId: me, lessonId: "gone", questionId, nodeIds: ["queues"], response: ["x"], result, answeredAt: at(second) });
+  await (await getDb()).insert(questionAnswer).values([row("2027-01-05-1", 2, "partly"), row("one", 1, "got-it")]);
+  expect(await getAnswerHistory(me)).toEqual([
+    { questionId: "one", nodeIds: ["queues"], result: "got-it", answeredAt: at(1), comparedAt: null },
+    { questionId: "2027-01-05-1", nodeIds: ["queues"], result: "partly", answeredAt: at(2), comparedAt: null },
+  ]);
 });

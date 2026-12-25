@@ -1,17 +1,20 @@
+import { dayIn, daysBetween } from "@/days";
+
 export const TIME_ZONE_COOKIE = "time-zone";
 
-/**
- * The date where the learner is, as `2026-03-01`. The server and the browser both use it, so they agree
- * on when a day ends. Without a usable time zone the date is the one in UTC.
- */
-export function localDay(moment: Date, timeZone = "UTC"): string {
-  try {
-    // Swedish writes dates in this order.
-    return moment.toLocaleDateString("sv-SE", { timeZone });
-  } catch {
-    return moment.toISOString().slice(0, 10);
-  }
+/** The date where the learner is. The server and the browser both use it, so they agree on when a day ends. */
+export const localDay = (moment: Date, timeZone?: string): string => dayIn(timeZone)(moment);
+
+/** When a later day is, to follow a verb: "tomorrow", "on Monday", "on 3 February". */
+export function whenIs(day: string, today: string): string {
+  const away = daysBetween(today, day);
+  if (away === 1) return "tomorrow";
+  const options: Intl.DateTimeFormatOptions = away < 7 ? { weekday: "long" } : { day: "numeric", month: "long", ...(away > 300 && { year: "numeric" }) };
+  return `on ${new Date(day).toLocaleDateString("en-GB", { ...options, timeZone: "UTC" })}`;
 }
+
+/** `1 March 2026`. */
+export const shownDay = (day: string): string => new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
 /** In the learner's own time, or UTC and saying so. */
 export function shownMoment(moment: Date, timeZone?: string): string {

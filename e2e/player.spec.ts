@@ -118,7 +118,7 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
   ]);
 
   await page.getByRole("link", { name: "Go to Today" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("You are up to date");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Done for today");
   await page.getByRole("link", { name: "Roadmap", exact: true }).click();
   await expect(page.getByRole("listitem").getByRole("button", { name: "How does a queue work? Queues · Done" })).toBeVisible();
   expect(errors).toEqual([]);
@@ -871,7 +871,7 @@ test("a short answer keeps its words while Compare waits, and a missing model an
   await failSaves(page);
   await text.fill("Everyone waits");
   await short.getByRole("button", { name: "Compare" }).click();
-  await expect(short.getByText("The model answer could not be loaded. Try once more.")).toBeVisible();
+  await expect(short.getByText("The model answer could not be loaded.")).toBeVisible();
   await letSavesPass(page);
 
   const { promise: released, resolve: release } = Promise.withResolvers<undefined>();
@@ -879,7 +879,7 @@ test("a short answer keeps its words while Compare waits, and a missing model an
     await released;
     await route.continue();
   });
-  await short.getByRole("button", { name: "Compare" }).click();
+  await short.getByRole("button", { name: "Try again" }).click();
   await expect(text).toHaveAttribute("readonly");
   await text.press("End");
   await page.keyboard.type(" and more");

@@ -3,6 +3,7 @@
 // `"` in it that is not markup is escaped, so tags can be told from text without a parser.
 
 export { withoutHidden } from "./hidden";
+export { storable } from "./storable";
 
 /** One paragraph, list, table, quotation or piece of code. */
 export interface Block {
