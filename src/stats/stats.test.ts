@@ -15,7 +15,7 @@ const strengthIn = (given: AnswerGiven[], timeZone?: string) => strengthsOf(give
 const strength = (...given: string[]) => strengthIn(answers(...given));
 
 test("under 3 answers it is too early to say", () => {
-  expect(strength("a N")).toEqual({ level: "too-early", results: ["not-yet"] });
+  expect(strength("a N")).toEqual({ level: "too-early", results: ["not-yet"], isLaterDayMissing: false });
   expect(strength("a N", "b N")?.level).toBe("too-early");
   expect(strength("a N", "b N", "c N")?.level).toBe("weak");
 });
@@ -36,6 +36,11 @@ test("strong needs 80%, and one Got it at least a day after an earlier answer to
   expect(strength("a G 01", "a P 02", "b G 01", "c G 01")?.level).toBe("getting-there"); // 3½ of 4; what came back was Partly
 });
 
+test("it says when only the day is missing to be strong", () => {
+  expect(strength("a G 01", "b G 01", "c G 01")?.isLaterDayMissing).toBe(true);
+  expect(strength("a G 01", "b G 01", "c N 01")?.isLaterDayMissing).toBe(false);
+});
+
 test("a day later is a later day where the learner is", () => {
   const given = answers("a G", "a G", "b G", "c G");
   const at = (first: string, second: string) => given.map((answer, index) => ({ ...answer, answeredAt: new Date(index === 1 ? second : first) }));
@@ -46,13 +51,13 @@ test("a day later is a later day where the learner is", () => {
 
 test("only the last 2 answers to a question count", () => {
   expect(strength("a N 01", "a N 02", "a N 03", "a G 04", "a G 05")?.level).toBe("too-early");
-  expect(strength("a N 01", "a N 02", "a G 03", "a G 04", "b G 04")).toEqual({ level: "strong", results: ["got-it", "got-it", "got-it"] });
+  expect(strength("a N 01", "a N 02", "a G 03", "a G 04", "b G 04")).toEqual({ level: "strong", results: ["got-it", "got-it", "got-it"], isLaterDayMissing: false });
 });
 
 test("only the last 10 of those count", () => {
   const old = ["a N 01", "b N 01", "c N 01"];
   const late = Array.from({ length: 10 }, (_, index) => `q${index} ${index < 5 ? "G" : "N"} 02`);
-  expect(strength(...old, ...late)).toEqual({ level: "getting-there", results: [...Array<Result>(5).fill("got-it"), ...Array<Result>(5).fill("not-yet")] });
+  expect(strength(...old, ...late)).toMatchObject({ level: "getting-there", results: [...Array<Result>(5).fill("got-it"), ...Array<Result>(5).fill("not-yet")] });
   // The earlier answer that makes it a day later may itself be too old to count.
   expect(strength("a G 01", ...Array.from({ length: 9 }, (_, index) => `q${index} G 02`), "a G 02")?.level).toBe("strong");
 });

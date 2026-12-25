@@ -15,6 +15,8 @@ export interface Strength {
   level: "weak" | "getting-there" | "strong" | "too-early";
   /** The answers it is made of, the oldest first. */
   results: Result[];
+  /** It would be strong, had one of them been Got it a day or more after an earlier answer to its question. */
+  isLaterDayMissing: boolean;
 }
 
 const FEWEST = 3;
@@ -37,18 +39,20 @@ export function strengthsOf(answers: readonly AnswerGiven[], timeZone: string | 
     [...counted].map(([nodeId, latest]) => {
       const results = latest.map(({ result }) => result).reverse();
       const hasHeld = latest.some((answer) => answer.result === "got-it" && cameBack.has(answer));
-      return [nodeId, { level: levelOf(results, hasHeld), results }];
+      const level = levelOf(results);
+      const isLaterDayMissing = level === "strong" && !hasHeld;
+      return [nodeId, { level: isLaterDayMissing ? "getting-there" : level, results, isLaterDayMissing }];
     }),
   );
 }
 
-function levelOf(results: readonly Result[], hasHeld: boolean): Strength["level"] {
+function levelOf(results: readonly Result[]): Strength["level"] {
   if (results.length < FEWEST) return "too-early";
   const amount = (wanted: Result) => results.filter((result) => result === wanted).length;
   // Counted in halves, so that every number is whole.
   const [halves, all] = [2 * amount("got-it") + amount("partly"), 2 * results.length];
   if (halves * 100 < all * 50) return "weak";
-  return halves * 100 >= all * 80 && hasHeld ? "strong" : "getting-there";
+  return halves * 100 >= all * 80 ? "strong" : "getting-there";
 }
 
 /** How many of the questions that came back a day or more later were Got it then. */

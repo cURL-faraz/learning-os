@@ -39,9 +39,9 @@ export default async function ReviewPage() {
   });
   return (
     <>
-      {items.length + questions.length > 0 && <StudyTimer kind="review" />}
       <ReviewList lessons={byLesson(items, first)} hasParked={questions.length > 0} next={nextDue && whenIs(nextDue, today)} />
       <ParkedList questions={questions} titles={Object.fromEntries(titles)} askName={getAnswerProvider()?.name ?? null} />
+      {items.length + questions.length > 0 && <StudyTimer kind="review" />}
     </>
   );
 }
