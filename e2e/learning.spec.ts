@@ -1,5 +1,5 @@
-import type { Page } from "@playwright/test";
-import { databaseQuery, expect, goToStep, learnerTest as test, withVaultFiles } from "./support/test";
+import type { Page, Request } from "@playwright/test";
+import { databaseQuery, expect, goToStep, holdAction, learnerTest as test, withVaultFiles } from "./support/test";
 
 const start = (page: Page) => page.getByRole("link", { name: "Start", exact: true });
 const resume = (page: Page) => page.getByRole("link", { name: "Resume", exact: true });
@@ -44,6 +44,97 @@ test("leaving a lesson and going back to it opens the step that was left", async
   await expect(node(page, "You are here How does a queue work? Queues · Started, 6 min left")).toBeVisible();
   await page.goBack();
   await expect(page.getByText("Step 3 of 5")).toBeVisible();
+});
+
+const savedPlace = () => databaseQuery("select cardinality(trail) as step from lesson_progress");
+
+for (const [late, isLate] of [
+  ["the reply that drops the old copy", (request: Request) => new URL(request.url()).pathname === "/roadmap"],
+  ["the save of the last step", (request: Request) => (request.postData() ?? "").includes('"index":2')],
+] as const) {
+  test(`going back to a lesson before ${late} has arrived opens the step that was left, and keeps the place`, async ({ page }) => {
+    const { isHeld, letThrough } = await holdAction(page, isLate);
+    await page.goto("/lessons/how-queues-work");
+    await goToStep(page, 2);
+    await goToStep(page, 3);
+    await page.getByRole("link", { name: "Roadmap", exact: true }).click();
+    await expect(page).toHaveURL("/roadmap");
+    await isHeld();
+    await page.goBack();
+    await expect(page.getByRole("heading", { level: 1, name: "How does a queue work?" })).toBeVisible();
+    await expect(page.getByText("Step 1 of 5")).toHaveCount(0);
+    letThrough();
+    await expect(page.getByText("Step 3 of 5")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(await savedPlace()).toEqual([{ step: 3 }]);
+    await expect(page.getByText("Step 3 of 5")).toBeVisible();
+  });
+}
+
+/** What `showFresh` sends: it has nothing to say. */
+const isAskedAnew = (request: Request) => request.method() === "POST" && request.postData() === "[]";
+const lessonLeftAtStep3 = async (page: Page) => {
+  await page.goto("/lessons/how-queues-work");
+  await goToStep(page, 2);
+  await goToStep(page, 3);
+  await page.getByRole("link", { name: "Roadmap", exact: true }).click();
+  await expect(page).toHaveURL("/roadmap");
+};
+/** Longer than the lesson waits for a newer copy. */
+const afterTheWait = { timeout: 8000 };
+
+for (const [what, isLate, most] of [
+  ["the save of the last step", (request: Request) => (request.postData() ?? "").includes('"index":2'), 1],
+  ["the reply with the new copy", isAskedAnew, Infinity],
+] as const) {
+  test(`${what} never comes: the lesson opens where it was left, and stays as it is when it comes after all`, async ({ page }) => {
+    const { isHeld, letThrough } = await holdAction(page, isLate, most);
+    await lessonLeftAtStep3(page);
+    await isHeld();
+    await page.goBack();
+    await expect(page.getByText("Opening the step you left…")).toBeVisible();
+    await expect(page.getByText("Step 3 of 5")).toBeVisible(afterTheWait);
+    await goToStep(page, 4);
+    if (most === 1) await expect.poll(savedPlace).toEqual([{ step: 4 }]);
+    await page.evaluate(() => { window.scrollTo({ top: 60, behavior: "instant" }); });
+    const place = await page.evaluate(() => window.scrollY);
+    letThrough();
+    await page.waitForLoadState("networkidle");
+    // Longer than the saves that follow take.
+    await page.waitForTimeout(1000);
+    await expect(page.getByText("Step 4 of 5")).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(place);
+    expect(await savedPlace()).toEqual([{ step: 4 }]);
+  });
+}
+
+test("a reply without a new copy opens the lesson where it was left", async ({ page }) => {
+  await page.route("**/*", (route) => (isAskedAnew(route.request()) ? route.fulfill({ contentType: "text/x-component", body: '0:{"a":"$@1"}\n1:"$undefined"\n' }) : route.fallback()));
+  await lessonLeftAtStep3(page);
+  await page.goBack();
+  await expect(page.getByText("Opening the step you left…")).toBeVisible();
+  await expect(page.getByText("Step 3 of 5")).toBeVisible(afterTheWait);
+  await page.waitForLoadState("networkidle");
+  expect(await savedPlace()).toEqual([{ step: 3 }]);
+});
+
+test("going back to a lesson without a connection opens the step that was left", async ({ page, context }) => {
+  await page.goto("/lessons/how-queues-work");
+  await goToStep(page, 2);
+  await goToStep(page, 3);
+  await page.waitForLoadState("networkidle");
+  await page.route("**/roadmap", (route) => (route.request().method() === "POST" ? route.abort() : route.fallback()));
+  const lost = page.waitForEvent("requestfailed", (request) => request.method() === "POST");
+  await page.getByRole("link", { name: "Roadmap", exact: true }).click();
+  await expect(heading(page)).toHaveText("Practice path");
+  await lost;
+  await context.setOffline(true);
+  await page.goBack();
+  await expect(page.getByText("Step 3 of 5")).toBeVisible();
+  await goToStep(page, 4);
+  await context.setOffline(false);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(savedPlace).toEqual([{ step: 4 }]);
 });
 
 /** The practice path's lesson is done, so Today offers this one: 20 minutes a step. */

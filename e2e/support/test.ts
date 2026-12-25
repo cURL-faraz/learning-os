@@ -2,7 +2,7 @@ import { AxeBuilder } from "@axe-core/playwright";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { test as base, type BrowserContext, type Page } from "@playwright/test";
+import { test as base, type BrowserContext, type Page, type Request } from "@playwright/test";
 import { Client } from "pg";
 
 export { expect } from "@playwright/test";
@@ -49,6 +49,19 @@ export async function goToStep(page: Page, step: number) {
   await steps.getByRole("button", { name: /^Step \d+ of/ }).click();
   await steps.getByRole("listitem").nth(step - 1).getByRole("button").click();
   await base.expect(page.getByText(`Step ${step} of`)).toBeVisible();
+}
+
+/** Keeps the first such action from the server until it is let through, or as many of them as `most` says. */
+export async function holdAction(page: Page, isIt: (request: Request) => boolean, most = 1) {
+  const { promise: isLetThrough, resolve } = Promise.withResolvers<undefined>();
+  let held = 0;
+  await page.route("**/*", async (route) => {
+    if (route.request().method() !== "POST" || held >= most || !isIt(route.request())) return route.fallback();
+    held++;
+    await isLetThrough;
+    await route.continue();
+  });
+  return { isHeld: () => base.expect.poll(() => held).toBeGreaterThan(0), letThrough: () => { resolve(undefined); } };
 }
 
 /** Answers the questions of the fixture lesson, straight in the database: the first one right, the others not yet. */
