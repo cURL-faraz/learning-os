@@ -47,6 +47,7 @@ interface Props {
   sessionEnd: number | null;
   visitUntil: number | null;
   standing: Standing;
+  earlierSaves?: (() => Promise<unknown>) | undefined;
 }
 
 /** These use the arrow keys themselves. A scene's drawing scrolls with them, and so does a board's whole map. The menu for marks only covers the lesson. A board's stages move with the lesson. */
@@ -56,8 +57,8 @@ const quiet =
 
 /** One step of a lesson at a time. */
 export function LessonPlayer(props: Props) {
-  const { isOpen, leftAt } = useLatestCopy(props.lesson);
-  if (isOpen) return <OpenLesson {...props} initial={leftAt ?? props.initial} />;
+  const { isOpen, left } = useLatestCopy(props.lesson);
+  if (isOpen) return <OpenLesson {...props} initial={left?.step ?? props.initial} earlierSaves={left?.saved} />;
   return (
     <>
       <h1 dir="auto" className="text-muted text-base leading-snug font-normal tracking-normal">{props.lesson.title}</h1>
@@ -68,10 +69,10 @@ export function LessonPlayer(props: Props) {
 
 function OpenLesson(props: Props) {
   // The lesson as it was opened. A later copy may have other steps, and the place counts in this one.
-  const [{ lesson, initial, furthest, sessionEnd, visitUntil, standing: known, marks: savedMarks, parkedQuestions, askName }] = useState(props);
+  const [{ lesson, initial, furthest, sessionEnd, visitUntil, standing: known, marks: savedMarks, parkedQuestions, askName, earlierSaves }] = useState(props);
   const { steps } = lesson;
   const titles = steps.map(({ title }) => title);
-  const place = usePlace({ lessonId: lesson.id, copy: props.lesson, titles, step: initial, furthest, sessionEnd, visitUntil, standing: known });
+  const place = usePlace({ lessonId: lesson.id, copy: props.lesson, titles, step: initial, furthest, sessionEnd, visitUntil, standing: known, earlierSaves });
   const { step, isSeen, moves, isLast, standing, goTo, goOn, goBack } = place;
   const [questions, setQuestions] = useState<Readonly<Record<string, QuestionState>>>({});
 

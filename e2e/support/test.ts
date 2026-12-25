@@ -51,17 +51,17 @@ export async function goToStep(page: Page, step: number) {
   await base.expect(page.getByText(`Step ${step} of`)).toBeVisible();
 }
 
-/** Keeps the first such action from the server until it is let through. */
-export async function holdAction(page: Page, isIt: (request: Request) => boolean) {
+/** Keeps the first such action from the server until it is let through, or as many of them as `most` says. */
+export async function holdAction(page: Page, isIt: (request: Request) => boolean, most = 1) {
   const { promise: isLetThrough, resolve } = Promise.withResolvers<undefined>();
   let held = 0;
   await page.route("**/*", async (route) => {
-    if (route.request().method() !== "POST" || held || !isIt(route.request())) return route.fallback();
+    if (route.request().method() !== "POST" || held >= most || !isIt(route.request())) return route.fallback();
     held++;
     await isLetThrough;
     await route.continue();
   });
-  return { isHeld: () => base.expect.poll(() => held).toBe(1), letThrough: () => { resolve(undefined); } };
+  return { isHeld: () => base.expect.poll(() => held).toBeGreaterThan(0), letThrough: () => { resolve(undefined); } };
 }
 
 /** Answers the questions of the fixture lesson, straight in the database: the first one right, the others not yet. */
