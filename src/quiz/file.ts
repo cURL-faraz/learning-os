@@ -2,8 +2,8 @@ import { z } from "zod";
 import { questionSchema } from "@/content";
 import { withoutHidden } from "@/text";
 
-/** A question with the lesson it is about. */
-export const quizQuestionSchema = z.object({ lessonId: z.string(), question: questionSchema });
+/** A question with the lesson it is about. Only one from the bank says where it was before. */
+export const quizQuestionSchema = z.object({ lessonId: z.string(), question: questionSchema, source: z.enum(["lesson", "quiz"]).optional() });
 export type AskedQuestion = z.infer<typeof quizQuestionSchema>;
 
 export interface QuizFile {

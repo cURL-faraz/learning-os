@@ -168,11 +168,14 @@ export const questionAnswer = pgTable(
     answeredAt: moment("answered_at").notNull().defaultNow(),
     /** The quiz it was given in. Null for one given in a lesson or on Review. */
     quizId: uuid("quiz_id").references(() => quiz.id, { onDelete: "set null" }),
+    /** The mock interview it was given in. */
+    interviewId: uuid("interview_id").references(() => interview.id, { onDelete: "set null" }),
   },
   (table) => [
     index("question_answer_question_idx").on(table.learnerId, table.questionId),
     // A quiz asks each question once, also with two screens open.
     uniqueIndex("question_answer_quiz_idx").on(table.quizId, table.questionId),
+    uniqueIndex("question_answer_interview_idx").on(table.interviewId, table.questionId),
   ],
 );
 
@@ -185,8 +188,8 @@ export const quiz = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     learnerId: learnerId(),
-    origin: text("origin", { enum: ["exchange"] }).notNull(),
-    /** The day it is for, where its author is. */
+    origin: text("origin", { enum: ["exchange", "bank"] }).notNull(),
+    /** The day it is for, where its author is. One from the bank is for the learner's own day. */
     day: date("day", { mode: "string" }).notNull(),
     title: text("title").notNull(),
     /** With their answers. The quiz module checks them. */
@@ -198,7 +201,32 @@ export const quiz = pgTable(
     finishedAt: moment("finished_at"),
     createdAt: createdAt(),
   },
-  (table) => [uniqueIndex("quiz_exchange_day_idx").on(table.learnerId, table.day).where(sql`${table.origin} = 'exchange'`)],
+  (table) => [
+    uniqueIndex("quiz_exchange_day_idx").on(table.learnerId, table.day).where(sql`${table.origin} = 'exchange'`),
+    uniqueIndex("quiz_bank_day_idx").on(table.learnerId, table.day).where(sql`${table.origin} = 'bank'`),
+  ],
+);
+
+/**
+ * A mock interview, with its questions as they were when it began (ADR 13). The quiz module owns it. An answer
+ * goes to `question_answer` once the learner has compared it.
+ */
+export const interview = pgTable(
+  "interview",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    learnerId: learnerId(),
+    minutes: integer("minutes").notNull(),
+    questions: jsonb("questions").$type<unknown>().notNull(),
+    /** By question id: what was chosen or written, or null when it was left out. */
+    given: jsonb("given").$type<Record<string, string[] | null>>().notNull().default({}),
+    beganAt: moment("began_at").notNull(),
+    /** Null for one that is not over, or that was left and ended by itself. */
+    endedAt: moment("ended_at"),
+    /** When its last answer was compared. */
+    finishedAt: moment("finished_at"),
+  },
+  (table) => [index("interview_learner_idx").on(table.learnerId, table.beganAt)],
 );
 
 /** The learner's last choices on Today and Roadmap, the same on every device. */

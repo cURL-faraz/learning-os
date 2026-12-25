@@ -601,7 +601,7 @@ async function parkMany(amount: number) {
 describe("quizzes from the exchange", () => {
   const day = "2027-01-05";
   const file = `quizzes/${day}.yaml`;
-  const quizOf = async (on = day) => getTodaysQuiz(me, new Date(`${on}T12:00:00Z`));
+  const quizOf = async (on = day) => getTodaysQuiz(me, on, new Date(`${on}T12:00:00Z`));
   const refused = async () => (await getSyncStatus(me)).exchange?.refused;
   const downloads = () => github.requests.filter((request) => request.includes("exchange/git/blobs/"));
 
@@ -958,7 +958,7 @@ describe("looking for a quiz at once", () => {
     exchange.push({ "quizzes/2027-01-05.yaml": quizFile("2027-01-05") });
     await checked(new Date(Date.now() - 61_000));
     expect(await lookForQuiz(me)).toBe("looked");
-    expect(await getTodaysQuiz(me, new Date("2027-01-05T12:00:00Z"))).toMatchObject({ day: "2027-01-05" });
+    expect(await getTodaysQuiz(me, "2027-01-05", new Date("2027-01-05T12:00:00Z"))).toMatchObject({ day: "2027-01-05" });
     expect(background).toHaveLength(1);
     await background[0]?.();
   });
@@ -1064,7 +1064,7 @@ describe("the webhook", () => {
     expect(await push("someone/exchange", ["quizzes/2027-01-05.yaml"])).toEqual({ status: 200, body: { accepted: true } });
     expect(background).toHaveLength(1);
     await run();
-    expect(await getTodaysQuiz(me, new Date("2027-01-05T12:00:00Z"))).toMatchObject({ day: "2027-01-05" });
+    expect(await getTodaysQuiz(me, "2027-01-05", new Date("2027-01-05T12:00:00Z"))).toMatchObject({ day: "2027-01-05" });
   });
 
   test("a push to the vault reads it, and brings the notes up to date", async () => {
