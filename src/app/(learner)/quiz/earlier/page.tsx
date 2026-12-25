@@ -32,4 +32,4 @@ export default async function EarlierQuizzesPage() {
   );
 }
 
-const howItWent = ({ questions, answered, gotIt }: EarlierQuiz) => (answered < questions ? "Half done" : `${gotIt} of ${questions} got it`);
+const howItWent = ({ questions, answered, gotIt }: EarlierQuiz) => (answered < questions ? "half done" : `${gotIt} of ${questions} got it`);

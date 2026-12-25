@@ -37,7 +37,7 @@ export function QuizEnd({ quiz, heading, hasEarlier }: Props) {
                 </li>
               ))}
             </ul>
-            <p className="text-muted mt-3">They wait for you on Review as well.</p>
+            <p className="text-muted mt-3">What you did not get yet comes back on Review.</p>
           </section>
         )}
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">

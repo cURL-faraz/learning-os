@@ -96,7 +96,7 @@ test("no answer and no explanation reaches the browser before its question is an
   await question(page, first).getByRole("button", { name: "Check" }).click();
   await expect(question(page, first).getByText("That’s right")).toBeVisible();
   await page.waitForLoadState("networkidle");
-  expect(sent.join("\n")).toContain("Hidden words");
+  await expect.poll(() => sent.join("\n")).toContain("Hidden words");
   expect(sent.join("\n")).not.toContain("Secret model");
 });
 
@@ -207,6 +207,7 @@ test("a file that changes: before the quiz is opened it counts, after that it do
   await page.goto("/quiz");
   await expect(heading(page)).toHaveText("Corrected");
   await expect.poll(isOpened).toHaveLength(1);
+  await page.waitForLoadState("networkidle");
   // As when it changed between the page and the answer.
   await databaseQuery("update quiz set revision = 3");
   await pick(page, first, ["In a line"]);
@@ -236,7 +237,7 @@ test("a question that was not got waits on Review and on its lesson's cheat shee
   await expect(heading(page)).toHaveText("Nothing to review");
   // The quiz itself stays as it was.
   await page.goto("/quiz/earlier");
-  await expect(page.getByRole("listitem")).toContainText("Half done");
+  await expect(page.getByRole("listitem")).toContainText("half done");
   expect(await databaseQuery("select result from question_answer where quiz_id is not null")).toEqual([{ result: "not-yet" }]);
 });
 
@@ -273,6 +274,9 @@ for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]
     const check = async (screen: string) => {
       for (const colorScheme of ["light", "dark"] as const) {
         await page.emulateMedia({ colorScheme });
+        // The links in the header fade to their new colour.
+        await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(resolve); }));
+        await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
         expect(await page.evaluate(() => document.documentElement.scrollWidth), screen).toBeLessThanOrEqual(width);
         expect((await new AxeBuilder({ page }).analyze()).violations, `${screen} in ${colorScheme}`).toEqual([]);
         const small = await page.locator("main").locator("a, button, label:has(input)").evaluateAll((all) =>
