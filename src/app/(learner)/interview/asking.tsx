@@ -1,5 +1,6 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
+import { storable } from "@/text";
 import { PrimaryButton } from "@/ui";
 import { button, Options } from "../lessons/[id]/question-card";
 import { useWords } from "../quiz/use-words";
@@ -18,6 +19,7 @@ interface Props {
 
 const quiet = "text-muted hover:text-ink min-h-11 cursor-pointer underline underline-offset-4";
 interface Sent {
+  questionId: string;
   response: string[] | null;
   isEnd: boolean;
 }
@@ -35,7 +37,9 @@ export function Asking({ interview, take, question, kept }: Props) {
   /** What the field shows. The words stay in it also when this browser keeps nothing. */
   const [typed, setTyped] = useState<{ questionId: string; words: string } | null>(null);
   const [isWaiting, setWaiting] = useState(false);
-  const [failed, setFailed] = useState<Sent | null>(null);
+  const [lastFailed, setFailed] = useState<Sent | null>(null);
+  /** A reply that was lost says nothing about the next question. */
+  const failed = lastFailed?.questionId === questionId ? lastFailed : null;
   const [isEnding, setEnding] = useState(false);
   const promptId = useId();
   const place = useRef<HTMLHeadingElement>(null);
@@ -60,14 +64,14 @@ export function Asking({ interview, take, question, kept }: Props) {
     setWaiting(true);
     setFailed(null);
     try {
-      const fresh = await giveAnswer({ interviewId, questionId, ...sent });
+      const fresh = await giveAnswer({ interviewId, ...sent });
       if (!fresh) {
         router.replace("/interview");
         return;
       }
       const given = fresh.questions.find(({ id }) => id === questionId)?.given;
       // Another answer may have been there first. Then these words stay in this browser, and the page says so.
-      if (kind === "short" && given && given[0]?.trim() === text.trim()) words.drop(questionId);
+      if (kind === "short" && given && given[0]?.trim() === storable(text).trim()) words.drop(questionId);
       setEnding(false);
       take(fresh);
     } catch {
@@ -76,7 +80,7 @@ export function Asking({ interview, take, question, kept }: Props) {
       setWaiting(false);
     }
   };
-  const answer = (isEnd = false) => send({ response: hasAnswer ? response : null, isEnd });
+  const answer = (isEnd = false) => send({ questionId, response: hasAnswer ? response : null, isEnd });
 
   return (
     <>
