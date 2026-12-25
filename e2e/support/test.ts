@@ -78,6 +78,40 @@ export async function answeredWeeksAgo() {
     from learner, generate_series(1, ${MANY}) as number`);
 }
 
+const YEAR = { layers: 6, nodes: 48 };
+
+/** A roadmap whose every node has a lesson with three questions, for `withVaultFiles`. */
+export const yearOfLessons: Record<string, string> = {
+  "Roadmaps/year-path.yaml": JSON.stringify({
+    id: "year-path",
+    title: "A year of topics",
+    layers: Array.from({ length: YEAR.layers }, (_, layer) => ({
+      id: `year-${layer + 1}`,
+      title: `Sample part ${layer + 1}`,
+      nodes: Array.from({ length: YEAR.nodes }, (_, n) => n + 1)
+        .filter((n) => n % YEAR.layers === layer)
+        .map((n) => ({ id: `year-topic-${n}`, title: `Sample topic ${n}${n % 5 ? "" : " with a title long enough to wrap"}`, lesson: `year-lesson-${n}`, depth: "job-ready", minutes: 10, difficulty: 1, requires: [] })),
+    })),
+  }),
+  ...Object.fromEntries(Array.from({ length: YEAR.nodes }, (_, index) => index + 1).map((n) => [
+    `Lessons/year-lesson-${n}/lesson.md`,
+    `---\nid: year-lesson-${n}\ntitle: Sample lesson ${n}\nsummary: S\ntimeBox: 10\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n## One\n\n${[1, 2, 3].map((q) => `\`\`\`los:question\nid: year-${n}-${q}\nkind: single\nprompt: Which one is right in sample ${n}, question ${q}?\noptions: [this one, that one]\nanswer: this one\nexplanation: It is the first of the two.\nnodes: [year-topic-${n}]\n\`\`\`\n`).join("\n")}`,
+  ])),
+};
+
+/** 40 of those lessons are done. Each question was answered about once a month, some topics worse than others, with study on most days. */
+export async function studiedForAYear() {
+  await databaseQuery(`insert into lesson_progress (learner_id, lesson_id, trail, end_trail, done_at)
+    select learner.id, 'year-lesson-' || n, '{One}', '{One}', now() - n * interval '8 days' from learner, generate_series(1, 40) as n`);
+  await databaseQuery(`insert into question_answer (learner_id, lesson_id, question_id, node_ids, response, result, answered_at)
+    select learner.id, 'year-lesson-' || n, 'year-' || n || '-' || q, array['year-topic-' || n], '["this one"]',
+      case when n % 7 = 0 and (month + q) % 3 > 0 then 'not-yet' when n % 4 = 0 and month % 2 = 0 then 'partly' else 'got-it' end,
+      now() - month * interval '30 days' - n * interval '1 hour' - q * interval '1 minute'
+    from learner, generate_series(1, 40) as n, generate_series(1, 3) as q, generate_series(0, 11) as month`);
+  await databaseQuery(`insert into study_time (learner_id, day, kind, minutes)
+    select learner.id, current_date - ago, kind, 5 + (ago * 7) % 40 from learner, generate_series(0, 364) as ago, (values ('lesson'), ('review')) as kinds (kind) where ago % 5 > 0`);
+}
+
 /** Replaces the learner with a fresh one and creates their login session, straight in the database. */
 async function logIn(context: BrowserContext, baseURL: string) {
   const client = new Client({ connectionString: process.env["E2E_DATABASE_URL"] });
