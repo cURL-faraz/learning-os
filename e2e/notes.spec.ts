@@ -529,6 +529,13 @@ for (const arrives of ["first", "second"] as const) {
     await expect(next.getByLabel("The other notes")).toHaveText(`From the ${arrives} tab`);
     await press(next, "Keep both");
     await expect.poll(savedNotes).toEqual([`From the ${waiting} tab\n\nFrom the ${arrives} tab`]);
+    // The draft of the one that arrived asks no second question, now or later.
+    await expect(next.getByRole("button", { name: "Done" })).toBeVisible();
+    await expect(next.getByRole("button", { name: "Keep both" })).toHaveCount(0);
+    await open(next, sheet);
+    await expect(own(next)).toContainText(`From the ${arrives} tab`);
+    await expect(next.getByRole("button", { name: "Edit" })).toBeVisible();
+    await expect(next.getByRole("button", { name: "Keep both" })).toHaveCount(0);
   });
 }
 

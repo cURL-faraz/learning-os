@@ -51,6 +51,14 @@ export function createKeeper({ saved, send, draft, pause = 800 }: Options) {
   };
   const isClean = () => notes.text === latest.text;
   const offer = () => { set({ other: theirs?.text ?? earlier[0]?.text ?? null, origin: theirs ? "elsewhere" : "earlier" }); };
+  /** No draft is offered with words that are saved, or that the learner has decided about. Any other stays. */
+  const dropEarlier = (isKnown: (words: string) => boolean) => {
+    earlier = earlier.filter((one) => {
+      if (!isKnown(one.text)) return true;
+      one.drop();
+      return false;
+    });
+  };
   const keepDraft = () => { draft.write(isClean() ? null : { text: notes.text, version: latest.version }); };
 
   async function sendAll(): Promise<boolean> {
@@ -126,6 +134,7 @@ export function createKeeper({ saved, send, draft, pause = 800 }: Options) {
     /** Brings back what was not saved before. The latest goes on where it ended, and any others are offered. */
     restore: () => {
       const found = draft.find();
+      const onPage = latest.text;
       if (isClean()) {
         while (found[0]?.text === latest.text) found.shift()?.drop();
         const kept = found.shift();
@@ -138,11 +147,8 @@ export function createKeeper({ saved, send, draft, pause = 800 }: Options) {
           void save();
         }
       }
-      earlier = found.filter((one) => {
-        const isKnown = !one.text.trim() || one.text === notes.text || one.text === latest.text;
-        if (isKnown) one.drop();
-        return !isKnown;
-      });
+      earlier = found;
+      dropEarlier((words) => !words.trim() || [notes.text, latest.text, onPage].includes(words));
       offer();
     },
     /** Ends the choice between two texts in the way the learner chose. */
@@ -150,12 +156,11 @@ export function createKeeper({ saved, send, draft, pause = 800 }: Options) {
       const other = theirs?.text ?? earlier[0]?.text;
       if (other === undefined) return;
       const { text } = notes;
-      const old = theirs ? undefined : earlier.shift();
       if (theirs) latest = theirs;
       theirs = null;
       write(choice === "mine" ? text : choice === "other" ? other : [text.trimEnd(), other].filter(Boolean).join("\n\n"));
       // Only now, so that the words are never in no place at all.
-      old?.drop();
+      dropEarlier((words) => words === other);
       offer();
       void save();
     },

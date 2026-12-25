@@ -186,6 +186,34 @@ test.each([["both", "late\n\nearly"], ["mine", "late"], ["other", "early"]] as c
   expect(store.all).toEqual([]);
 });
 
+test.each([["both", "late\n\nearly"], ["mine", "late"], ["other", "early"]] as const)("a conflict settled for %s is settled for a draft with the very same words, and for no other", async (choice, text) => {
+  const there = server();
+  const store = memory();
+  store.all.push({ text: "late", version: 0 }, { text: "early", version: 0 }, { text: "early ", version: 0 });
+  const keeper = open(there, store);
+  // The save of the page that wrote it arrives only now.
+  there.state.saved = { text: "early", version: 1 };
+  keeper.restore();
+  await vi.runAllTimersAsync();
+  expect(keeper.read()).toMatchObject({ state: "conflict", other: "early", origin: "elsewhere" });
+  there.state.fails = "before";
+  keeper.settle(choice);
+  await vi.runAllTimersAsync();
+  expect(keeper.read()).toMatchObject({ text, other: "early ", origin: "earlier" });
+  expect(there.state.saved.text).toBe("early");
+  expect(store.all.map(({ text }) => text)).toEqual(choice === "other" ? ["early "] : [text, "early "]);
+});
+
+test("a draft that the page has as saved is not called unsaved", () => {
+  const there = server({ text: "early", version: 1 });
+  const store = memory();
+  store.all.push({ text: "late", version: 0 }, { text: "early", version: 0 });
+  const keeper = open(there, store);
+  keeper.restore();
+  expect(keeper.read()).toMatchObject({ text: "late", other: null });
+  expect(store.all.map(({ text }) => text)).toEqual(["late"]);
+});
+
 test("what the server made of the same version is taken over", () => {
   const keeper = open(server({ text: "a\u0007", version: 1 }));
   keeper.takeOver({ text: "a", version: 1 });
