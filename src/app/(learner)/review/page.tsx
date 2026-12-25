@@ -6,6 +6,7 @@ import { PrimaryLink } from "@/ui";
 import { getToReview, readLessonsIfPossible } from "../learning-state";
 import { viewQuestion } from "../lessons/[id]/lesson-view";
 import { ParkedList } from "../parked/parked-list";
+import { getQuizToReview, withQuizQuestions } from "./quiz-questions";
 import { ReviewList, type ReviewLesson } from "./review-list";
 
 export const metadata: Metadata = { title: "Review" };
@@ -31,7 +32,7 @@ export default async function ReviewPage() {
   });
   return (
     <>
-      <ReviewList lessons={byLesson(items)} hasParked={questions.length > 0} />
+      <ReviewList lessons={withQuizQuestions(byLesson(items), await getQuizToReview(id))} hasParked={questions.length > 0} />
       <ParkedList questions={questions} titles={Object.fromEntries(titles)} askName={getAnswerProvider()?.name ?? null} />
     </>
   );

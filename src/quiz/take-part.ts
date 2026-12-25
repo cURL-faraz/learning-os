@@ -1,4 +1,5 @@
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import type { Question } from "@/content";
 import { getDb, quiz } from "@/db";
 import { getAnswersTo, getQuizAnswers, LessonChangedError, recordQuestionAnswer, type Answer, type QuestionProgress } from "@/progress";
 import type { AskedQuestion } from "./file";
@@ -117,7 +118,7 @@ async function findAnswered(learnerId: string, questionId: string): Promise<Aske
 }
 
 /** On Review. The quiz itself stays as it was. Null when this cannot be answered. */
-export async function answerAgain(learnerId: string, { questionId, response, selfRating }: Omit<QuizAnswer, "revision">): Promise<Answer | null> {
+export async function answerAgain(learnerId: string, { questionId, response, selfRating }: Omit<QuizAnswer, "revision">): Promise<{ question: Question; answer: Answer } | null> {
   const asked = await findAnswered(learnerId, questionId);
   if (!asked) return null;
   try {
@@ -126,7 +127,8 @@ export async function answerAgain(learnerId: string, { questionId, response, sel
     if (error instanceof LessonChangedError) return null;
     throw error;
   }
-  return (await findAnswered(learnerId, questionId))?.progress.answer ?? null;
+  const answer = (await findAnswered(learnerId, questionId))?.progress.answer;
+  return answer ? { question: asked.question, answer } : null;
 }
 
 export async function getModelAnswerAgain(learnerId: string, questionId: string): Promise<string | null> {

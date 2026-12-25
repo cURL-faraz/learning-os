@@ -11,6 +11,8 @@ import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
 import { Again } from "./again";
 import { getLearningState, getToReview, type LearningState, type NoRoadmap } from "./learning-state";
+import { QuizRow } from "./quiz/quiz-row";
+import { getQuizToReview } from "./review/quiz-questions";
 import { ChangeTime, TimeQuestion } from "./time-choice";
 
 export const metadata: Metadata = { title: "Today" };
@@ -18,11 +20,13 @@ export const metadata: Metadata = { title: "Today" };
 export default async function TodayPage() {
   const { id } = await requireLearner();
   const [state, toReview, parked] = [await getLearningState(id), await getToReview(id), await countQuestions(id)];
+  const fromQuizzes = await getQuizToReview(id);
   const done = state.kind === "ready" ? doneLessons(state) : [];
   return (
     <>
       <ToDoNow state={state} />
-      <Again toReview={toReviewText(toReview ?? [], parked)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
+      <QuizRow learnerId={id} />
+      <Again toReview={toReviewText(toReview ?? [], fromQuizzes.length, parked)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
     </>
   );
 }
@@ -92,10 +96,10 @@ function doneLessons({ lessons, progress }: LearningState): Lesson[] {
 const DONE_SHOWN = 3;
 
 /** What is on Review, in words. Null when there is nothing. */
-function toReviewText(toReview: ReviewItem[], parked: { open: number; answered: number }): string | null {
-  if (toReview.length + parked.open + parked.answered === 0) return null;
+function toReviewText(toReview: ReviewItem[], fromQuizzes: number, parked: { open: number; answered: number }): string | null {
+  if (toReview.length + fromQuizzes + parked.open + parked.answered === 0) return null;
   const amountOf = (kind: ReviewItem["kind"]) => toReview.filter((item) => item.kind === kind).length;
-  const left = [...amounts(amountOf("exercise"), amountOf("question")), ...(parked.open ? [count(parked.open, "parked question")] : [])];
+  const left = [...amounts(amountOf("exercise"), amountOf("question") + fromQuizzes), ...(parked.open ? [count(parked.open, "parked question")] : [])];
   return left.length ? listOf(left) : "Your answered questions";
 }
 

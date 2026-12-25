@@ -283,7 +283,7 @@ describe("what was asked in quizzes", () => {
     await answer(quiz, 0, ["In a heap"]);
     const states = async () => (await getQuizQuestions(me)).map(({ progress: { state, isToReview } }) => [state, isToReview]);
     expect(await states()).toEqual([["answered", true], ["left", false], ["left", false]]);
-    expect(await answerAgain(me, { questionId: `${day}-1`, response: ["In a line"] })).toMatchObject({ result: "got-it" });
+    expect(await answerAgain(me, { questionId: `${day}-1`, response: ["In a line"] })).toMatchObject({ answer: { result: "got-it" } });
     expect(await states()).toEqual([["answered", false], ["left", false], ["left", false]]);
     expect((await getQuiz(me, quiz.id, today))?.questions[0]?.answer?.result).toBe("not-yet");
     // One that was not asked yet is not answered from outside its quiz: that would show its answer.

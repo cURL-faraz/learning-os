@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { count } from "@/words";
 import { saveAllNotes } from "./notes/keepers";
-import { notesLessonOf, readWaiting, type Draft } from "./parked/drafts";
+import { notesLessonOf, quizOf, readWaiting, type Draft } from "./parked/drafts";
 
 const button = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer rounded-lg border px-4 transition-colors";
 const link = "inline-flex min-h-11 items-center underline underline-offset-4";
@@ -40,7 +40,8 @@ export function LogOut({ action }: { action: () => Promise<never> }) {
   const close = () => { dialog.current?.close(); };
 
   const notes = [...new Set(waiting?.flatMap((draft) => notesLessonOf(draft) ?? []))];
-  const hasQuestions = waiting?.some((draft) => notesLessonOf(draft) === undefined);
+  const quizzes = [...new Set(waiting?.flatMap((draft) => quizOf(draft) ?? []))];
+  const hasQuestions = waiting?.some((draft) => notesLessonOf(draft) === undefined && quizOf(draft) === undefined);
   const isOne = waiting?.length === 1;
   return (
     <>
@@ -73,6 +74,9 @@ export function LogOut({ action }: { action: () => Promise<never> }) {
           </p>
           <div className="mt-2 flex flex-wrap gap-x-6">
             {hasQuestions && <Link href="/review" onClick={close} className={link}>See your words</Link>}
+            {quizzes.map((quizId) => (
+              <Link key={quizId} href={`/quiz/${quizId}`} onClick={close} className={link}>See your quiz</Link>
+            ))}
             {notes.map((lessonId) => (
               <Link key={lessonId} href={`/notes/${lessonId}#own-notes`} onClick={close} className={link}>
                 {notes.length > 1 ? `See your notes on ${lessonId}` : "See your notes"}

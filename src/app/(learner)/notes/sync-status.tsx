@@ -8,7 +8,9 @@ const mostShown = 20;
 export function SyncStatus({ status, unread, timeZone }: { status: Status; unread: readonly string[]; timeZone?: string | undefined }) {
   const { line, details, needsAttention } = describe(status, timeZone);
   const refused = status.exchange?.refused ?? [];
-  const more = [refused.length > 0 && `${count(refused.length, "answer")} could not be used`, unread.length > 0 && `${count(unread.length, "file")} could not be read`];
+  const quizzes = refused.filter(({ file }) => file.startsWith("quizzes/")).length;
+  const answers = refused.length - quizzes;
+  const more = [answers > 0 && `${count(answers, "answer")} could not be used`, quizzes > 0 && `${quizzes === 1 ? "1 quiz" : `${quizzes} quizzes`} could not be used`, unread.length > 0 && `${count(unread.length, "file")} could not be read`];
   return (
     <section aria-label="Notes in Obsidian" className="border-line mt-16 border-t pt-2 wrap-anywhere">
       <details open={needsAttention}>
@@ -17,7 +19,7 @@ export function SyncStatus({ status, unread, timeZone }: { status: Status; unrea
         </summary>
         <div className="text-muted mt-1 grid max-w-[60ch] gap-3">
           {details.map((detail) => <p key={detail}>{detail}</p>)}
-          {refused.length > 0 && <LeftOut why="These answers in the exchange were left out. Your questions stay as they are." files={refused} />}
+          {refused.length > 0 && <LeftOut why={quizzes ? "These files in the exchange were left out. Nothing else is affected." : "These answers in the exchange were left out. Your questions stay as they are."} files={refused} />}
           {unread.length > 0 && <LeftOut why="These files in Notes/Mine are too large, too many, or not text." files={unread.map((file) => ({ file }))} />}
         </div>
       </details>
@@ -44,7 +46,7 @@ function LeftOut({ why, files }: { why: string; files: { file: string; reason?: 
 
 function describe({ notes, exchange }: Status, timeZone?: string): { line: string; details: string[]; needsAttention: boolean } {
   const isSafe = "Nothing is lost: the app keeps everything, and tries again while you use it.";
-  const passedOn = exchange?.failure ? `What to ask you next could not be passed on, or answers could not be fetched. ${exchange.failure}` : null;
+  const passedOn = exchange?.failure ? `What to ask you next could not be passed on, or answers and quizzes could not be fetched. ${exchange.failure}` : null;
   if (notes?.failure) {
     const since = notes.writtenAt ? `The files there are from ${shownMoment(notes.writtenAt, timeZone)}.` : "";
     return { line: "Your notes could not be written to Obsidian", details: [notes.failure, `${since} ${isSafe}`.trim(), ...(passedOn && exchange?.failure !== notes.failure ? [passedOn] : [])], needsAttention: true };

@@ -9,12 +9,14 @@ import { saveAnswer, type AnswerInput } from "../lessons/[id]/actions";
 import type { QuestionView } from "../lessons/[id]/lesson-view";
 import { openQuestion, QuestionCard, type QuestionState } from "../lessons/[id]/question-card";
 import { useDrafts } from "../parked/drafts";
+import { answerQuestionAgain, compareAnswerAgain } from "../quiz/actions";
 import { takeIn } from "./take-in";
 
 export interface ReviewLesson {
   id: string;
   title: string;
-  questions: QuestionView[];
+  /** One from a quiz has its answer there, and not in the lesson. */
+  questions: (QuestionView & { isFromQuiz?: boolean })[];
   /** The step is counted from 1. */
   exercises: { id: string; title: string; step: number; wasSkipped: boolean }[];
 }
@@ -37,13 +39,12 @@ export function ReviewList(props: { lessons: ReviewLesson[]; hasParked: boolean 
   const saving = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => () => { void saving.current.then(() => { router.refresh(); }); }, [router]);
 
-  const save = async (answer: AnswerInput) => {
-    const sent = saveAnswer({ ...answer, isVisit: true });
+  const save = async (answer: AnswerInput, isFromQuiz = false) => {
+    const sent = isFromQuiz ? answerQuestionAgain(answer) : saveAnswer({ ...answer, isVisit: true }).then((saved) => saved?.feedback ?? null);
     saving.current = Promise.allSettled([saving.current, sent]);
-    const saved = await sent;
-    if (!saved) return null;
-    setResults((all) => ({ ...all, [answer.questionId]: saved.feedback.result }));
-    return saved.feedback;
+    const feedback = await sent;
+    if (feedback) setResults((all) => ({ ...all, [answer.questionId]: feedback.result }));
+    return feedback;
   };
 
   const questionsLeft = lessons.flatMap((lesson) => lesson.questions).filter(({ id }) => results[id] !== "got-it").length;
@@ -105,7 +106,8 @@ export function ReviewList(props: { lessons: ReviewLesson[]; hasParked: boolean 
                   question={question}
                   state={questions[question.id] ?? openQuestion(question)}
                   onChange={(state) => { setQuestions((all) => ({ ...all, [question.id]: state })); }}
-                  onSave={save}
+                  onSave={(answer) => save(answer, question.isFromQuiz)}
+                  {...(question.isFromQuiz && { onCompare: () => compareAnswerAgain({ questionId: question.id }) })}
                   onLessonChanged={() => { setChanged(true); }}
                 />
                 {questions[question.id]?.feedback && (

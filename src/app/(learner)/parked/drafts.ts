@@ -1,4 +1,4 @@
-// What the learner typed in, about a question or as their own notes, and has not saved. It is kept in this browser until it is
+// What the learner typed in, about a question, in a quiz or as their own notes, and has not saved. It is kept in this browser until it is
 // saved or thrown away, whatever happens to the field. Where the storage is full, blocked or missing, it
 // lives as long as the page, and the browser asks before that goes.
 
@@ -28,12 +28,16 @@ export const placeOf = {
   reword: (questionId: string) => `reword ${questionId}`,
   answer: (questionId: string) => `answer ${questionId}`,
   notes: (lessonId: string) => `notes ${lessonId}`,
+  quiz: (quizId: string, questionId: string) => `quiz ${quizId} ${questionId}`,
 };
 /** The question that a new wording or an answer is for. */
 export const questionOf = ({ place }: Draft) => /^(?:reword|answer) (.+)$/.exec(place)?.[1];
 
 /** The lesson that own notes are on. */
 export const notesLessonOf = ({ place }: Draft) => /^notes (.+)$/.exec(place)?.[1];
+
+/** The quiz that a short answer is for. */
+export const quizOf = ({ place }: Draft) => /^quiz (\S+) /.exec(place)?.[1];
 
 const prefix = "parked-draft:";
 /** Changes with every log out. It holds no words. */
@@ -43,7 +47,7 @@ const listeners = new Set<() => void>();
 /** This page's copy. Null until something asks for it. */
 let drafts: Map<string, Draft> | null = null;
 let list: readonly Draft[] = none;
-/** Those about questions. */
+/** Those about parked questions. */
 let parked: readonly Draft[] = none;
 /** Those written on this page. */
 const own = new Set<string>();
@@ -93,7 +97,7 @@ function all(): Map<string, Draft> {
 }
 function sort() {
   list = [...(drafts ?? new Map<string, Draft>()).values()].sort((a, b) => b.at - a.at);
-  parked = list.filter((draft) => notesLessonOf(draft) === undefined);
+  parked = list.filter((draft) => notesLessonOf(draft) === undefined && quizOf(draft) === undefined);
 }
 function tell() {
   sort();
@@ -274,8 +278,13 @@ const snapshot = () => {
   return list;
 };
 
-/** Those about questions, the latest first. None while the page comes from the server. */
-export const useDrafts = () => useSyncExternalStore(listen, () => { all(); return parked; }, () => none);
+/** Those about parked questions, the latest first. */
+export const parkedDrafts = (): readonly Draft[] => {
+  all();
+  return parked;
+};
+/** The same. None while the page comes from the server. */
+export const useDrafts = () => useSyncExternalStore(listen, parkedDrafts, () => none);
 
 /** The own notes that are not saved, the latest first. */
 export const notesDrafts = (): readonly Draft[] => snapshot().filter((draft) => notesLessonOf(draft) !== undefined);

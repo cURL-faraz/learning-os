@@ -143,3 +143,15 @@ test("a draft keeps its id and what was sent under it, until it becomes another 
   expect(items.size).toBe(1);
   expect((await openPage()).findDraft("park")).toMatchObject({ id: other.id, words: "How" });
 });
+
+test("words for a quiz are kept and told at log out, but are no words about a question that is parked", async () => {
+  const page = await openPage();
+  const place = page.placeOf.quiz("quiz-a", "2027-01-05-1");
+  const known = page.keepDraft(null, write(place, "One by one"));
+  const [waiting] = page.readWaiting();
+  expect(waiting && page.quizOf(waiting)).toBe("quiz-a");
+  expect(page.parkedDrafts()).toEqual([]);
+  expect((await openPage()).findDraft(place)?.words).toBe("One by one");
+  page.dropDraft(known);
+  expect(page.readWaiting()).toEqual([]);
+});
