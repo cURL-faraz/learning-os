@@ -118,7 +118,7 @@ test("the lesson goes from its first step to done, and a wrong answer does not b
   ]);
 
   await page.getByRole("link", { name: "Go to Today" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("You are up to date");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Time to review");
   await page.getByRole("link", { name: "Roadmap", exact: true }).click();
   await expect(page.getByRole("listitem").getByRole("button", { name: "How does a queue work? Queues · Done" })).toBeVisible();
   expect(errors).toEqual([]);

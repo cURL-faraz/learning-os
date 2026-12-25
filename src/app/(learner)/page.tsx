@@ -26,14 +26,18 @@ export default async function TodayPage() {
   const session = state.kind === "ready" ? planSession(minutes ?? timeChoices[0], state.input) : null;
   const plan = planReview(items.flatMap((item) => (item.kind === "question" ? item.question.kind : [])), minutes);
   const exercises = items.filter(({ kind }) => kind === "exercise").length;
+  const isReviewNext = session?.kind === "nothing" && isAllDone(session) && plan.questions > 0;
+  // Asking for time only makes sense when an answer could change what is proposed.
+  const isTimeAsked = isReviewNext && !minutes && plan.minutes > timeChoices[0];
+  const isReviewNow = isReviewNext && !isTimeAsked;
   // What is the main thing above is not said again below.
-  const isReviewNow = session?.kind === "nothing" && isAllDone(session) && plan.questions > 0;
   const quiet = isReviewNow ? { ...plan, questions: 0 } : plan;
   return (
     <>
       {state.kind !== "ready" && <Notice {...withoutRoadmap[state.kind]} action={vaultLink} />}
       {isReviewNow && <ReviewCard plan={plan} session={session} minutes={minutes} />}
-      {session && !isReviewNow && (
+      {isTimeAsked && <AskTime />}
+      {session && !isReviewNext && (
         <ToDoNow session={session} minutes={minutes} comingBack={nextDue && `The next question comes back ${whenIs(nextDue, await getToday())}.`} />
       )}
       <Again toReview={toReviewText(exercises, quiet.questions, parked)} time={timeText(exercises, quiet)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
@@ -96,8 +100,6 @@ const isAllDone = ({ why }: NoSession) => why === "all-done" || why === "job-rea
 
 /** The main thing when every lesson is done. */
 function ReviewCard({ plan, session, minutes }: { plan: ReviewPlan; session: NoSession; minutes: TimeChoice | null }) {
-  // Asking for time only makes sense when an answer could change what is proposed.
-  if (!minutes && plan.minutes > timeChoices[0]) return <AskTime />;
   return (
     <>
       <section

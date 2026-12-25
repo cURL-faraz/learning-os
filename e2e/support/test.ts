@@ -59,6 +59,25 @@ export async function answerFixtureQuestions() {
       ('queue-fair', '["An earlier answer"]', 'partly')) as answers (question, response, result)`);
 }
 
+const MANY = 34;
+
+/** A lesson that is on no roadmap, with many questions, for `withVaultFiles`. */
+export const manyQuestions = {
+  "Lessons/sample-many/lesson.md": `---\nid: sample-many\ntitle: Many small things\nsummary: S\ntimeBox: 10\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n## One\n\n${Array.from(
+    { length: MANY },
+    (_, index) => `\`\`\`los:question\nid: sample-many-${index + 1}\nkind: single\nprompt: Which one is right in sample ${index + 1}?\noptions: [this one, that one]\nanswer: this one\nexplanation: It is the first of the two.\nnodes: []\n\`\`\`\n`,
+  ).join("\n")}`,
+};
+
+/** Every lesson is done, and each of the many questions was right once, three weeks ago: the higher its number, the longer ago. */
+export async function answeredWeeksAgo() {
+  await databaseQuery(`insert into lesson_progress (learner_id, lesson_id, trail, end_trail, done_at)
+    select learner.id, lesson, '{a}', '{a}', now() - interval '21 days' from learner, (values ('how-queues-work'), ('sample-many')) as done (lesson)`);
+  await databaseQuery(`insert into question_answer (learner_id, lesson_id, question_id, node_ids, response, result, answered_at)
+    select learner.id, 'sample-many', 'sample-many-' || number, '{}', '["this one"]', 'got-it', now() - interval '21 days' - number * interval '1 day'
+    from learner, generate_series(1, ${MANY}) as number`);
+}
+
 /** Replaces the learner with a fresh one and creates their login session, straight in the database. */
 async function logIn(context: BrowserContext, baseURL: string) {
   const client = new Client({ connectionString: process.env["E2E_DATABASE_URL"] });

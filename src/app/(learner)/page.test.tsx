@@ -14,17 +14,24 @@ beforeEach(() => {
 });
 
 const DAY = 86_400_000;
-const question = (index: number) => `\`\`\`los:question\nid: q${index}\nkind: single\nprompt: Prompt ${index}.\noptions: [this, that]\nanswer: this\nexplanation: E\nnodes: []\n\`\`\`\n`;
-const roadmap = (...lessons: string[]) =>
-  JSON.stringify({ id: "r", title: "R", layers: [{ id: "l", title: "L", nodes: lessons.map((lesson) => ({ id: lesson, title: lesson, lesson, depth: "job-ready", minutes: 10, difficulty: 1 })) }] });
+const question = (index: number, kind: "single" | "short") => `\`\`\`los:question\nid: q${index}\nkind: ${kind}\nprompt: Prompt ${index}.\n${kind === "single" ? "options: [this, that]\n" : ""}answer: this\nexplanation: E\nnodes: []\n\`\`\`\n`;
+const roadmap = (lessons: string[], nextDepth: "job-ready" | "deep" = "job-ready") =>
+  JSON.stringify({ id: "r", title: "R", layers: [{ id: "l", title: "L", nodes: lessons.map((lesson, index) => ({ id: lesson, title: lesson, lesson, depth: index ? nextDepth : "job-ready", minutes: 10, difficulty: 1 })) }] });
 const lesson = (id: string, body: string) => `---\nid: ${id}\ntitle: Lesson ${id}\nsummary: S\ntimeBox: 10\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n## One\n\nText.\n\n${body}`;
 
+interface Options {
+  hasNext?: boolean;
+  nextDepth?: "job-ready" | "deep";
+  minutes?: number | null;
+  kind?: "single" | "short";
+}
+
 /** A learner with one done lesson of so many questions, each Got it so many days ago, and maybe a new lesson. */
-async function start(questions: number, daysAgo: number, { hasNext = false, minutes = null as number | null } = {}) {
+async function start(questions: number, daysAgo: number, { hasNext = false, nextDepth = "job-ready", minutes = null, kind = "single" }: Options = {}) {
   await logIn({
     VAULT_FOLDER: await writeVault({
-      "Roadmaps/r.yaml": hasNext ? roadmap("a", "b") : roadmap("a"),
-      "Lessons/a/lesson.md": lesson("a", Array.from({ length: questions }, (_, index) => question(index)).join("\n")),
+      "Roadmaps/r.yaml": roadmap(hasNext ? ["a", "b"] : ["a"], nextDepth),
+      "Lessons/a/lesson.md": lesson("a", Array.from({ length: questions }, (_, index) => question(index, kind)).join("\n")),
       ...(hasNext && { "Lessons/b/lesson.md": lesson("b", "") }),
     }),
   });
@@ -80,6 +87,23 @@ test("after three weeks away, a small portion is all there is to see", async () 
   expect(review.match(/Prompt \d+/g)).toHaveLength(10);
   expect(review).toContain("Go on");
   for (const screen of [today, review]) expect(screen).not.toMatch(/47|37/);
+});
+
+test("it asks for the time only when the answer changes what is proposed, and Review proposes the same", async () => {
+  await start(8, 21, { kind: "short" });
+  const today = await show("today");
+  expect(today).toContain("How much time do you have?");
+  expect(today).toMatch(/To review 8 questions About 16 minutes/);
+  await start(8, 21, { kind: "short", minutes: 10 });
+  expect(await show("today")).toContain("5 questions, about 10 minutes");
+  expect(await show("review")).toContain("5 questions for now.");
+});
+
+test("with an open Deep lesson, what is due still comes first, and Deep is one press away", async () => {
+  await start(3, 5, { hasNext: true, nextDepth: "deep" });
+  const today = await show("today");
+  expect(today).toContain("Time to review 3 questions");
+  expect(today).toContain("Go on with Deep");
 });
 
 test("what was missed comes before what is only due", async () => {
