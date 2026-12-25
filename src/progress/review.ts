@@ -48,11 +48,15 @@ export async function getReview(learnerId: string, lessons: readonly Lesson[], d
 
 /** When each question comes back, by question id: every one that was ever answered, in a lesson or not, or only these. */
 export async function getSchedules(learnerId: string, day: LearnerDay, questionIds?: string[]): Promise<ReadonlyMap<string, Schedule>> {
-  const { questionId, result, answeredAt, id } = questionAnswer;
-  const rows = await (await getDb())
-    .select({ questionId, result, answeredAt })
+  return schedulesOf(await getAnswerHistory(learnerId, questionIds), day);
+}
+
+/** Every answer the learner gave, the oldest first, or only those to these questions. Results are as they were saved. */
+export async function getAnswerHistory(learnerId: string, questionIds?: string[]) {
+  const { questionId, nodeIds, result, answeredAt, id } = questionAnswer;
+  return (await getDb())
+    .select({ questionId, nodeIds, result, answeredAt })
     .from(questionAnswer)
     .where(and(eq(questionAnswer.learnerId, learnerId), questionIds && inArray(questionId, questionIds)))
     .orderBy(asc(answeredAt), asc(id));
-  return schedulesOf(rows, day);
 }

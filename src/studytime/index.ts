@@ -1,9 +1,10 @@
 import "server-only";
-import { and, asc, eq, lte, ne, sql } from "drizzle-orm";
+import { asc, eq, ne, sql } from "drizzle-orm";
 import { dayIn } from "@/days";
 import { getDb, studyClock, studyTime } from "@/db";
 
-export type StudyKind = (typeof studyTime.$inferSelect)["kind"];
+export const studyKinds = studyTime.kind.enumValues;
+export type StudyKind = (typeof studyKinds)[number];
 
 /** The minutes of one kind on one of the learner's days. */
 export type StudyDay = Pick<typeof studyTime.$inferSelect, "day" | "kind" | "minutes">;
@@ -34,7 +35,7 @@ export async function countMinute(
       .onConflictDoUpdate({
         target: studyClock.learnerId,
         set: { messageId, countedUntil: sql`greatest(${end}, excluded.counted_until)` },
-        setWhere: and(lte(end, now), ne(studyClock.messageId, messageId)),
+        setWhere: sql`${end} <= ${now.toISOString()}::timestamptz and ${ne(studyClock.messageId, messageId)}`,
       })
       .returning({ learnerId: studyClock.learnerId });
     if (!counted) return;

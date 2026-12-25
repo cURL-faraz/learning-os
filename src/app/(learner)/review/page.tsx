@@ -7,6 +7,7 @@ import { PrimaryLink } from "@/ui";
 import { getToReview, readLessonsIfPossible } from "../learning-state";
 import { viewQuestion } from "../lessons/[id]/lesson-view";
 import { ParkedList } from "../parked/parked-list";
+import { StudyTimer } from "../study-time/study-timer";
 import { whenIs } from "../time-zone";
 import { getToday } from "../today";
 import { ReviewList, type ReviewLesson } from "./review-list";
@@ -38,6 +39,7 @@ export default async function ReviewPage() {
   });
   return (
     <>
+      {items.length + questions.length > 0 && <StudyTimer kind="review" />}
       <ReviewList lessons={byLesson(items, first)} hasParked={questions.length > 0} next={nextDue && whenIs(nextDue, today)} />
       <ParkedList questions={questions} titles={Object.fromEntries(titles)} askName={getAnswerProvider()?.name ?? null} />
     </>

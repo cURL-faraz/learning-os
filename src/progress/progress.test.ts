@@ -11,6 +11,7 @@ import { stubEnv } from "../../tests/support/env";
 import {
   chooseDepth,
   chooseTime,
+  getAnswerHistory,
   getAttempts,
   getChoices,
   getLessonProgress,
@@ -670,4 +671,15 @@ test("a lesson whose place was never saved is started at its stop mark, for the 
   const place = { status: "started", step: 1, lastStep: 2, isAtStop: true };
   expect(await getLessonProgress(me, marked)).toMatchObject(place);
   expect((await getProgress(me, [marked])).get("l")).toMatchObject({ ...place, doneAt: null, touchedAt: expect.any(Date) as Date });
+});
+
+test("every answer ever given comes in order, also those to questions that no lesson has", async () => {
+  const at = (second: number) => new Date(Date.UTC(2026, 2, 1, 12, 0, second));
+  const row = (questionId: string, second: number, result: "got-it" | "partly") =>
+    ({ learnerId: me, lessonId: "gone", questionId, nodeIds: ["queues"], response: ["x"], result, answeredAt: at(second) });
+  await (await getDb()).insert(questionAnswer).values([row("2027-01-05-1", 2, "partly"), row("one", 1, "got-it")]);
+  expect(await getAnswerHistory(me)).toEqual([
+    { questionId: "one", nodeIds: ["queues"], result: "got-it", answeredAt: at(1) },
+    { questionId: "2027-01-05-1", nodeIds: ["queues"], result: "partly", answeredAt: at(2) },
+  ]);
 });
