@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { ReviewLesson } from "./review-list";
 import { takeIn } from "./take-in";
 
-const question = (id: string, prompt = "p") => ({ id, kind: "short" as const, prompt, options: [], earlier: null });
+const question = (id: string, prompt = "p") => ({ id, kind: "short" as const, prompt, options: [], earlier: null, portion: 0 });
 const exercise = (id: string) => ({ id, title: id, step: 1, wasSkipped: true });
 const lesson = (id: string, questions: ReviewLesson["questions"], exercises: ReviewLesson["exercises"] = []): ReviewLesson => ({
   id,

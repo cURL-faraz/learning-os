@@ -9,7 +9,7 @@ import { getLessonProgress } from "@/progress";
 import { getAnswerProvider, getQuestions } from "@/questions";
 import { PrimaryLink } from "@/ui";
 import { LessonPlayer } from "./lesson-player";
-import { standingOf, viewLesson } from "./lesson-view";
+import { readStanding, viewLesson } from "./lesson-view";
 import { readFirstStep, readSessionEnd } from "./session-end";
 
 export const metadata: Metadata = { title: "Lesson" };
@@ -50,7 +50,7 @@ export default async function LessonPage({ params, searchParams }: {
       furthest={progress.furthestStep}
       visitUntil={visited === null ? null : progress.savedStep}
       sessionEnd={readSessionEnd(until, progress)}
-      standing={standingOf(progress)}
+      standing={await readStanding(learner.id, progress)}
     />
   );
 }
