@@ -258,6 +258,19 @@ test("a question from a quiz follows the same rules as one of a lesson, and stan
   expect((await getReview(me, [], utc("2026-03-11"), [asked("2026-03-10-1")])).nextDue).toBe("2026-03-12");
 });
 
+test("what was compared today stands last like what was answered today, counts for the portion, and comes back tomorrow at the earliest", async () => {
+  const quiz = lesson(["a"], ["missed", "held", "older"].map(why));
+  const compare = async (questionId: string, result: "got-it" | "not-yet") =>
+    (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId: "l", questionId, nodeIds: [], response: ["mine"], result, answeredAt: new Date("2026-03-01T12:00:00Z"), comparedAt: new Date("2026-03-09T12:00:00Z") });
+  await compare("missed", "not-yet");
+  await compare("held", "got-it");
+  await answered("older", "2026-03-01T12:00:00Z");
+  const shown = async (day: string) => (await getReview(me, [quiz], utc(day))).items.map((item) => item.kind === "question" && [item.question.id, item.isAnsweredToday]);
+  expect(await shown("2026-03-09")).toEqual([["older", false], ["missed", true]]);
+  expect(await getReview(me, [quiz], utc("2026-03-09"))).toMatchObject({ nextDue: "2026-03-10", reviewedToday: ["short", "short"] });
+  expect((await shown("2026-03-10")).map((one) => one && one[1])).toEqual([false, false, false]);
+});
+
 test("a due question whose lesson is gone or was edited breaks nothing", async () => {
   await answered("gone", "2026-03-01T12:00:00Z");
   await answered("one", "2026-03-01T12:00:00Z", "got-it", ["an option that is gone"]);
@@ -706,7 +719,7 @@ test("every answer ever given comes in order, also those to questions that no le
     ({ learnerId: me, lessonId: "gone", questionId, nodeIds: ["queues"], response: ["x"], result, answeredAt: at(second) });
   await (await getDb()).insert(questionAnswer).values([row("2027-01-05-1", 2, "partly"), row("one", 1, "got-it")]);
   expect(await getAnswerHistory(me)).toEqual([
-    { questionId: "one", nodeIds: ["queues"], result: "got-it", answeredAt: at(1) },
-    { questionId: "2027-01-05-1", nodeIds: ["queues"], result: "partly", answeredAt: at(2) },
+    { questionId: "one", nodeIds: ["queues"], result: "got-it", answeredAt: at(1), comparedAt: null },
+    { questionId: "2027-01-05-1", nodeIds: ["queues"], result: "partly", answeredAt: at(2), comparedAt: null },
   ]);
 });

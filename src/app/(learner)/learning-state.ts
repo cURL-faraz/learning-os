@@ -73,18 +73,22 @@ export interface Waiting {
   interview: Interview | null;
 }
 
-/** For Today and Stats alike. Null when nothing waits and no lesson is done yet: then there is nothing to make a quiz from. */
+/**
+ * For Today and Stats alike. Null when nothing waits, no lesson is done yet, and earlier quizzes are not enough for one from the
+ * bank: then the way to the quiz would lead nowhere.
+ */
 export async function getWaiting(learnerId: string): Promise<Waiting | null> {
   const [shelf, today] = await Promise.all([shelfFor(learnerId), getToday()]);
   const [quiz, interview] = await Promise.all([getTodaysQuiz(learnerId, today, undefined, shelf), getOpenInterview(learnerId, undefined, shelf)]);
-  return quiz ?? interview ?? shelf.lessons.some(({ doneAt }) => doneAt) ? { quiz, interview } : null;
+  const hasWay = quiz ?? interview ?? shelf.lessons.some(({ doneAt }) => doneAt);
+  return hasWay || ((await getOffer(learnerId))?.kind ?? "too-few") !== "too-few" ? { quiz, interview } : null;
 }
 
-/** What the app can make, for Today. Null when the vault cannot be read. */
-export async function getOffer(learnerId: string): Promise<BankOffer | null> {
+/** What the app can make, for Today. Null when the vault cannot be read. It needs no query of its own. */
+export const getOffer = cache(async (learnerId: string): Promise<BankOffer | null> => {
   const [shelf, day] = await Promise.all([shelfFor(learnerId), getLearnerDay()]);
   return ifVaultCanBeRead(() => getBankOffer(learnerId, readLessons, day, undefined, shelf));
-}
+});
 
 /** What is left of today's portion, for Today and Review alike. What was answered today waits for another day. */
 export function planToday({ items, reviewedToday }: Review, minutes: Choices["minutes"]): ReviewPlan {

@@ -1,5 +1,5 @@
-import { addDays, dayIn, daysBetween, type LearnerDay } from "@/days";
-import type { PastAnswer } from "@/schedule";
+import { addDays, daysBetween, type LearnerDay } from "@/days";
+import { seenIn, type PastAnswer } from "@/schedule";
 import type { StudyDay, StudyKind } from "@/studytime";
 
 // Pure: says how things stand from what is saved, and stores nothing. The rules are in docs/spec/0003-quiz-and-stats.md.
@@ -17,7 +17,7 @@ export interface Strength {
   results: Result[];
   /** It would be strong, had one of them been Got it a day or more after an earlier answer to its question. */
   isLaterDayMissing: boolean;
-  /** One of its questions was answered today, whether that counted or not. */
+  /** One of its questions was answered or compared today, whether that counted or not. */
   isAnsweredToday: boolean;
 }
 
@@ -27,8 +27,8 @@ const MOST_PER_QUESTION = 2;
 
 /** How well each node holds that has an answer, by its id. The answers are in the order they were given. */
 export function strengthsOf(answers: readonly AnswerGiven[], { today, timeZone }: LearnerDay): ReadonlyMap<string, Strength> {
-  const dayOf = dayIn(timeZone);
-  const answeredToday = new Set(answers.flatMap(({ nodeIds, answeredAt }) => (dayOf(answeredAt) === today ? nodeIds : [])));
+  const { lastSeen } = seenIn(answers, timeZone);
+  const answeredToday = new Set(answers.flatMap(({ nodeIds, questionId }) => (lastSeen.get(questionId) === today ? nodeIds : [])));
   const counted = new Map<string, CountedAnswer[]>();
   for (const answer of firstOfEachDay(answers, timeZone).reverse()) {
     for (const nodeId of new Set(answer.nodeIds)) {
@@ -70,19 +70,11 @@ interface CountedAnswer extends AnswerGiven {
 }
 
 /**
- * The first answer to each question on each of the learner's days. The only ones that count: a second
- * try, minutes after seeing the answer, says nothing about knowing it.
+ * The first answer to each question on each of the learner's days, and none after it was compared on that day. The only ones
+ * that count: a second try, minutes after seeing the answer, says nothing about knowing it.
  */
 function firstOfEachDay(answers: readonly AnswerGiven[], timeZone: string | undefined): CountedAnswer[] {
-  const dayOf = dayIn(timeZone);
-  const lastDays = new Map<string, string>();
-  return answers.flatMap((answer) => {
-    const day = dayOf(answer.answeredAt);
-    const last = lastDays.get(answer.questionId);
-    if (last !== undefined && last >= day) return [];
-    lastDays.set(answer.questionId, day);
-    return [{ ...answer, cameBack: last !== undefined }];
-  });
+  return seenIn(answers, timeZone).inOrder.flatMap(({ answer, lastDay, isSecondTry }) => (isSecondTry ? [] : [{ ...answer, cameBack: lastDay !== undefined }]));
 }
 
 export interface Week {

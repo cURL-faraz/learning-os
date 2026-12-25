@@ -344,8 +344,9 @@ test("log out tells the words of two quizzes apart", async ({ page }) => {
     await question(page, third).getByRole("textbox").fill(`Words ${daysAgo}`);
   }
   await page.getByRole("button", { name: "Log out" }).click();
-  const names = await page.getByRole("dialog", { name: "Log out?" }).getByRole("link").allTextContents();
-  expect(names).toHaveLength(2);
+  const links = page.getByRole("dialog", { name: "Log out?" }).getByRole("link");
+  await expect(links).toHaveCount(2);
+  const names = await links.allTextContents();
   expect(new Set(names).size).toBe(2);
 });
 

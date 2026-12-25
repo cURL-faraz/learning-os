@@ -297,7 +297,7 @@ test("without three questions it says what is missing, and an interview is in th
   await page.goto("/quiz");
   await expect(heading(page)).toHaveText("No quiz for now");
   await expect(page.getByText("It needs 3 questions, and none is ready.")).toBeVisible();
-  await expect(page.getByText("Those you answered today, or that wait in a quiz or an interview, are left out.")).toBeVisible();
+  await expect(page.getByText("Those you answered or compared today, or that wait in a quiz or an interview, are left out.")).toBeVisible();
   await addQuiz();
   await page.goto("/");
   await expect(page.getByRole("region", { name: "Mock interview" })).toBeVisible();

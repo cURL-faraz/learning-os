@@ -166,6 +166,8 @@ export const questionAnswer = pgTable(
     response: jsonb("response").$type<unknown>().notNull(),
     result: text("result", { enum: ["got-it", "partly", "not-yet"] }).notNull(),
     answeredAt: moment("answered_at").notNull().defaultNow(),
+    /** When the learner compared an answer from an interview, and so saw the right one. Null means the same as `answered_at`. */
+    comparedAt: moment("compared_at"),
     /** The quiz it was given in. Null for one given in a lesson or on Review. */
     quizId: uuid("quiz_id").references(() => quiz.id, { onDelete: "set null" }),
     /** The mock interview it was given in. */

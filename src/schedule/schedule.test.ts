@@ -87,6 +87,30 @@ test("a question counts as reviewed today when it was answered today and on an e
   expect(reviewed(answer("2026-03-01"), answer("2026-03-04"))).toBe(false);
 });
 
+/** One that was given in an interview, and compared at another moment. */
+const compared = (at: string, comparedAt: string, result: PastAnswer["result"] = good): PastAnswer => ({ ...answer(at, result), comparedAt: new Date(comparedAt.includes("T") ? comparedAt : `${comparedAt}T12:00:00Z`) });
+
+test("the day an answer was compared is a day the question was seen, and the wait goes on from when it was given", () => {
+  const late = compared("2026-03-01", "2026-03-02", again);
+  // Without the later moment it is due on day 2.
+  expect(on("2026-03-02", answer("2026-03-01", again))).toMatchObject({ isDue: true, isSeenToday: false, isReviewedToday: false });
+  expect(on("2026-03-02", late)).toMatchObject({ lastDay: "2026-03-01", isDue: false, isSeenToday: true, isReviewedToday: true, dueDay: "2026-03-03" });
+  expect(on("2026-03-03", late)).toMatchObject({ isDue: true, isSeenToday: false, isReviewedToday: false });
+  // A day that was to come anyway stays.
+  expect(on("2026-03-02", compared("2026-03-01", "2026-03-02")).dueDay).toBe("2026-03-03");
+  expect(on("2026-03-02", late).recall).toBe(on("2026-03-02", answer("2026-03-01", again)).recall);
+  // On the same day it changes nothing.
+  expect(on("2026-03-02", compared("2026-03-01T10:00:00Z", "2026-03-01T11:00:00Z"))).toEqual(on("2026-03-02", answer("2026-03-01T10:00:00Z")));
+});
+
+test("an answer after comparing on that day makes no wait longer, and one before it does", () => {
+  const late = compared("2026-03-01", "2026-03-04T12:00:00Z");
+  const dueAfter = (time: string) => on("2026-03-04", late, answer(`2026-03-04T${time}:00Z`)).dueDay;
+  const comesBack = dueDay(answer("2026-03-01"), answer("2026-03-04"));
+  expect(dueAfter("11:00")).toBe(comesBack);
+  expect(dueAfter("12:10") < comesBack).toBe(true);
+});
+
 test("answers out of order are no reason to fail, and never bring a question back sooner", () => {
   const inOrder = dueDay(answer("2026-03-10"), answer("2026-03-10"));
   expect(dueDay(answer("2026-03-10"), answer("2026-03-01"))).toBe(inOrder);

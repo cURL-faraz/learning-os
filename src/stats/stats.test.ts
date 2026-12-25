@@ -123,3 +123,16 @@ test("it says whether a topic had an answer today, also one that does not count"
   const on = (today: string) => strengthsOf(answers("a N 01", "a N 02", "a G 02"), { today, timeZone: undefined }).get("queues")?.isAnsweredToday;
   expect([on("2026-03-02"), on("2026-03-03")]).toEqual([true, false]);
 });
+
+test("an answer after comparing an interview on that day is a second try, and one before it counts", () => {
+  // Given on day 1, and compared on day 2 at noon.
+  const late = answers("a N 01", "b N 01", "c N 01").map((answer) => ({ ...answer, comparedAt: new Date("2026-03-02T12:00:00Z") }));
+  const at = (time: string) => answers("a G 02", "b G 02", "c G 02").map((answer) => ({ ...answer, answeredAt: new Date(time) }));
+  const [before, after, nextDay] = [at("2026-03-02T11:50:00Z"), at("2026-03-02T12:10:00Z"), at("2026-03-03T08:00:00Z")];
+  expect(strengthIn([...late, ...after])).toMatchObject({ level: "weak", results: ["not-yet", "not-yet", "not-yet"] });
+  expect(heldOf([...late, ...after], undefined)).toEqual({ gotIt: 0, total: 0 });
+  expect(heldOf([...late, ...before], undefined)).toEqual({ gotIt: 3, total: 3 });
+  expect(heldOf([...late, ...after, ...nextDay], undefined)).toEqual({ gotIt: 3, total: 3 });
+  // Their topic was seen that day.
+  expect(strengthsOf(late, { today: "2026-03-02", timeZone: undefined }).get("queues")?.isAnsweredToday).toBe(true);
+});
