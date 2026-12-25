@@ -3,11 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { showFresh } from "../../show-fresh";
 import { saveAnswer, savePlace, type AnswerInput } from "./actions";
-import type { Feedback } from "./lesson-view";
+import type { Feedback, LessonView } from "./lesson-view";
 import type { Standing } from "./standing";
+import { noteLeft } from "./use-latest-copy";
 
 interface Start {
   lessonId: string;
+  /** The latest copy of the lesson that came, which is the one the browser keeps. */
+  copy: LessonView;
   titles: string[];
   step: number;
   /** The furthest step that was seen before, on any device. */
@@ -26,7 +29,7 @@ interface Start {
 type Save = () => Promise<Standing | null>;
 
 /** Where the learner is in an open lesson. Saves every move, and keeps what the server says is left. */
-export function usePlace({ lessonId, titles, step: initial, furthest: known, sessionEnd, visitUntil, standing: knownStanding }: Start) {
+export function usePlace({ lessonId, copy, titles, step: initial, furthest: known, sessionEnd, visitUntil, standing: knownStanding }: Start) {
   // After the last step of a part session, the place is the next step, which is not shown yet.
   // `moves` counts, so that going to the step already shown is a move too.
   const [{ step, isSeen, moves, isVisit }, setPlace] = useState({ step: initial, isSeen: true, moves: 0, isVisit: visitUntil !== null });
@@ -113,11 +116,14 @@ export function usePlace({ lessonId, titles, step: initial, furthest: known, ses
   // On leaving: the next screen may have been read before the last step was saved, and the copy of this
   // page that the browser keeps still starts at the step it was opened with. Work that could not be saved
   // gets one more try, because nothing on the next screen asks for it.
+  const last = useRef({ copy, step });
+  useEffect(() => { last.current = { copy, step }; }, [copy, step]);
   useEffect(
     () => () => {
-      void saving.current
-        .then(() => Promise.all(unsavedWork.current.map((save) => send(save, true))))
-        .then(showFresh);
+      saving.current = saving.current.then(() => Promise.all(unsavedWork.current.map((save) => send(save, true))));
+      void saving.current.then(showFresh);
+      // Going back may come before all that.
+      noteLeft(last.current.copy, { step: last.current.step, saved: () => saving.current });
     },
     [send],
   );
