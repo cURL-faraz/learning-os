@@ -6,20 +6,20 @@ import { count } from "@/words";
 import { shownDay } from "./shown-day";
 
 /** How far it is, in words, and what the link to it says. */
-function describe(quiz: Quiz) {
+function describe(quiz: Quiz, today: string) {
   const all = quiz.questions.length;
   const left = quiz.questions.filter(({ answer }) => !answer).length;
   const isBegun = left < all;
   return {
-    amount: `${!isOfToday(quiz) ? `From ${shownDay(quiz.day)}, ` : ""}${isBegun ? `${left} of ${count(all, "question")} left` : count(all, "question")}`,
+    amount: `${!isOfToday(quiz, today) ? `From ${shownDay(quiz.day)}, ` : ""}${isBegun ? `${left} of ${count(all, "question")} left` : count(all, "question")}`,
     action: isBegun ? "Go on" : "Take the quiz",
     left,
   };
 }
 
 /** One quiet line on Today while a quiz waits or is half done. */
-export function QuizRow({ quiz }: { quiz: Quiz }) {
-  const { amount, action } = describe(quiz);
+export function QuizRow({ quiz, today }: { quiz: Quiz; today: string }) {
+  const { amount, action } = describe(quiz, today);
   return (
     <section aria-labelledby="quiz" className="border-line mt-12 border-t pt-8">
       <h2 id="quiz" className="text-lg font-semibold">Quiz</h2>
@@ -32,8 +32,8 @@ export function QuizRow({ quiz }: { quiz: Quiz }) {
 }
 
 /** The main thing on Today when every lesson is done and nothing is left to review now. */
-export function QuizCard({ quiz, reason, beside }: { quiz: Quiz; reason: string; beside: ReactNode }) {
-  const { amount, action, left } = describe(quiz);
+export function QuizCard({ quiz, today, reason, beside }: { quiz: Quiz; today: string; reason: string; beside: ReactNode }) {
+  const { amount, action, left } = describe(quiz, today);
   return (
     <section
       aria-labelledby="quiz"

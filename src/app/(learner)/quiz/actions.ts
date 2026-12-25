@@ -5,7 +5,9 @@ import { z } from "zod";
 import { requireLearner } from "@/auth";
 import * as quizzes from "@/quiz";
 import { syncSoon } from "@/sync";
+import { readLessons } from "../learning-state";
 import { feedbackOn, type Feedback } from "../lessons/[id]/lesson-view";
+import { getLearnerDay } from "../today";
 import { viewQuiz, type QuizView } from "./quiz-view";
 
 // Each action checks who asks first. The page only names things, and the quiz is read here. Null means that
@@ -69,4 +71,12 @@ export async function answerQuestionAgain(answered: z.input<typeof againSchema>)
 export async function compareAnswerAgain(asked: z.input<typeof questionSchema>): Promise<string | null> {
   const learner = await requireLearner();
   return quizzes.getModelAnswerAgain(learner.id, questionSchema.parse(asked).questionId);
+}
+
+/** Gives where today's quiz is: the one made now from the bank, or the one that waits already. */
+export async function makeQuiz(): Promise<string> {
+  const learner = await requireLearner();
+  const id = await quizzes.makeQuiz(learner.id, readLessons, await getLearnerDay());
+  revalidatePath("/", "layout");
+  return id === null ? "/quiz" : `/quiz/${id}`;
 }

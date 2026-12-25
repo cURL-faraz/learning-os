@@ -30,15 +30,17 @@ interface Props {
   onCompare?: () => Promise<string | null>;
   /** A quiz asks only once. */
   canAnswerAgain?: boolean;
+  /** The answer was given before and stays as it is. Now it is only compared. */
+  isFixed?: boolean;
   /** The lesson was edited, and this question can no longer be answered as it is here. */
   onLessonChanged: () => void;
 }
 
 export const ratings = resultNames;
-const button =
+export const button =
   "border-edge hover:border-focus aria-disabled:border-line aria-disabled:text-muted min-h-12 cursor-pointer rounded-lg border px-5 font-medium transition-colors aria-disabled:cursor-default";
 
-export function QuestionCard({ lessonId, question, state, onChange, onSave, onCompare, onLessonChanged, canAnswerAgain = true }: Props) {
+export function QuestionCard({ lessonId, question, state, onChange, onSave, onCompare, onLessonChanged, canAnswerAgain = true, isFixed = false }: Props) {
   const { id: questionId, kind, prompt, options } = question;
   const { response, modelAnswer, feedback } = state;
   const [isWaiting, setWaiting] = useState(false);
@@ -95,7 +97,7 @@ export function QuestionCard({ lessonId, question, state, onChange, onSave, onCo
       {kind === "multiple" && <p className="text-muted mt-1">Pick all that fit.</p>}
 
       {kind === "short" ? (
-        feedback || modelAnswer !== undefined ? (
+        feedback || modelAnswer !== undefined || isFixed ? (
           <Labelled label="Your answer">{response[0]}</Labelled>
         ) : (
           <textarea
@@ -114,7 +116,7 @@ export function QuestionCard({ lessonId, question, state, onChange, onSave, onCo
         )
       ) : (
         <Options
-          {...{ promptId, kind, options, response, feedback }}
+          {...{ promptId, kind, options, response, feedback, isFixed }}
           name={questionId}
           onPick={(picked) => {
             if (isWaiting) return;
@@ -134,7 +136,7 @@ export function QuestionCard({ lessonId, question, state, onChange, onSave, onCo
           }}
           className={`${button} mt-4`}
         >
-          {failure ? "Try again" : kind === "short" ? "Compare" : "Check"}
+          {failure ? "Try again" : kind === "short" || isFixed ? "Compare" : "Check"}
         </button>
       )}
 
@@ -196,11 +198,12 @@ interface OptionsProps {
   kind: "single" | "multiple";
   options: string[];
   response: string[];
-  feedback: Feedback | undefined;
+  feedback?: Feedback | undefined;
+  isFixed?: boolean;
   onPick: (response: string[]) => void;
 }
 
-function Options({ promptId, name, kind, options, response, feedback, onPick }: OptionsProps) {
+export function Options({ promptId, name, kind, options, response, feedback, isFixed = false, onPick }: OptionsProps) {
   const pick = (option: string, isPicked: boolean) => {
     if (kind === "single") onPick([option]);
     else onPick(isPicked ? [...response, option] : response.filter((other) => other !== option));
@@ -214,13 +217,13 @@ function Options({ promptId, name, kind, options, response, feedback, onPick }: 
         return (
           <label
             key={option}
-            className={`bg-surface flex min-h-12 items-center gap-3 rounded-lg border px-4 py-2.5 ${isRight ? "border-result" : "border-line"} ${feedback ? "" : "hover:border-focus has-checked:border-focus cursor-pointer"}`}
+            className={`bg-surface flex min-h-12 items-center gap-3 rounded-lg border px-4 py-2.5 ${isRight ? "border-result" : "border-line"} ${feedback || isFixed ? "" : "hover:border-focus has-checked:border-focus cursor-pointer"}`}
           >
             <input
               type={kind === "single" ? "radio" : "checkbox"}
               name={name}
               checked={isPicked}
-              disabled={feedback !== undefined}
+              disabled={isFixed || feedback !== undefined}
               onChange={(event) => { pick(option, event.target.checked); }}
               className="accent-focus size-5 shrink-0"
             />

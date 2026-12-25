@@ -4,8 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { count } from "@/words";
 import { saveAllNotes } from "./notes/keepers";
-import { notesLessonOf, quizOf, readWaiting, type Draft } from "./parked/drafts";
-import { shownDay } from "./quiz/shown-day";
+import { askedIn, notesLessonOf, readWaiting, type Draft } from "./parked/drafts";
 
 const button = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer rounded-lg border px-4 transition-colors";
 const link = "inline-flex min-h-11 items-center underline underline-offset-4";
@@ -41,9 +40,12 @@ export function LogOut({ action }: { action: () => Promise<never> }) {
   const close = () => { dialog.current?.close(); };
 
   const notes = [...new Set(waiting?.flatMap((draft) => notesLessonOf(draft) ?? []))];
-  /** By quiz its day, with which the ids of its questions begin. */
-  const quizzes = [...new Map(waiting?.flatMap((draft) => quizOf(draft) ?? []).map(({ quizId, questionId }) => [quizId, questionId.slice(0, 10)]))];
-  const hasQuestions = waiting?.some((draft) => notesLessonOf(draft) === undefined && quizOf(draft) === undefined);
+  /** The quizzes and interviews, by their address. */
+  const asked = [...new Map(waiting?.flatMap((draft) => {
+    const at = askedIn(draft);
+    return at ? [[`/${at.kind}/${at.id}`, draft.from ?? at.kind] as const] : [];
+  }))];
+  const hasQuestions = waiting?.some((draft) => notesLessonOf(draft) === undefined && askedIn(draft) === undefined);
   const isOne = waiting?.length === 1;
   return (
     <>
@@ -76,9 +78,9 @@ export function LogOut({ action }: { action: () => Promise<never> }) {
           </p>
           <div className="mt-2 flex flex-wrap gap-x-6">
             {hasQuestions && <Link href="/review" onClick={close} className={link}>See your words</Link>}
-            {quizzes.map(([quizId, day]) => (
-              <Link key={quizId} href={`/quiz/${quizId}`} onClick={close} className={link}>
-                {quizzes.length > 1 ? `See your quiz of ${shownDay(day)}` : "See your quiz"}
+            {asked.map(([address, name]) => (
+              <Link key={address} href={address} onClick={close} className={link}>
+                {asked.length > 1 ? `See your ${name}` : address.startsWith("/quiz") ? "See your quiz" : "See your mock interview"}
               </Link>
             ))}
             {notes.map((lessonId) => (

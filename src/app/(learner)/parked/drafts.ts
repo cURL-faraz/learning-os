@@ -1,4 +1,4 @@
-// What the learner typed in, about a question, in a quiz or as their own notes, and has not saved. It is kept in this browser until it is
+// What the learner typed in, about a question, in a quiz or mock interview or as their own notes, and has not saved. It is kept in this browser until it is
 // saved or thrown away, whatever happens to the field. Where the storage is full, blocked or missing, it
 // lives as long as the page, and the browser asks before that goes.
 
@@ -17,6 +17,8 @@ const draftSchema = z.object({
   at: z.number(),
   /** What was sent to be parked. The reply can get lost, so it may be saved already. */
   sent: z.optional(z.string()),
+  /** What a quiz or an interview is called at log out, such as "quiz of 5 January". */
+  from: z.optional(z.string()),
   /** Only for a question that is not parked yet. */
   about: z.optional(z.object({ lessonId: z.string(), lessonTitle: z.string(), quote: quoteSchema })),
 });
@@ -29,6 +31,7 @@ export const placeOf = {
   answer: (questionId: string) => `answer ${questionId}`,
   notes: (lessonId: string) => `notes ${lessonId}`,
   quiz: (quizId: string, questionId: string) => `quiz ${quizId} ${questionId}`,
+  interview: (interviewId: string, questionId: string) => `interview ${interviewId} ${questionId}`,
 };
 /** The question that a new wording or an answer is for. */
 export const questionOf = ({ place }: Draft) => /^(?:reword|answer) (.+)$/.exec(place)?.[1];
@@ -36,10 +39,10 @@ export const questionOf = ({ place }: Draft) => /^(?:reword|answer) (.+)$/.exec(
 /** The lesson that own notes are on. */
 export const notesLessonOf = ({ place }: Draft) => /^notes (.+)$/.exec(place)?.[1];
 
-/** The question of a quiz that a short answer is for. */
-export function quizOf({ place }: Draft): { quizId: string; questionId: string } | undefined {
-  const [, quizId, questionId] = /^quiz (\S+) (.+)$/.exec(place) ?? [];
-  return quizId && questionId ? { quizId, questionId } : undefined;
+/** The question of a quiz or a mock interview that a short answer is for. */
+export function askedIn({ place }: Draft): { kind: "quiz" | "interview"; id: string; questionId: string } | undefined {
+  const [, kind, id, questionId] = /^(quiz|interview) (\S+) (.+)$/.exec(place) ?? [];
+  return kind && id && questionId ? { kind: kind === "quiz" ? "quiz" : "interview", id, questionId } : undefined;
 }
 
 const prefix = "parked-draft:";
@@ -52,7 +55,7 @@ let drafts: Map<string, Draft> | null = null;
 let list: readonly Draft[] = none;
 /** Those about parked questions. */
 let parked: readonly Draft[] = none;
-/** Those typed in a quiz. */
+/** Those typed in a quiz or an interview. */
 let inQuizzes: readonly Draft[] = none;
 /** Those written on this page. */
 const own = new Set<string>();
@@ -102,8 +105,8 @@ function all(): Map<string, Draft> {
 }
 function sort() {
   list = [...(drafts ?? new Map<string, Draft>()).values()].sort((a, b) => b.at - a.at);
-  parked = list.filter((draft) => notesLessonOf(draft) === undefined && quizOf(draft) === undefined);
-  inQuizzes = list.filter((draft) => quizOf(draft) && draft.words.trim());
+  parked = list.filter((draft) => notesLessonOf(draft) === undefined && askedIn(draft) === undefined);
+  inQuizzes = list.filter((draft) => askedIn(draft) && draft.words.trim());
 }
 function tell() {
   sort();
@@ -299,7 +302,7 @@ export const parkedDrafts = (): readonly Draft[] => {
 /** The same. None while the page comes from the server. */
 export const useDrafts = () => useSyncExternalStore(listen, parkedDrafts, () => none);
 
-/** Those typed in a quiz, the latest first. None while the page comes from the server. */
+/** Those typed in a quiz or an interview, the latest first. None while the page comes from the server. */
 export const useQuizDrafts = () => useSyncExternalStore(listen, quizDrafts, () => none);
 const quizDrafts = (): readonly Draft[] => {
   all();

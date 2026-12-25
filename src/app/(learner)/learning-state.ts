@@ -49,18 +49,15 @@ export async function getLearningState(learnerId: string): Promise<LearningState
 export async function getToReview(learnerId: string): Promise<Review | null> {
   const started = await getProgress(learnerId, []);
   const asked = await getQuizQuestions(learnerId);
-  try {
+  return ifVaultCanBeRead(async () => {
     const lessons = await readLessons(started.keys());
     const about = await readLessons(asked.map(({ lessonId }) => lessonId));
     const fromQuizzes = asked.flatMap(({ lessonId, question, progress: { isToReview } }) => {
       const lesson = about.get(lessonId);
       return lesson ? [{ lesson, question, isToReview }] : [];
     });
-    return await getReview(learnerId, [...lessons.values()], await getLearnerDay(), fromQuizzes);
-  } catch (error) {
-    if (error instanceof ContentSourceError) return null;
-    throw error;
-  }
+    return getReview(learnerId, [...lessons.values()], await getLearnerDay(), fromQuizzes);
+  });
 }
 
 /** What is left of today's portion, for Today and Review alike. What was answered today waits for another day. */
@@ -69,18 +66,23 @@ export function planToday({ items, reviewedToday }: Review, minutes: Choices["mi
   return planReview(waiting, minutes, reviewedToday);
 }
 
-/** For questions, which are shown and asked also when their lesson cannot be read now. */
-export async function readLessonsIfPossible(ids: string[]): Promise<Map<string, Lesson>> {
+/** What the bank needs lessons for. Null when the vault cannot be read. */
+export async function ifVaultCanBeRead<T>(work: () => Promise<T>): Promise<T | null> {
   try {
-    return await readLessons(ids);
+    return await work();
   } catch (error) {
-    if (error instanceof ContentSourceError) return new Map();
+    if (error instanceof ContentSourceError) return null;
     throw error;
   }
 }
 
+/** For questions, which are shown and asked also when their lesson cannot be read now. */
+export async function readLessonsIfPossible(ids: string[]): Promise<Map<string, Lesson>> {
+  return (await ifVaultCanBeRead(() => readLessons(ids))) ?? new Map<string, Lesson>();
+}
+
 /** Those that can be opened, by id. */
-async function readLessons(ids: Iterable<string>): Promise<Map<string, Lesson>> {
+export async function readLessons(ids: Iterable<string>): Promise<Map<string, Lesson>> {
   const lessons = new Map<string, Lesson>();
   for (const id of new Set(ids)) {
     try {

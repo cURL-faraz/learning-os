@@ -149,7 +149,7 @@ test("words for a quiz are kept and told at log out, but are no words about a qu
   const place = page.placeOf.quiz("quiz-a", "2027-01-05-1");
   const known = page.keepDraft(null, write(place, "One by one"));
   const [waiting] = page.readWaiting();
-  expect(waiting && page.quizOf(waiting)).toEqual({ quizId: "quiz-a", questionId: "2027-01-05-1" });
+  expect(waiting && page.askedIn(waiting)).toEqual({ kind: "quiz", id: "quiz-a", questionId: "2027-01-05-1" });
   expect(page.parkedDrafts()).toEqual([]);
   expect((await openPage()).findDraft(place)?.words).toBe("One by one");
   page.dropDraft(known);

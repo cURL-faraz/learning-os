@@ -6,4 +6,8 @@ So the app saves the whole quiz, questions and answers included, when it is firs
 
 Answers are saved where all answers are, with the quiz they were given in. The bank takes a question from the vault or from the newest copy of its quiz.
 
+A quiz that the app makes from the bank, and a mock interview, are saved whole when they are made. Each question says if it came from a lesson or from a quiz. So a question of a quiz that was never opened stays to review once the bank asked it, even when its file is changed or gone.
+
+A mock interview has a table of its own, `interview`, because it keeps what a quiz has no place for: when it began, and answers that wait to be compared. Each becomes an ordinary answer once the learner has compared it.
+
 The text of a quiz is private like a lesson: it is in the database and the exchange, never in this repo.

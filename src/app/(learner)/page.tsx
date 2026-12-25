@@ -6,12 +6,13 @@ import type { Lesson } from "@/content";
 import { planSession, type LessonSession, type NoSession, type ReviewPlan, type Session } from "@/planner";
 import { timeChoices, type TimeChoice } from "@/progress";
 import { countQuestions } from "@/questions";
-import { getTodaysQuiz } from "@/quiz";
+import { getOpenInterview, getTodaysQuiz } from "@/quiz";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
 import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
 import { Again } from "./again";
 import { getLearningState, getToReview, planToday, type LearningState, type NoRoadmap } from "./learning-state";
+import { InterviewRow } from "./interview/interview-row";
 import { QuizCard, QuizRow } from "./quiz/quiz-row";
 import { ChangeTime, TimeQuestion } from "./time-choice";
 import { whenIs } from "./time-zone";
@@ -22,7 +23,8 @@ export const metadata: Metadata = { title: "Today" };
 export default async function TodayPage() {
   const { id } = await requireLearner();
   const [state, toReview, parked] = [await getLearningState(id), await getToReview(id), await countQuestions(id)];
-  const quiz = await getTodaysQuiz(id);
+  const quiz = await getTodaysQuiz(id, await getToday());
+  const interview = await getOpenInterview(id);
   const done = state.kind === "ready" ? doneLessons(state) : [];
   const review = toReview ?? { items: [], nextDue: null, reviewedToday: [] };
   const minutes = state.kind === "ready" ? state.choices.minutes : null;
@@ -42,7 +44,7 @@ export default async function TodayPage() {
       {state.kind !== "ready" && <Notice {...withoutRoadmap[state.kind]} action={vaultLink} />}
       {isReviewNow && <ReviewCard plan={plan} session={session} minutes={minutes} />}
       {isTimeAsked && <AskTime />}
-      {isQuizNext && <QuizCard quiz={quiz} reason={session.reason} beside={session.hasDeep && <GoDeep />} />}
+      {isQuizNext && <QuizCard quiz={quiz} today={await getToday()} reason={session.reason} beside={session.hasDeep && <GoDeep />} />}
       {session && !isReviewNext && !isQuizNext && (
         <ToDoNow
           session={session}
@@ -53,7 +55,8 @@ export default async function TodayPage() {
         />
       )}
       {/* What is the main thing above is not said again below. */}
-      {quiz && !isQuizNext && <QuizRow quiz={quiz} />}
+      {quiz && !isQuizNext && <QuizRow quiz={quiz} today={await getToday()} />}
+      {interview && <InterviewRow interview={interview} />}
       <Again toReview={toReviewText(exercises, isReviewNow ? answeredToday : questions, parked)}>{done.length > 0 && <DoneLessons done={done} />}</Again>
     </>
   );

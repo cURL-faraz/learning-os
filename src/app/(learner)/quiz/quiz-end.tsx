@@ -1,29 +1,41 @@
 import Link from "next/link";
-import type { Ref } from "react";
+import type { ReactNode, Ref } from "react";
 import { PrimaryLink } from "@/ui";
 import { openQuestion, QuestionCard } from "../lessons/[id]/question-card";
 import { AfterQuestion } from "./after-question";
-import type { QuizView } from "./quiz-view";
+import type { QuizQuestionView } from "./quiz-view";
+
+/** Said wherever such a quiz is shown. */
+export const fromBank = "The app put this quiz together from your done lessons and earlier quizzes.";
 
 interface Props {
-  quiz: QuizView;
+  quizId: string;
+  /** Stands over the title, such as "Quiz of 5 January". */
+  over: string;
+  title: string;
+  /** Where the questions come from, if that needs a word. */
+  note?: string | undefined;
+  /** At least one. */
+  questions: readonly QuizQuestionView[];
   heading: Ref<HTMLHeadingElement>;
   /** There are others to look at. */
   hasEarlier: boolean;
+  /** Stands before the solutions. */
+  children?: ReactNode;
 }
 
 const link = "inline-flex min-h-12 items-center underline underline-offset-4";
 
 /** How the quiz went, what to look at again, and every solution. */
-export function QuizEnd({ quiz, heading, hasEarlier }: Props) {
-  const { id, title, day, questions } = quiz;
+export function QuizEnd({ quizId, over, title, note, questions, heading, hasEarlier, children }: Props) {
   const again = questions.filter(({ earlier }) => earlier?.feedback.result !== "got-it");
   // Review only has what belongs to a lesson that is there.
   const comingBack = again.filter(({ lesson }) => lesson).length;
   return (
     <>
-      <p className="text-muted">Quiz of {day}</p>
+      <p className="text-muted">{over}</p>
       <h1 dir="auto" className="mt-1 text-3xl sm:text-4xl">{title}</h1>
+      {note !== undefined && <p className="text-muted mt-3">{note}</p>}
       <div className="bg-surface border-line mt-8 rounded-2xl border p-6 sm:p-8">
         <h2 ref={heading} tabIndex={-1} className="text-2xl font-semibold tracking-tight outline-none">
           {questions.length - again.length} of {questions.length} got it
@@ -47,8 +59,10 @@ export function QuizEnd({ quiz, heading, hasEarlier }: Props) {
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
           <PrimaryLink href="/">Go to Today</PrimaryLink>
           {hasEarlier && <Link href="/quiz/earlier" className={link}>Earlier quizzes</Link>}
+          <Link href="/interview" className={link}>Mock interview</Link>
         </div>
       </div>
+      {children}
       <h2 className="mt-12 text-2xl font-semibold tracking-tight">Solutions</h2>
       <div className="mt-6 grid grid-cols-1 gap-10">
         {questions.map((question) => (
@@ -62,7 +76,7 @@ export function QuizEnd({ quiz, heading, hasEarlier }: Props) {
               onLessonChanged={() => undefined}
               canAnswerAgain={false}
             />
-            <AfterQuestion quizId={id} question={question} />
+            <AfterQuestion quizId={quizId} question={question} />
           </div>
         ))}
       </div>

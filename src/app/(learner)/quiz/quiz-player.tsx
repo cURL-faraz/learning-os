@@ -10,9 +10,10 @@ import { dropSavedDrafts, placeOf } from "../parked/drafts";
 import { answerQuestion, compareAnswer, openQuiz, readQuiz } from "./actions";
 import { AfterQuestion } from "./after-question";
 import { LostWords } from "./lost-words";
-import { QuizEnd } from "./quiz-end";
+import { fromBank, QuizEnd } from "./quiz-end";
 import type { QuizView } from "./quiz-view";
-import { useKeptWords, useQuizWords } from "./use-quiz-words";
+import { useKeptWords, useWords } from "./use-words";
+import { useComingBack } from "./use-coming-back";
 
 /** What was answered on any screen stays answered, whichever reply comes last. */
 function newer(old: QuizView, fresh: QuizView): QuizView {
@@ -79,18 +80,7 @@ function useLook({ id, isOpened, questions }: QuizView, take: (fresh: QuizView) 
   useEffect(() => {
     if (!isOpened) void latest.current();
   }, [id, isOpened]);
-  useEffect(() => {
-    if (isFinished) return;
-    const comeBack = () => { if (document.visibilityState === "visible") void latest.current(); };
-    document.addEventListener("visibilitychange", comeBack);
-    window.addEventListener("focus", comeBack);
-    window.addEventListener("online", comeBack);
-    return () => {
-      document.removeEventListener("visibilitychange", comeBack);
-      window.removeEventListener("focus", comeBack);
-      window.removeEventListener("online", comeBack);
-    };
-  }, [isFinished]);
+  useComingBack(lookOnce, !isFinished);
   return lookOnce;
 }
 
@@ -113,12 +103,14 @@ function Questions({ quiz, take, look, current: question, setHeld, hasEarlier }:
   const [overruled, setOverruled] = useState<readonly string[]>([]);
   /** Set when an answer no longer fits the quiz. "failed": the new one could not be loaded yet. */
   const [change, setChange] = useState<"seen" | "failed" | null>(null);
-  const words = useQuizWords(quizId);
+  const words = useWords("quiz", quizId, `quiz of ${quiz.day}`);
   const place = useRef<HTMLHeadingElement>(null);
   const end = useRef<HTMLHeadingElement>(null);
 
-  const kept = useKeptWords(quizId, question?.id ?? "");
-  if (!question) return <QuizEnd quiz={quiz} heading={end} hasEarlier={hasEarlier} />;
+  const kept = useKeptWords("quiz", quizId, question?.id ?? "");
+  if (!question) return (
+    <QuizEnd {...{ quizId, questions, hasEarlier }} title={quiz.title} over={`Quiz of ${quiz.day}`} note={quiz.isFromBank ? fromBank : undefined} heading={end} />
+  );
 
   const { id: questionId } = question;
   const state = states[questionId] ?? (question.kind === "short" && !question.earlier && kept ? { response: [kept] } : openQuestion(question));
@@ -155,6 +147,7 @@ function Questions({ quiz, take, look, current: question, setHeld, hasEarlier }:
   return (
     <>
       <h1 dir="auto" className="text-3xl sm:text-4xl">{quiz.title}</h1>
+      {quiz.isFromBank && <p className="text-muted mt-3">{fromBank}</p>}
       <h2 ref={place} tabIndex={-1} className="text-muted mt-3 outline-none">
         Question {questions.indexOf(question) + 1} of {questions.length}
       </h2>

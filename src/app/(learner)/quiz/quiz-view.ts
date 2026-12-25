@@ -12,6 +12,8 @@ export interface QuizQuestionView extends QuestionView {
 export interface QuizView {
   id: string;
   title: string;
+  /** The app made it from the bank. */
+  isFromBank: boolean;
   /** Such as "5 January". */
   day: string;
   revision: number;
@@ -19,14 +21,15 @@ export interface QuizView {
   questions: QuizQuestionView[];
 }
 
-export async function viewQuiz({ id, title, day, revision, isOpened, questions }: Quiz): Promise<QuizView> {
+export async function viewQuiz({ id, title, isFromBank, day, revision, isOpened, questions }: Quiz): Promise<QuizView> {
   return {
-    id, title, day: shownDay(day), revision, isOpened,
+    id, title, isFromBank, day: shownDay(day), revision, isOpened,
     questions: await Promise.all(questions.map(async ({ lessonId, question, answer }) => ({ ...viewQuestion(question, answer), lesson: await linkTo(lessonId) }))),
   };
 }
 
-async function linkTo(id: string): Promise<QuizQuestionView["lesson"]> {
+/** Null when it cannot be opened now. */
+export async function linkTo(id: string): Promise<QuizQuestionView["lesson"]> {
   try {
     const lesson = await getLesson(id);
     return lesson ? { id, title: lesson.title } : null;
