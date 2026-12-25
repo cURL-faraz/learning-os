@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { PrimaryButton, PrimaryLink } from "@/ui";
@@ -11,6 +10,7 @@ import type { QuestionView } from "../lessons/[id]/lesson-view";
 import { openQuestion, QuestionCard, type QuestionState } from "../lessons/[id]/question-card";
 import { useDrafts } from "../parked/drafts";
 import { answerQuestionAgain, compareAnswerAgain } from "../quiz/actions";
+import { showFresh } from "../show-fresh";
 import { takeIn } from "./take-in";
 
 export interface ReviewLesson {
@@ -41,9 +41,8 @@ export function ReviewList(props: {
 
   // On leaving: the screen that comes next may have been read before the last answer was saved, and the
   // browser keeps a copy of Today and of this one.
-  const router = useRouter();
   const saving = useRef<Promise<unknown>>(Promise.resolve());
-  useEffect(() => () => { void saving.current.then(() => { router.refresh(); }); }, [router]);
+  useEffect(() => () => { void saving.current.then(showFresh); }, []);
 
   const save = async (answer: AnswerInput, isFromQuiz: boolean) => {
     const sent = isFromQuiz ? answerQuestionAgain(answer) : saveAnswer({ ...answer, isVisit: true }).then((saved) => saved?.feedback ?? null);

@@ -23,3 +23,9 @@ export async function pickDepth(form: FormData): Promise<void> {
   // Today plans from the same depth.
   revalidatePath("/", "layout");
 }
+
+/** Sends the screen that asks as it is now, and drops the copies that the browser keeps of the others. */
+export async function readAgain(): Promise<void> {
+  await requireLearner();
+  revalidatePath("/", "layout");
+}

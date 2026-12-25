@@ -115,3 +115,30 @@ test.describe("far from UTC", () => {
     await expect(page.getByText("The next question comes back tomorrow.")).toBeVisible();
   });
 });
+
+for (const [name, fail] of [["offline", null], ["with a server that fails", 500]] as const) {
+  test(`coming back on another day ${name} leaves the page as it is, and shows the new day once it can`, async ({ page, context }) => {
+    await databaseQuery(done);
+    await databaseQuery(gotIt("9 days"));
+    await page.goto("/review");
+    await page.waitForLoadState("networkidle");
+    await page.getByRole("radio", { name: "The one who came last" }).check();
+    if (fail) await page.route("**/*", (route) => route.fulfill({ status: fail, contentType: "text/plain", body: "Raw error text" }));
+    else await context.setOffline(true);
+    await page.clock.setFixedTime(new Date(Date.now() + 86_400_000));
+    const asked = page.waitForEvent("request");
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await asked;
+    await page.waitForTimeout(1_000);
+    await expect(heading(page)).toHaveText("Review");
+    await expect(page.getByRole("radio", { name: "The one who came last" })).toBeChecked();
+
+    await databaseQuery(`insert into question_answer (learner_id, lesson_id, question_id, node_ids, response, result, answered_at)
+      select id, 'how-queues-work', 'queue-fair', '{queues}', '["Mine"]', 'partly', now() - interval '3 days' from learner`);
+    if (fail) await page.unroute("**/*");
+    else await context.setOffline(false);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByText("2 questions to review.")).toBeVisible();
+    await expect(page.getByRole("radio", { name: "The one who came last" })).toBeChecked();
+  });
+}
