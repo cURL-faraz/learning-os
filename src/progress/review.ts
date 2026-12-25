@@ -7,15 +7,17 @@ import { readWork } from "./lessons";
 
 /** One question or exercise to come back to. Without the earlier answer: it is answered from memory. */
 export type ReviewItem = { lesson: Lesson; /** Counted from 0. */ step: number } & (
-  | { kind: "question"; question: Question; /** `due` was Got it the last time, so nothing about it is weak. */ why: "not-got-it" | "due" }
+  | { kind: "question"; question: Question; /** `due` was Got it the last time, so nothing about it is weak. */ why: "not-got-it" | "due"; isAnsweredToday: boolean }
   | { kind: "exercise"; exercise: Exercise; wasSkipped: boolean }
 );
 
 export interface Review {
-  /** First the questions, those that are most likely forgotten first, then the exercises. */
+  /** First the questions, those that are most likely forgotten first and those answered today last, then the exercises. */
   items: ReviewItem[];
   /** The day on which the next of the other questions is due. */
   nextDue: string | null;
+  /** What kind of question each one was that was answered today and on an earlier day. */
+  reviewedToday: Question["kind"][];
 }
 
 /** Everything to review in these lessons (ADR 9 and 12). Worked out from what the learner did, and stored nowhere. */
@@ -24,16 +26,20 @@ export async function getReview(learnerId: string, lessons: readonly Lesson[], d
   const schedules = await getSchedules(learnerId, day);
   const questions: { item: ReviewItem; rank: number }[] = [];
   const exercises: ReviewItem[] = [];
+  const reviewedToday: Question["kind"][] = [];
   let nextDue: string | null = null;
   for (const lesson of lessons) {
     for (const [step, { core }] of lesson.steps.entries()) {
       for (const part of core) {
         if (part.kind === "question") {
           const { question } = part;
-          const { isDue = false, recall = 0, dueDay } = schedules.get(question.id) ?? {};
+          const { isDue = false, recall = 0, dueDay, lastDay, isReviewedToday } = schedules.get(question.id) ?? {};
           const isMissed = work.questions.get(question.id)?.isToReview ?? false;
-          // What was missed comes before anything that is only due.
-          if (isMissed || isDue) questions.push({ item: { kind: "question", lesson, step, question, why: isMissed ? "not-got-it" : "due" }, rank: isMissed ? recall - 1 : recall });
+          const isAnsweredToday = lastDay === day.today;
+          if (isReviewedToday) reviewedToday.push(question.kind);
+          // What was missed comes before anything that is only due, but not again on the same day.
+          const rank = isAnsweredToday ? 2 : isMissed ? recall - 1 : recall;
+          if (isMissed || isDue) questions.push({ item: { kind: "question", lesson, step, question, why: isMissed ? "not-got-it" : "due", isAnsweredToday }, rank });
           else if (dueDay && (!nextDue || dueDay < nextDue)) nextDue = dueDay;
         } else if (part.kind === "exercise") {
           const { exercise } = part;
@@ -43,7 +49,7 @@ export async function getReview(learnerId: string, lessons: readonly Lesson[], d
       }
     }
   }
-  return { items: [...questions.sort((a, b) => a.rank - b.rank).map(({ item }) => item), ...exercises], nextDue };
+  return { items: [...questions.sort((a, b) => a.rank - b.rank).map(({ item }) => item), ...exercises], nextDue, reviewedToday };
 }
 
 /** When each question comes back, by question id: every one that was ever answered, in a lesson or not, or only these. */

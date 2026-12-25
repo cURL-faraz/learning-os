@@ -1,5 +1,5 @@
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
-import type { PlannerInput } from "@/planner";
+import { planReview, type PlannerInput, type ReviewPlan } from "@/planner";
 import { getChoices, getProgress, getReview, type Choices, type LessonRecord, type Review } from "@/progress";
 import { getLearnerDay, getToday } from "./today";
 
@@ -53,6 +53,12 @@ export async function getToReview(learnerId: string): Promise<Review | null> {
     if (error instanceof ContentSourceError) return null;
     throw error;
   }
+}
+
+/** What is left of today's portion, for Today and Review alike. What was answered today waits for another day. */
+export function planToday({ items, reviewedToday }: Review, minutes: Choices["minutes"]): ReviewPlan {
+  const waiting = items.flatMap((item) => (item.kind === "question" && !item.isAnsweredToday ? item.question.kind : []));
+  return planReview(waiting, minutes, reviewedToday);
 }
 
 /** For questions, which are shown and asked also when their lesson cannot be read now. */

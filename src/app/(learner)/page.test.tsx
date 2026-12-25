@@ -75,7 +75,10 @@ test("while a lesson is next, that stays the main thing, and what is due is one 
   const today = await show("today");
   expect(today).toContain("Lesson b");
   expect(today).not.toContain("Time to review");
-  expect(today).toMatch(/To review 3 questions About 3 minutes/);
+  // How many wait, but no time on top of the lesson's.
+  expect(today).toMatch(/To review 3 questions Go to Review/);
+  await start(30, 21, { hasNext: true, minutes: 10 });
+  expect(await show("today")).toMatch(/To review More than 10 questions Go to Review/);
 });
 
 test("after three weeks away, a small portion is all there is to see", async () => {
@@ -93,10 +96,52 @@ test("it asks for the time only when the answer changes what is proposed, and Re
   await start(8, 21, { kind: "short" });
   const today = await show("today");
   expect(today).toContain("How much time do you have?");
-  expect(today).toMatch(/To review 8 questions About 16 minutes/);
+  expect(today).toMatch(/To review 8 questions Go to Review/);
   await start(8, 21, { kind: "short", minutes: 10 });
   expect(await show("today")).toContain("5 questions, about 10 minutes");
   expect(await show("review")).toContain("5 questions for now.");
+});
+
+const calm = "Done for today";
+
+test("once today's portion is done, Today is calm and says that the rest waits, and Review still has it", async () => {
+  const { answer } = await start(34, 21, { minutes: 25 });
+  for (let index = 0; index < 3; index++) await answer(`q${index}`, "got-it", new Date());
+  // Only what is left of the portion, not a new one.
+  expect(await show("today")).toContain("Time to review 7 questions, about 7 minutes");
+  expect(await show("review")).toContain("7 questions for now.");
+  for (let index = 3; index < 10; index++) await answer(`q${index}`, "got-it", new Date());
+  const today = await show("today");
+  expect(today).toContain(calm);
+  expect(today).toContain("What is left to review can wait.");
+  expect(today).toMatch(/To review More than 10 questions Go to Review/);
+  expect(today).not.toMatch(/Time to review|up to date|You finished|comes back|24/);
+  expect(await show("review")).toContain("10 questions for now.");
+});
+
+test("a longer time offers more again, but never more than the portion", async () => {
+  const { answer } = await start(12, 21, { kind: "short", minutes: 10 });
+  for (let index = 0; index < 5; index++) await answer(`q${index}`, "got-it", new Date());
+  const today = await show("today");
+  expect(today).toContain(calm);
+  expect(today).toContain("Change time");
+  const { getDb, learnerChoice } = await import("@/db");
+  await (await getDb()).update(learnerChoice).set({ minutes: 25 });
+  expect(await show("today")).toContain("Time to review 5 questions, about 10 minutes");
+});
+
+test("what was answered today stays to review, but is not the main thing", async () => {
+  const { answer } = await start(1, 5);
+  await answer("q0", "not-yet", new Date());
+  const today = await show("today");
+  expect(today).toContain(calm);
+  expect(today).toMatch(/To review 1 question Go to Review/);
+  expect(await show("review")).toContain("1 question to review.");
+  // Next to what is due, it is the last on Review, and in the quiet row.
+  const { answer: answerNext } = await start(3, 5);
+  await answerNext("q0", "not-yet", new Date());
+  expect(await show("today")).toMatch(/Time to review 2 questions.*To review 1 question Go to Review/);
+  expect((await show("review")).match(/Prompt \d+/g)).toEqual(["Prompt 1", "Prompt 2"]);
 });
 
 test("with an open Deep lesson, what is due still comes first, and Deep is one press away", async () => {
@@ -108,6 +153,6 @@ test("with an open Deep lesson, what is due still comes first, and Deep is one p
 
 test("what was missed comes before what is only due", async () => {
   const { answer } = await start(12, 5);
-  await answer("q11", "not-yet", new Date());
+  await answer("q11", "not-yet", new Date(Date.now() - DAY));
   expect((await show("review")).match(/Prompt \d+/g)?.[0]).toBe("Prompt 11");
 });
