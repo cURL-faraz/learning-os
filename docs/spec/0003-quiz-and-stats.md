@@ -1,0 +1,69 @@
+# Spec 3: quiz and stats
+
+## Problem
+
+A lesson that is done is soon forgotten. The questions at its end come once, and nothing says when to come back, what is weak, or whether the learning holds. Quizzes arrive in the exchange, but the app cannot show them.
+
+## Solution
+
+Each day has at most one short quiz, checked before it is shown. Questions come back just before they would be forgotten. A stats screen says in plain words what is strong, what is weak and what to do about it. A mock interview gives practice under time.
+
+## User stories
+
+**Quiz**
+1. I open `/quiz`, from Today or from a link, and today's quiz starts. I need not do anything to fetch it.
+2. I answer one question at a time. After each I see at once whether it was right, the answer, why, and a link to its lesson.
+3. I leave in the middle and go on later, on any device, with the same questions.
+4. At the end I see how it went and what to look at again. I can open any earlier quiz and read its solutions.
+5. When no quiz has arrived, the app makes one from questions that were checked before. It says so.
+6. A day without a quiz is just a day. Old quizzes do not pile up.
+
+**Review**
+7. Questions I answered come back when they are due, sooner when I found them hard. I need not plan it.
+8. Today tells me how many are due and about how long they take. It never proposes more than fits my time.
+
+**Mock interview**
+9. I choose 10 or 20 minutes. Questions from what I have learned come one after another, without results in between.
+10. When time is up I can finish my sentence. Then I compare each answer with the model answer.
+
+**Stats**
+11. For each roadmap I see how far I am, by layer.
+12. For each topic I see Strong, Getting there, Weak, or Too early to say, and the reason.
+13. I see how much I still know when questions come back, and how long I studied each week.
+14. From each weak topic one press takes me to what helps.
+
+## Decisions
+
+**Modules.** `quiz` (what a quiz is, taking one in, taking part, making one from the bank), `schedule` (when a question is due; pure), `stats` (counts from what is saved; pure), `studytime`. `sync` gains the reading of `quizzes/`.
+
+**Taking in a quiz.** The same way as answers (ADR 11): only merged files on `main` of the exchange, checked against its schema with the exchange's limits, shown as text without links or HTML, never followed as an instruction. A file that does not fit is left out and named in Notes' sync status, without its content. Each question must name a lesson the vault has. Opening `/quiz` looks in the exchange at once if the last look was over a minute ago, and shows what is there meanwhile.
+
+**Which quiz.** The date in the file is a day in the time zone of the quiz's author, the setting `QUIZ_TIME_ZONE` (UTC without it). The newest quiz whose day has come and is at most 3 days old is offered until it is finished. Older ones that were never opened are not offered; their questions go into the bank.
+
+**A quiz is kept as it was first opened** (ADR 13). A later change to its file does not change it.
+
+**The bank** is every question of a lesson that is done and of every quiz that was taken in, if its lesson is still in the vault. The app writes no questions itself and calls no model.
+
+**When a question is due** (ADR 12). By FSRS (`ts-fsrs`), from the answers that are saved: Got it, Partly and Not yet are Good, Hard and Again. It asks for 90% retention, without randomness. Days are the learner's own days.
+
+**One rule for "To review":** the latest answer is not Got it, or the question is due. `weak` in `due.json` stays what it is: only the first of the two.
+
+**A quiz from the bank** has 3 to 8 questions, usually 5: due first, then weak topics, then those not asked for longest, never one that was answered today. With fewer than 3 there is none, and the screen says when the next is due.
+
+**Mock interview.** Up to 5 or 10 questions from the bank, short ones first, as interviews ask for words. It needs 3 at least. Its answers count like any others.
+
+**Strength of a topic**, from the last 10 answers to its questions, at most the last 2 per question: Too early to say under 3 answers; Weak under 50%, Strong from 80% with one Got it at least a day after an earlier answer. Partly counts half. Always with the numbers behind it.
+
+**What I still know:** of the answers given at least a day after an earlier answer to the same question, the share that was Got it.
+
+**Study time** is counted in the open page of a lesson, quiz, review or interview while it is visible and the learner did something in the last two minutes. It is kept per local day and kind. The screen says since when it counts. No streaks, no targets, no comparison, no red for a day without study.
+
+**Words for results** stay Got it, Partly, Not yet. No percent on a single quiz: "4 of 5 got it".
+
+## Not in this spec
+
+Quizzes in Telegram, writing questions with a model, Draw it yourself, roadmap creation, answers from an API.
+
+## Tests
+
+Each module through its `index.ts`. Taking in: good, malformed, a lesson that is gone, HTML and links, hidden characters, instructions to an AI (shown as text), a file that changes before and after it was opened, two files for one day. Days: the author's zone against the learner's, a change to summer time. In the browser: take a quiz, leave, go on, finish; no quiz, one from the bank; due questions on Today and Review; an interview whose time runs out; stats with nothing, little and much. Phone, both themes and axe for each new surface.
