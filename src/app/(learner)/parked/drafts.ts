@@ -4,6 +4,7 @@
 
 import { useSyncExternalStore } from "react";
 import { z } from "zod/mini";
+import { storable } from "@/text";
 
 const quoteSchema = z.object({ stepTitle: z.string(), quote: z.string(), before: z.string(), after: z.string() });
 const draftSchema = z.object({
@@ -213,7 +214,7 @@ export function dropDraft(known: Known) {
 }
 /** For words that turn out to be saved already, whichever tab wrote them. */
 export function dropSavedDrafts(place: string, saved: string) {
-  const isSaved = (words: string | undefined) => words?.trim() === saved.trim();
+  const isSaved = (words: string | undefined) => words !== undefined && storable(words).trim() === storable(saved).trim();
   const same = [...all().values()].filter((draft) => draft.place === place && isSaved(draft.words) && isSaved(readNow(draft.id)?.words));
   for (const { id } of same) remove(id);
   if (same.length) tell();

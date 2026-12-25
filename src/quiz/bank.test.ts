@@ -5,7 +5,7 @@ import type { Lesson, Question } from "@/content";
 import type { LearnerDay } from "@/days";
 import { getDb, learner, lessonProgress, questionAnswer, quiz } from "@/db";
 import { stubEnv } from "../../tests/support/env";
-import { answerAgain, answerQuiz, getBankOffer, getEarlierQuizzes, getQuiz, getQuizQuestions, getTodaysQuiz, makeQuiz, takeQuiz } from "./index";
+import { answerAgain, answerQuiz, getBankOffer, getInterviewOffer, getEarlierQuizzes, getQuiz, getQuizQuestions, getTodaysQuiz, makeQuiz, takeQuiz } from "./index";
 
 let me = "";
 const today = "2027-01-20";
@@ -89,20 +89,33 @@ test("only done lessons count, and quizzes about a lesson that is still there", 
 test("a quiz that is still offered, or whose day has not come, is not spoiled", async () => {
   await start([lesson("l", [short("a"), short("b")])]);
   await take("2027-01-19");
+  expect(await getBankOffer(me, read, day, now)).toEqual({ kind: "too-few", ready: 2, isLeftOut: true, next: "after-waiting" });
   await take("2027-01-21");
-  expect(await getBankOffer(me, read, day, now)).toEqual({ kind: "too-few", ready: 2, isLeftOut: true, nextDue: null });
+  // Tomorrow that one is offered instead.
+  expect(await getBankOffer(me, read, day, now)).toEqual({ kind: "too-few", ready: 2, isLeftOut: true, next: "tomorrow" });
 });
 
-test("with too few it makes none, and says when the next is due", async () => {
+test("with too few it makes none, and says when there are enough again", async () => {
   await start([lesson("l", [short("a"), short("b"), short("c")])]);
   expect(await getBankOffer(me, read, day, now)).toEqual({ kind: "ready", questions: 3 });
   await answered("a", today);
   await answered("b", "2027-01-02", "not-yet");
-  expect(await getBankOffer(me, read, day, now)).toEqual({ kind: "too-few", ready: 2, isLeftOut: true, nextDue: "2027-01-03" });
+  expect(await getBankOffer(me, read, day, now)).toEqual({ kind: "too-few", ready: 2, isLeftOut: true, next: "tomorrow" });
   await answered("b", today);
-  expect(await getBankOffer(me, read, day, now)).toEqual({ kind: "too-few", ready: 1, isLeftOut: true, nextDue: "2027-01-22" });
+  expect(await getBankOffer(me, read, day, now)).toEqual({ kind: "too-few", ready: 1, isLeftOut: true, next: "tomorrow" });
   expect(await make()).toBeNull();
   expect(await getTodaysQuiz(me, today, now)).toBeNull();
+  // And it is so.
+  expect(await getBankOffer(me, read, { today: "2027-01-21", timeZone: undefined }, at("2027-01-21"))).toEqual({ kind: "ready", questions: 3 });
+});
+
+test("what waits in a quiz from the bank is free again tomorrow, unless it was begun", async () => {
+  await start([lesson("l", Array.from({ length: 5 }, (_, index) => short(`q${index}`)))]);
+  const id = (await make()) ?? "";
+  expect(await getInterviewOffer(me, read, day, now)).toEqual({ kind: "too-few", ready: 0, isLeftOut: true, next: "tomorrow" });
+  const [first] = (await getQuiz(me, id, now))?.questions ?? [];
+  await answerQuiz(me, id, { revision: 1, questionId: first?.question.id ?? "", response: ["Mine"], selfRating: "partly" }, now);
+  expect(await getInterviewOffer(me, read, day, now)).toMatchObject({ kind: "too-few", next: "after-waiting" });
 });
 
 test("at most one a day, where the learner is, also when two tabs ask at once, and it stays as it was made", async () => {

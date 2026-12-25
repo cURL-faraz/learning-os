@@ -126,6 +126,13 @@ const right = [["In a line"], ["In a ring", "In a line"], ["One by one"]];
 async function answer(quiz: Quiz, index: number, response = right[index] ?? [], selfRating: "got-it" | "partly" | "not-yet" = "got-it") {
   return answerQuiz(me, quiz.id, { revision: quiz.revision, questionId: quiz.questions[index]?.question.id ?? "", response, selfRating: index === 2 ? selfRating : undefined }, noon(quiz.day));
 }
+test("typed words that the database cannot hold as they are are saved without those characters, in the quiz and on Review", async () => {
+  const quiz = await opened();
+  const saved = ["Zero \uFFFD and half \uFFFD."];
+  expect((await answer(quiz, 2, ["Zero \0 and half \uD83D."]))?.questions[2]?.answer).toEqual({ response: saved, result: "got-it" });
+  expect(await answerAgain(me, { questionId: `${day}-3`, response: ["Zero \0 and half \uD83D."], selfRating: "partly" })).toMatchObject({ answer: { response: saved, result: "partly" } });
+});
+
 const offered = async (moment: Date | string) => (await todaysQuiz(new Date(moment)))?.day ?? null;
 
 describe("which quiz is offered", () => {

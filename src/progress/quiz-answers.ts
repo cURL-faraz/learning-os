@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Question } from "@/content";
 import { getDb, questionAnswer, type Db } from "@/db";
 import { judge, LessonChangedError, readResponse, type Answer } from "./answers";
+import type { SavedAnswer } from "./evidence";
 import { readAnswersTo, type QuestionProgress } from "./lessons";
 
 // Answers to questions that no lesson holds. They are saved where all answers are, but none of them starts a
@@ -18,15 +19,17 @@ export interface QuestionAnswer {
   question: Question;
   response: unknown;
   selfRating?: Answer["result"] | undefined;
+  /** When it was given, if that was not now. */
+  at?: Date | undefined;
 }
 
 /** Throws when the answer does not fit the question. In one quiz or interview the first answer to a question stays. */
-export async function recordQuestionAnswer(tx: Pick<Db, "insert">, learnerId: string, { quizId, interviewId, lessonId, question, response, selfRating }: QuestionAnswer): Promise<void> {
+export async function recordQuestionAnswer(tx: Pick<Db, "insert">, learnerId: string, { quizId, interviewId, lessonId, question, response, selfRating, at }: QuestionAnswer): Promise<void> {
   const given = readResponse(question, response);
   if (!given) throw new LessonChangedError(`This answer does not fit the question "${question.id}".`);
   await tx
     .insert(questionAnswer)
-    .values({ learnerId, quizId, ...(interviewId && { interviewId }), lessonId, questionId: question.id, nodeIds: question.nodes, response: given, result: judge(question, given, selfRating), answeredAt: sql`clock_timestamp()` })
+    .values({ learnerId, quizId, ...(interviewId && { interviewId }), lessonId, questionId: question.id, nodeIds: question.nodes, response: given, result: judge(question, given, selfRating), answeredAt: at ?? sql`clock_timestamp()` })
     .onConflictDoNothing();
 }
 
@@ -41,6 +44,10 @@ async function readAnswersIn(tx: Pick<Db, "select">, column: typeof questionAnsw
   for (const row of rows) answers.get(row.id ?? "")?.set(row.questionId, { response: responseSchema.parse(row.response), result: row.result });
   return answers;
 }
+
+/** What was answered in one quiz or interview, by question. */
+export const answersIn = (answers: readonly SavedAnswer[], kind: "quizId" | "interviewId", id: string): ReadonlyMap<string, Answer> =>
+  new Map(answers.flatMap((one) => (one[kind] === id ? [[one.questionId, { response: responseSchema.parse(one.response), result: one.result }]] : [])));
 
 /** What was answered in these quizzes, by quiz and question. */
 export const getQuizAnswers = (tx: Pick<Db, "select">, learnerId: string, ids: string[]) => readAnswersIn(tx, questionAnswer.quizId, learnerId, ids);

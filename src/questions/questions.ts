@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { and, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Lesson } from "@/content";
 import { getDb, parkedQuestion } from "@/db";
 import { finderFor } from "@/marks";
@@ -69,8 +69,8 @@ export async function getAllQuestions(learnerId: string, readLessons: ReadLesson
 /** How many are open and how many have an answer. */
 export async function countQuestions(learnerId: string): Promise<{ open: number; answered: number }> {
   const db = await getDb();
-  const all = await db.$count(parkedQuestion, eq(parkedQuestion.learnerId, learnerId));
-  const open = await db.$count(parkedQuestion, and(eq(parkedQuestion.learnerId, learnerId), isOpen));
+  const [counted] = await db.select({ all: count(), open: sql<number>`count(*) filter (where ${isOpen})`.mapWith(Number) }).from(parkedQuestion).where(eq(parkedQuestion.learnerId, learnerId));
+  const { all, open } = counted ?? { all: 0, open: 0 };
   return { open, answered: all - open };
 }
 

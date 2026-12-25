@@ -6,26 +6,24 @@ import type { Lesson } from "@/content";
 import { planSession, type LessonSession, type NoSession, type ReviewPlan, type Session } from "@/planner";
 import { timeChoices, type TimeChoice } from "@/progress";
 import { countQuestions } from "@/questions";
-import { getBankOffer } from "@/quiz";
 import { PathAhead, PrimaryButton, PrimaryLink, type SlabLook } from "@/ui";
 import { amounts, count, listOf } from "@/words";
 import { pickDepth } from "./actions";
 import { Again } from "./again";
-import { getLearningState, getToReview, getWaiting, ifVaultCanBeRead, planToday, readLessons, type LearningState, type NoRoadmap } from "./learning-state";
+import { getLearningState, getOffer, getToReview, getWaiting, planToday, type LearningState, type NoRoadmap } from "./learning-state";
 import { QuizCard } from "./quiz/quiz-card";
 import { WayIn } from "./quiz/way-in";
 import { ChangeTime, TimeQuestion } from "./time-choice";
 import { whenIs } from "./time-zone";
-import { getLearnerDay, getToday } from "./today";
+import { getToday } from "./today";
 
 export const metadata: Metadata = { title: "Today" };
 
 export default async function TodayPage() {
   const { id } = await requireLearner();
-  const [state, toReview, parked] = [await getLearningState(id), await getToReview(id), await countQuestions(id)];
-  const waiting = await getWaiting(id);
+  const [state, toReview, parked, waiting] = await Promise.all([getLearningState(id), getToReview(id), countQuestions(id), getWaiting(id)]);
   const { quiz, interview } = waiting ?? { quiz: null, interview: null };
-  const offer = waiting && !quiz && !interview ? await ifVaultCanBeRead(async () => getBankOffer(id, readLessons, await getLearnerDay())) : null;
+  const offer = waiting && !quiz && !interview ? await getOffer(id) : null;
   const done = state.kind === "ready" ? doneLessons(state) : [];
   const review = toReview ?? { items: [], nextDue: null, reviewedToday: [] };
   const minutes = state.kind === "ready" ? state.choices.minutes : null;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Question } from "@/content";
+import { storable } from "@/text";
 
 /**
  * Something does not fit the lesson as it is now. The lesson was edited while the learner had it open.
@@ -14,13 +15,13 @@ export interface Answer {
 
 /** What can be answered to this question as it is now. */
 function responseSchema(question: Question): z.ZodType<string[]> {
-  if (question.kind === "short") return z.tuple([z.string().regex(/\S/)]);
+  if (question.kind === "short") return z.tuple([z.string().regex(/\S/).transform(storable)]);
   const option = z.enum(question.options);
   if (question.kind === "single") return z.tuple([option]);
   return z.array(option).min(1).refine((chosen) => new Set(chosen).size === chosen.length);
 }
 
-/** Undefined when it does not fit the question, such as an option that is not there. */
+/** As it can be saved. Undefined when it does not fit the question, such as an option that is not there. */
 export function readResponse(question: Question, response: unknown): string[] | undefined {
   return responseSchema(question).safeParse(response).data;
 }

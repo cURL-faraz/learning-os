@@ -220,6 +220,8 @@ export const interview = pgTable(
     questions: jsonb("questions").$type<unknown>().notNull(),
     /** By question id: what was chosen or written, or null when it was left out. */
     given: jsonb("given").$type<Record<string, string[] | null>>().notNull().default({}),
+    /** By question id: when that was. Those from before this was kept are not in it. */
+    givenAt: jsonb("given_at").$type<Record<string, string>>().notNull().default({}),
     beganAt: moment("began_at").notNull(),
     /** Null for one that is not over, or that was left and ended by itself. */
     endedAt: moment("ended_at"),

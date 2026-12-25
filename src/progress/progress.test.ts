@@ -79,6 +79,14 @@ const thisDay = () => utc(new Date().toISOString().slice(0, 10));
 /** The learner is at this step of the lesson as it is now. */
 const recordStep = (learnerId: string, now: Lesson, index: number, isSeen = true) =>
   recordStepAt(learnerId, now, { index, title: now.steps[index]?.title ?? "", isSeen });
+const unstorable = "Zero \0 and half \uD83D.";
+
+test("typed words that the database cannot hold as they are are saved without those characters", async () => {
+  const now = lesson(["a"], [short]);
+  const { questions } = await recordAnswer(me, now, { questionId: "why", response: [unstorable], selfRating: "partly" });
+  expect(questions.get("why")?.answer).toEqual({ response: ["Zero \uFFFD and half \uFFFD."], result: "partly" });
+});
+
 const withExercises = (titles: string[], exercises: Record<number, string>): Lesson => {
   const plain = lesson(titles);
   return {

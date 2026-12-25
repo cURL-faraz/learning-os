@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { addQuiz, databaseQuery, doneBefore, expect, learnerTest as test, screenChecker } from "./support/test";
+import { addQuiz, answerFixtureQuestions, databaseQuery, doneBefore, expect, learnerTest as test, screenChecker } from "./support/test";
 
 // States of a quiz and an interview that a learner seldom sees, and Today with each of them.
 
@@ -67,11 +67,33 @@ for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]
     await page.reload();
     await expect(page.getByText("This interview has ended. You can still finish this answer.")).toBeVisible();
     await check("interview-ended-with-words");
+    await page.goto("/interview");
+    await expect(page.getByRole("link", { name: "Finish this answer" })).toBeVisible();
+    await check("interview-words-of-an-old-one");
+
+    // All was answered today.
+    await databaseQuery("delete from interview");
+    await answerFixtureQuestions();
+    await page.goto("/interview");
+    await expect(page.getByText(/^It needs 3 questions, and none is ready\..* Tomorrow there are enough\.$/)).toBeVisible();
+    await check("interview-enough-tomorrow");
+    await page.goto("/quiz");
+    await expect(page.getByText("Tomorrow there are enough.")).toBeVisible();
+    await check("quiz-enough-tomorrow");
   });
 
   test(`rare states of a quiz and the row on Today fit and pass axe on a ${name}, in both themes`, async ({ page, context }) => {
     test.slow();
     const check = await screenChecker(page, name, width, height);
+    // Before any lesson is done.
+    await addQuiz();
+    await page.goto("/");
+    await expect(page.getByRole("region", { name: "Quiz" }).getByRole("link", { name: "Take the quiz" })).toBeVisible();
+    await check("today-quiz-before-lessons");
+    await page.goto("/stats");
+    await expect(page.locator("main").getByRole("link", { name: "Take the quiz" })).toBeVisible();
+    await check("stats-quiz-before-lessons");
+    await databaseQuery("delete from quiz");
     await doneBefore();
     await page.goto("/");
     await expect(page.getByRole("link", { name: "Quiz and mock interview" })).toBeVisible();

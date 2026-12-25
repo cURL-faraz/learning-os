@@ -4,6 +4,7 @@ import { getDb, interview, learner } from "@/db";
 import { FEWEST, readBank, type Bank, type ReadLessons } from "./bank";
 import type { AskedQuestion } from "./file";
 import { stateOf } from "./interview";
+import { getShelf, type Shelf } from "./shelf";
 
 export const interviewMinutes = [10, 20] as const;
 export type InterviewMinutes = (typeof interviewMinutes)[number];
@@ -12,18 +13,18 @@ const mostIn = (minutes: number) => minutes / 2;
 
 export type InterviewOffer =
   | { kind: "ready"; /** How many it would have. */ questions: Record<InterviewMinutes, number> }
-  | ({ kind: "too-few"; ready: number } & Pick<Bank, "isLeftOut" | "nextDue">);
+  | ({ kind: "too-few"; ready: number } & Pick<Bank, "isLeftOut" | "next">);
 
-export async function getInterviewOffer(learnerId: string, readLessons: ReadLessons, day: LearnerDay, now = new Date()): Promise<InterviewOffer> {
-  const { questions: { length }, isLeftOut, nextDue } = await readBank(learnerId, readLessons, day, now);
-  if (length < FEWEST) return { kind: "too-few", ready: length, isLeftOut, nextDue };
+export async function getInterviewOffer(learnerId: string, readLessons: ReadLessons, day: LearnerDay, now = new Date(), shelf?: Shelf): Promise<InterviewOffer> {
+  const { questions: { length }, isLeftOut, next } = await readBank(shelf ?? (await getShelf(learnerId)), readLessons, day, now);
+  if (length < FEWEST) return { kind: "too-few", ready: length, isLeftOut, next };
   return { kind: "ready", questions: { 10: Math.min(length, mostIn(10)), 20: Math.min(length, mostIn(20)) } };
 }
 
 /** Starts one and gives its id, or that of the one that is running. Null when there are too few questions. */
 export async function startInterview(learnerId: string, minutes: InterviewMinutes, readLessons: ReadLessons, day: LearnerDay, now = new Date()): Promise<string | null> {
   const db = await getDb();
-  const { questions } = await readBank(learnerId, readLessons, day, now);
+  const { questions } = await readBank(await getShelf(learnerId), readLessons, day, now);
   // Interviews ask for words, so short questions come first.
   const isShort = ({ question }: AskedQuestion) => question.kind === "short";
   const chosen = [...questions.filter(isShort), ...questions.filter((one) => !isShort(one))].slice(0, mostIn(minutes));

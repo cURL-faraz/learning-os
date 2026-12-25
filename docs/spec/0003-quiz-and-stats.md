@@ -48,9 +48,9 @@ Each day has at most one short quiz, checked before it is shown. Questions come 
 
 **One rule for "To review":** the latest answer is not Got it, or the question is due. `weak` in `due.json` stays what it is: only the first of the two.
 
-**A quiz from the bank** has 3 to 8 questions, usually 5: due first, then weak topics, then those not asked for longest, never one that was answered today. With fewer than 3 there is none, and the screen says when the next is due.
+**A quiz from the bank** has 3 to 8 questions, usually 5: due first, then weak topics, then those not asked for longest, never one that was answered today. With fewer than 3 there is none, and the screen says when there are enough again: tomorrow, or the day after what waits is finished.
 
-**Mock interview.** Up to 5 or 10 questions from the bank, short ones first, as interviews ask for words. It needs 3 at least. Its answers count like any others.
+**Mock interview.** Up to 5 or 10 questions from the bank, short ones first, as interviews ask for words. It needs 3 at least. Its answers count like any others, from the moment they were given, however late they are compared.
 
 **What counts for strength and for what I still know** is the first answer to a question on each of the learner's days. A second try minutes after seeing the answer says nothing about knowing it.
 
@@ -60,7 +60,7 @@ Each day has at most one short quiz, checked before it is shown. Questions come 
 
 **The one thing that helps most** is the weakest topic with something to do today. A topic that was answered today and has no question waiting is done for the day. When today's portion is done, Stats says that it is enough for today, as Today does. A quiz that waits comes after what is to review, then an interview that is not finished, then exercises.
 
-**The way in from Today.** Once a lesson is done, Today always has one way to `/quiz`: the main thing when the quiz is that, else one quiet row. It says what is true then: a quiz waits or is half done, an interview is not finished, the app can make a quiz, or only "Quiz and mock interview". There is never a second row about them.
+**The way in from Today.** Once a lesson is done, or a quiz or an interview waits or is open, Today always has one way to `/quiz`: the main thing when the quiz is that, else one quiet row. It says what is true then: a quiz waits or is half done, an interview is not finished, the app can make a quiz, or only "Quiz and mock interview". There is never a second row about them.
 
 **Study time** is counted in the open page of a lesson, quiz, review or interview while it is visible and the learner did something in the last two minutes. It is kept per local day and kind. The screen says since when it counts. No streaks, no targets, no comparison, no red for a day without study.
 

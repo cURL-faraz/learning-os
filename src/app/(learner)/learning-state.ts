@@ -1,8 +1,14 @@
+import { cache } from "react";
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
 import { planReview, type PlannerInput, type ReviewPlan } from "@/planner";
-import { getChoices, getProgress, getReview, type Choices, type LessonRecord, type Review } from "@/progress";
-import { getOpenInterview, getQuizQuestions, getTodaysQuiz, type Interview, type Quiz } from "@/quiz";
+import { getChoices, getEvidence, getProgress, getReview, type Choices, type LessonRecord, type Review } from "@/progress";
+import { getBankOffer, getOpenInterview, getQuizQuestions, getShelf, getTodaysQuiz, type BankOffer, type Interview, type Quiz } from "@/quiz";
 import { getLearnerDay, getToday } from "./today";
+
+// What the learner did and what quizzes there are, read once for one page. Only for pages, which write nothing before they
+// read: what was written since would be missing. Actions and the sync read for themselves.
+export const evidenceFor = cache(getEvidence);
+export const shelfFor = cache(async (learnerId: string) => getShelf(learnerId, await evidenceFor(learnerId)));
 
 export interface LearningState {
   kind: "ready";
@@ -34,9 +40,10 @@ export async function getLearningState(learnerId: string): Promise<LearningState
     throw error;
   }
   const lessons = await readLessons(roadmaps.flatMap(({ layers }) => layers.flatMap(({ nodes }) => nodes.flatMap(({ lesson }) => lesson ?? []))));
+  const [today, evidence] = await Promise.all([getToday(), evidenceFor(learnerId)]);
   const [choices, progress] = await Promise.all([
-    getChoices(learnerId, await getToday()),
-    getProgress(learnerId, lessons.values()),
+    getChoices(learnerId, today),
+    getProgress(learnerId, lessons.values(), evidence),
   ]);
   const outlines = new Map(
     [...lessons].map(([id, { title, timeBox, steps }]) => [id, { title, timeBox, steps: steps.length }]),
@@ -47,16 +54,16 @@ export async function getLearningState(learnerId: string): Promise<LearningState
 
 /** Everything to review, in every lesson the learner started and every quiz, as far as its lesson can be opened. Null when the vault cannot be read. */
 export async function getToReview(learnerId: string): Promise<Review | null> {
-  const started = await getProgress(learnerId, []);
-  const asked = await getQuizQuestions(learnerId);
+  const [evidence, shelf] = await Promise.all([evidenceFor(learnerId), shelfFor(learnerId)]);
+  const asked = await getQuizQuestions(learnerId, shelf);
   return ifVaultCanBeRead(async () => {
-    const lessons = await readLessons(started.keys());
+    const lessons = await readLessons(evidence.lessons.map(({ lessonId }) => lessonId));
     const about = await readLessons(asked.map(({ lessonId }) => lessonId));
     const fromQuizzes = asked.flatMap(({ lessonId, question, progress: { isToReview } }) => {
       const lesson = about.get(lessonId);
       return lesson ? [{ lesson, question, isToReview }] : [];
     });
-    return getReview(learnerId, [...lessons.values()], await getLearnerDay(), fromQuizzes);
+    return getReview(learnerId, [...lessons.values()], await getLearnerDay(), fromQuizzes, evidence);
   });
 }
 
@@ -66,10 +73,17 @@ export interface Waiting {
   interview: Interview | null;
 }
 
-/** For Today and Stats alike. Null before the first lesson is done. */
+/** For Today and Stats alike. Null when nothing waits and no lesson is done yet: then there is nothing to make a quiz from. */
 export async function getWaiting(learnerId: string): Promise<Waiting | null> {
-  const isAnyDone = [...(await getProgress(learnerId, [])).values()].some(({ status }) => status === "done");
-  return isAnyDone ? { quiz: await getTodaysQuiz(learnerId, await getToday()), interview: await getOpenInterview(learnerId) } : null;
+  const [shelf, today] = await Promise.all([shelfFor(learnerId), getToday()]);
+  const [quiz, interview] = await Promise.all([getTodaysQuiz(learnerId, today, undefined, shelf), getOpenInterview(learnerId, undefined, shelf)]);
+  return quiz ?? interview ?? shelf.lessons.some(({ doneAt }) => doneAt) ? { quiz, interview } : null;
+}
+
+/** What the app can make, for Today. Null when the vault cannot be read. */
+export async function getOffer(learnerId: string): Promise<BankOffer | null> {
+  const [shelf, day] = await Promise.all([shelfFor(learnerId), getLearnerDay()]);
+  return ifVaultCanBeRead(() => getBankOffer(learnerId, readLessons, day, undefined, shelf));
 }
 
 /** What is left of today's portion, for Today and Review alike. What was answered today waits for another day. */

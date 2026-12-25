@@ -226,7 +226,7 @@ async function addInterview(minutesAgo = 0): Promise<string> {
 }
 const hasPlain = (today: string) => today.includes("Quiz and mock interview");
 
-test("Today always has one way to the quiz, with words that are true, and none before the first lesson is done", async () => {
+test("Today always has one way to the quiz, with words that are true, and none while nothing is done and nothing waits", async () => {
   await start(2, 0, { hasNext: true, minutes: 25 });
   // Too few questions for a quiz.
   let shown = await showWayIn();
@@ -259,6 +259,12 @@ test("Today always has one way to the quiz, with words that are true, and none b
   await db.delete(interview);
   await db.update(lessonProgress).set({ doneAt: null });
   expect((await showWayIn()).ways).toEqual([]);
+  // What waits is not hidden.
+  await addQuiz(3);
+  expect(await showWayIn()).toMatchObject({ ways: ["/quiz"], rows: 1 });
+  await db.delete(quiz);
+  const open = await addInterview();
+  expect((await showWayIn()).ways).toEqual([`/interview/${open}`, "/quiz"]);
 });
 
 test("when the quiz is the main thing, no row says it again, and an interview still has its own", async () => {
