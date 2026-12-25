@@ -301,6 +301,8 @@ export const syncRun = pgTable("sync_run", {
   holder: uuid("holder"),
   /** A holder that ended early is not waited for longer than this. */
   heldUntil: moment("held_until"),
+  /** Someone is waiting for the next run, so it begins without waiting for a quiet moment. */
+  isUrgent: boolean("is_urgent").notNull().default(false),
 });
 
 /** What the learner wrote on a lesson's cheat sheet, as Markdown. The notes module owns it. */

@@ -169,6 +169,11 @@ describe("which quiz is offered", () => {
   test("one that is half done waits however old it is, but behind a new one", async () => {
     const old = await opened("2027-01-05");
     await take(file("2027-02-05"), "2027-02-05");
+    // Only looked at, it is not begun.
+    expect(await offered("2027-03-05T12:00:00Z")).toBeNull();
+    await answer(old, 0);
+    const between = await openQuiz(me, (await getTodaysQuiz(me, noon("2027-02-05")))?.id ?? "", noon("2027-02-05"));
+    expect(between).toMatchObject({ day: "2027-02-05" });
     expect(await offered("2027-02-05T12:00:00Z")).toBe("2027-02-05");
     expect(await offered("2027-03-05T12:00:00Z")).toBe("2027-01-05");
     expect(await getQuiz(me, old.id, noon("2027-02-05"))).toMatchObject({ day: "2027-01-05", isOpened: true });
@@ -261,6 +266,17 @@ describe("taking part", () => {
     const quiz = await opened();
     const ask = (questionId: string, revision = 1) => getModelAnswer(me, quiz.id, { revision, questionId }, today);
     expect([await ask(`${day}-3`), await ask(`${day}-1`), await ask(`${day}-3`, 2)]).toEqual(["One after the other.", null, null]);
+  });
+
+  test("asking for a model answer opens the quiz, so a change to its file comes too late", async () => {
+    await take(file());
+    const quiz = await getTodaysQuiz(me, today);
+    const ask = (revision: number) => getModelAnswer(me, quiz?.id ?? "", { revision, questionId: `${day}-3` }, today);
+    expect(await ask(2)).toBeNull();
+    expect((await getTodaysQuiz(me, today))?.isOpened).toBe(false);
+    expect(await ask(1)).toBe("One after the other.");
+    await take(file(day, { title: "Too late" }));
+    expect(await getTodaysQuiz(me, today)).toMatchObject({ isOpened: true, title: `Queues of ${day}` });
   });
 
   test("one that is not offered yet, or never was, cannot be opened, read or answered", async () => {

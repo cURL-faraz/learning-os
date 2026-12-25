@@ -1,25 +1,32 @@
 import { readArrivedFile, taken, tooLarge, type Folder } from "./arrived-file";
 import { LostHoldError, openRepository, SyncError, type Entry, type Repository } from "./repository";
-import { beginCheck, endCheck, getState, saveState, stayHolder } from "./state";
+import { endCheck, getState, saveState, stayHolder } from "./state";
 
 /** More than this in one go is left for the next. */
 const MAX_NEW = 50;
 /** After so many files in a row that GitHub does not give, it is not about the files. */
 const MAX_NOT_GIVEN = 3;
-/** In the place of the hash of a file that has to be tried again. */
-const unknownHash = "?";
+/** What became of the files is stored at least this often. A run that ends early then loses little. */
+const SAVE_AFTER = 5;
+const SAVE_AFTER_MS = 5_000;
+/** Before the hash of a file that has to be tried again. */
+const again = "?";
 
 /** The files of one folder, and who takes them. */
 export interface Taker {
   folder: Folder;
   /** Everything in the content is still to be checked. A reason that is only for now is looked at again. */
   take: (id: string, content: unknown) => Promise<{ ok: true } | { ok: false; reason: string; isForNow?: true }>;
+  /** Told of everything there is a file for, once the folder was listed in full. */
+  withdrawOthers?: (ids: string[]) => Promise<void>;
 }
 
 interface Exchange {
   learnerId: string;
   holder: string;
   repository: string;
+  /** The check began then, before the listing. */
+  checkedAt: Date;
   list: () => Promise<Entry[]>;
   download: Repository["download"];
 }
@@ -32,25 +39,39 @@ export function openExchange(options: Parameters<typeof openRepository>[0]): Pic
   return { list: () => (listing ??= list()), download: repository.download };
 }
 
-/** Takes in every file of a folder that is new or was corrected. */
-export async function takeInFiles({ learnerId, holder, repository, list, download }: Exchange, kind: "answers" | "quizzes", { folder, take }: Taker): Promise<void> {
-  const state = await getState(learnerId, kind, repository);
-  const checkedAt = new Date();
-  await beginCheck(learnerId, kind, repository);
+/** Takes in every file of a folder that is new or was corrected. Its check has to be begun before. */
+export async function takeInFiles({ learnerId, holder, repository, checkedAt, list, download }: Exchange, kind: "answers" | "quizzes", { folder, take, withdrawOthers }: Taker): Promise<void> {
+  const stored = (await getState(learnerId, kind, repository))?.files ?? new Map<string, string>();
   const entries = (await list()).filter(({ path, isFolder }) => path.startsWith(folder.path) && !isFolder && !/(^|\/)\.[^/]*$/.test(path));
-  // By path the hash, a space, and "taken" or why not. What went wrong in the app has no hash: it is tried again.
-  const known = new Map<string, string>();
-  const isKnown = (path: string, sha: string) => state?.files?.get(path)?.startsWith(`${sha} `);
-  for (const { path, sha } of entries) if (isKnown(path, sha)) known.set(path, state?.files?.get(path) ?? "");
+  // By path the hash, a space, and "taken" or why not. One that is to be tried again has a sign before the hash.
+  // Those are in the order in which they were tried, so that each has its turn.
+  const shaOf = new Map(entries.map(({ path, sha }) => [path, sha]));
+  const isKnown = (path: string, outcome: string | undefined) => outcome?.startsWith(`${shaOf.get(path) ?? ""} `) ?? false;
+  const wasTried = (path: string, outcome: string | undefined) => outcome?.startsWith(`${again}${shaOf.get(path) ?? ""} `) ?? false;
+  const known = new Map([...stored].filter(([path, outcome]) => shaOf.has(path) && (isKnown(path, outcome) || wasTried(path, outcome))));
   const wasTaken = (path: string) => known.get(path)?.endsWith(` ${taken}`);
   // New ones first, so that those which keep going wrong are never in their way.
-  const rank = ({ path }: { path: string }) => (state?.files?.get(path)?.startsWith(`${unknownHash} `) ? 1 : 0);
-  const waiting = entries.filter(({ path, sha }) => !isKnown(path, sha)).sort((a, b) => rank(a) - rank(b) || (a.path < b.path ? -1 : 1));
+  const turn = new Map([...known.keys()].map((path, index) => [path, index]));
+  const byName = (a: string, b: string) => (a < b ? -1 : 1) * (folder.isNewestFirst ? -1 : 1);
+  const waiting = entries
+    .filter(({ path }) => !isKnown(path, known.get(path)))
+    .sort((a, b) => (turn.get(a.path) ?? -1) - (turn.get(b.path) ?? -1) || byName(a.path, b.path));
 
   // An old run must not put an older file in place of a newer one, or forget what a newer run knows.
   const mustHold = async () => {
     if (!(await stayHolder(learnerId, holder))) throw new LostHoldError();
   };
+  let savedAt = Date.now();
+  const save = async () => {
+    await mustHold();
+    await saveState(learnerId, kind, repository, { files: known });
+    savedAt = Date.now();
+  };
+  if (withdrawOthers) {
+    // Forgotten first: the same file may come back.
+    await save();
+    await withdrawOthers(entries.flatMap(({ path }) => folder.idOf(path) ?? []));
+  }
 
   /** What became of it, after the hash it is known by. */
   const takeIn = async ({ path, sha, size, isFile }: Entry): Promise<string> => {
@@ -65,30 +86,42 @@ export async function takeInFiles({ learnerId, holder, repository, list, downloa
     await mustHold();
     const outcome = await take(id, file.content);
     if (outcome.ok) return `${sha} ${taken}`;
-    return `${outcome.isForNow ? unknownHash : sha} ${outcome.reason}`;
+    return `${outcome.isForNow ? again : ""}${sha} ${outcome.reason}`;
   };
   let notGiven = 0;
+  let unsaved = 0;
   let failure: SyncError | undefined;
-  for (const entry of waiting.slice(0, MAX_NEW)) {
+  const note = (path: string, outcome: string) => {
+    known.delete(path);
+    known.set(path, outcome);
+    unsaved++;
+  };
+  const tried = waiting.slice(0, MAX_NEW);
+  for (const entry of tried) {
     try {
-      known.set(entry.path, await takeIn(entry));
+      note(entry.path, await takeIn(entry));
       notGiven = 0;
     } catch (error) {
       if (error instanceof LostHoldError) throw error;
       if (error instanceof SyncError) {
-        if (error.status !== undefined) known.set(entry.path, `${unknownHash} GitHub did not give it. The app tries again`);
-        if (error.status !== undefined && ++notGiven < MAX_NOT_GIVEN) continue;
-        failure = error;
-        break;
+        if (error.status !== undefined) note(entry.path, `${again}${entry.sha} GitHub did not give it. The app tries again`);
+        if (error.status === undefined || ++notGiven >= MAX_NOT_GIVEN) {
+          failure = error;
+          break;
+        }
+      } else {
+        notGiven = 0;
+        console.error(`Taking in one of the ${kind} failed:`, error instanceof Error ? error.name : "unknown error");
+        note(entry.path, `${again}${entry.sha} The app could not take it in. It tries again`);
       }
-      notGiven = 0;
-      console.error(`Taking in one of the ${kind} failed:`, error instanceof Error ? error.name : "unknown error");
-      known.set(entry.path, `${unknownHash} The app could not take it in. It tries again`);
+    }
+    if (unsaved >= SAVE_AFTER || Date.now() - savedAt > SAVE_AFTER_MS) {
+      await save();
+      unsaved = 0;
     }
   }
-  await mustHold();
-  await saveState(learnerId, kind, repository, { files: known });
+  await save();
   if (failure) throw failure;
-  // What is left over is for the next chance.
-  if (waiting.length <= MAX_NEW) await endCheck(learnerId, kind, repository, checkedAt);
+  // New ones that are left over are for the next chance. The others had theirs, and wait like any that is known.
+  if (waiting.slice(tried.length).every(({ path }) => known.has(path))) await endCheck(learnerId, kind, repository, checkedAt);
 }

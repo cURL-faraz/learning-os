@@ -1,4 +1,4 @@
-import { and, between, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, between, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Question } from "@/content";
 import { getDb, quiz, type Db } from "@/db";
@@ -52,6 +52,12 @@ export async function takeQuiz(learnerId: string, day: string, content: unknown,
   return { ok: true };
 }
 
+/** Takes back what was never opened and has no file any more (ADR 13). `days` are all that have one. */
+export async function withdrawQuizzes(learnerId: string, days: string[]): Promise<void> {
+  const db = await getDb();
+  await db.delete(quiz).where(and(eq(quiz.learnerId, learnerId), eq(quiz.origin, "exchange"), isNull(quiz.openedAt), notInArray(quiz.day, days)));
+}
+
 export type Row = typeof quiz.$inferSelect;
 export type Reader = Pick<Db, "select">;
 
@@ -65,16 +71,20 @@ export async function readQuiz(db: Reader, row: Row): Promise<Quiz> {
 
 /**
  * The one quiz to offer: the newest whose day has come where its author is, if it is not too old and not
- * finished. Without one, the last that was left halfway, however old it is.
+ * finished. Without one, the last that was left with an answer in it, however old it is.
  */
 export async function findTodaysRow(db: Reader, learnerId: string, now: Date): Promise<Row | null> {
   const today = dayIn(getEnv().QUIZ_TIME_ZONE, now);
   const mine = eq(quiz.learnerId, learnerId);
   const [newest] = await db.select().from(quiz).where(and(mine, between(quiz.day, daysBefore(today, MOST_DAYS_OLD), today))).orderBy(desc(quiz.day)).limit(1);
   if (newest && !newest.finishedAt) return newest;
-  const [halfDone] = await db.select().from(quiz).where(and(mine, isNotNull(quiz.openedAt), isNull(quiz.finishedAt))).orderBy(desc(quiz.day)).limit(1);
-  return halfDone ?? null;
+  const left = await db.select().from(quiz).where(and(mine, isNotNull(quiz.openedAt), isNull(quiz.finishedAt))).orderBy(desc(quiz.day));
+  const answers = await getQuizAnswers(db, learnerId, left.map(({ id }) => id));
+  return left.find(({ id }) => answers.get(id)?.size) ?? null;
 }
+
+/** Whether it is the day of this quiz, where its author is. */
+export const isOfToday = ({ day }: Pick<Quiz, "day">, now = new Date()) => day === dayIn(getEnv().QUIZ_TIME_ZONE, now);
 
 /** Looking at it does not open it. */
 export async function getTodaysQuiz(learnerId: string, now = new Date()): Promise<Quiz | null> {

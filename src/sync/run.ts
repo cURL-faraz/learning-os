@@ -5,12 +5,12 @@ import { getEnv } from "@/env";
 import { getNoteFiles } from "@/notes";
 import { getProgress, getReview } from "@/progress";
 import { getAllQuestions, takeAnswer } from "@/questions";
-import { getQuizQuestions, takeQuiz } from "@/quiz";
+import { getQuizQuestions, takeQuiz, withdrawQuizzes } from "@/quiz";
 import { answersFolder, quizzesFolder } from "./arrived-file";
 import { dueText, makeDue, readDue, saysTheSame } from "./due";
 import { blobHash, LostHoldError, openRepository, SyncError, type FileToWrite } from "./repository";
 import { openExchange, takeInFiles, type Taker } from "./take-in";
-import { askForRun, becomeHolder, getState, saveState, stayHolder, stopHolding, type Kind } from "./state";
+import { askForRun, becomeHolder, beginCheck, getState, noteBegun, saveState, stayHolder, stopHolding, type Kind } from "./state";
 
 /** Even when nothing seems to have changed, the repositories are looked at again after this time. */
 const LOOK_AGAIN_MS = 15 * 60_000;
@@ -114,21 +114,35 @@ async function runOnce(learnerId: string, holder: string): Promise<void> {
 
   if (exchange) {
     const { list, download } = openExchange({ target: "exchange", repository: exchange, branch: EXCHANGE_BRANCH, token });
-    // What stops one folder is about GitHub and not about a file, so it stops the other one too.
+    // Both checks begin before the listing they share. What is pushed after that asks for a check of its own.
+    const checkedAt = new Date();
+    const isChecking = { answers: false, quizzes: false };
+    for (const kind of ["answers", "quizzes"] as const) {
+      const state = await getState(learnerId, kind, exchange);
+      if (isRecent(state?.checkedAt) || (state?.retryAt && state.retryAt > checkedAt)) continue;
+      isChecking[kind] = true;
+      await beginCheck(learnerId, kind, exchange);
+    }
     let stop: SyncError | undefined;
-    const takeIn = (kind: "answers" | "quizzes", taker: Taker) =>
-      attempt(learnerId, kind, exchange, async () => {
-        if (isRecent((await getState(learnerId, kind, exchange))?.checkedAt)) return;
+    const takeIn = async (kind: "answers" | "quizzes", taker: Taker) => {
+      if (!isChecking[kind]) return;
+      await attempt(learnerId, kind, exchange, async () => {
         if (stop) throw stop;
         try {
-          await takeInFiles({ learnerId, holder, repository: exchange, list, download }, kind, taker);
+          await takeInFiles({ learnerId, holder, repository: exchange, checkedAt, list, download }, kind, taker);
         } catch (error) {
-          if (error instanceof SyncError) stop = error;
+          // A limit, no access or a GitHub that is down stops the other folder too. That it does not have these files says nothing about the others.
+          if (error instanceof SyncError && (error.status === undefined || error.status === 403 || error.status >= 500)) stop = error;
           throw error;
         }
       });
+    };
     await takeIn("answers", { folder: answersFolder, take: (_, content) => takeAnswer(learnerId, content) });
-    await takeIn("quizzes", { folder: quizzesFolder, take: async (day, content) => takeQuiz(learnerId, day, content, lessonFinder(await openForQuizzes(openVault))) });
+    await takeIn("quizzes", {
+      folder: quizzesFolder,
+      take: async (day, content) => takeQuiz(learnerId, day, content, lessonFinder(await openForQuizzes(openVault))),
+      withdrawOthers: (days) => withdrawQuizzes(learnerId, days),
+    });
   }
 
   if (source?.kind === "github") {
@@ -168,14 +182,18 @@ export interface Pace {
   longestMs: number;
   /** After this, what is left is for the next chance. */
   stopMs: number;
+  /** Someone waits for it: the run begins at once, also when another instance is the one that waits for quiet. */
+  isUrgent: boolean;
 }
-const usualPace: Pace = { quietMs: 10_000, longestMs: 60_000, stopMs: 150_000 };
+const usualPace: Pace = { quietMs: 10_000, longestMs: 60_000, stopMs: 150_000, isUrgent: false };
+/** While waiting for quiet, how often to see whether it became urgent. */
+const LISTEN_MS = 1_000;
 
 /** Brings both repositories up to date. At most one instance does so at a time; it also does what others ask meanwhile. */
 export async function sync(learnerId: string, pace: Partial<Pace> = {}): Promise<void> {
   if (!getEnv().sync) return;
-  const { quietMs, longestMs, stopMs } = { ...usualPace, ...pace };
-  await askForRun(learnerId);
+  const { quietMs, longestMs, stopMs, isUrgent } = { ...usualPace, ...pace };
+  await askForRun(learnerId, isUrgent);
   const holder = await becomeHolder(learnerId);
   if (!holder) return;
   const begun = Date.now();
@@ -183,11 +201,12 @@ export async function sync(learnerId: string, pace: Partial<Pace> = {}): Promise
     for (;;) {
       const waited = Date.now();
       let asked = await stayHolder(learnerId, holder);
-      while (asked && asked.quietMs < quietMs && Date.now() - waited < longestMs) {
-        await wait(Math.min(quietMs - asked.quietMs, longestMs));
+      while (asked && !asked.isUrgent && asked.quietMs < quietMs && Date.now() - waited < longestMs) {
+        await wait(Math.min(quietMs - asked.quietMs, longestMs, LISTEN_MS));
         asked = await stayHolder(learnerId, holder);
       }
       if (!asked) return;
+      if (asked.isUrgent) await noteBegun(learnerId, holder, asked.askedAt);
       await runOnce(learnerId, holder);
       if (await stopHolding(learnerId, holder, asked.askedAt)) return;
       if (Date.now() - begun > stopMs) return;
@@ -214,25 +233,30 @@ export function syncSoon(learnerId: string, pace?: Partial<Pace>): void {
   });
 }
 
+export type QuizLook = "no-exchange" | "looked" | "failed" | "still-looking";
+
 /**
  * For the screen of the quiz: looks in the exchange at once, unless that was done a minute ago. It is over when
  * the quizzes were looked at, by this instance or another one. The rest of the run goes on after the response.
  */
-export async function lookForQuiz(learnerId: string, longestMs = 15_000): Promise<void> {
+export async function lookForQuiz(learnerId: string, longestMs = 15_000): Promise<QuizLook> {
   const exchange = getEnv().sync?.exchange;
-  if (!exchange) return;
-  const isSettled = async () => {
+  if (!exchange) return "no-exchange";
+  const readOutcome = async (): Promise<QuizLook> => {
     const state = await getState(learnerId, "quizzes", exchange);
-    return isRecent(state?.checkedAt, LOOK_FOR_QUIZ_MS) || Boolean(state?.retryAt && state.retryAt > new Date());
+    if (isRecent(state?.checkedAt, LOOK_FOR_QUIZ_MS)) return "looked";
+    return state?.retryAt && state.retryAt > new Date() ? "failed" : "still-looking";
   };
-  if (await isSettled()) return;
+  let outcome = await readOutcome();
+  if (outcome !== "still-looking") return outcome;
   await saveState(learnerId, "quizzes", exchange, { checkedAt: null });
-  const work = sync(learnerId, { quietMs: 0 }).catch((error: unknown) => {
+  const work = sync(learnerId, { isUrgent: true }).catch((error: unknown) => {
     console.error("Looking for a quiz failed:", error instanceof Error ? error.name : "unknown error");
   });
   after(() => work);
   const begun = Date.now();
-  while (!(await isSettled()) && Date.now() - begun < longestMs) await wait(250);
+  while ((outcome = await readOutcome()) === "still-looking" && Date.now() - begun < longestMs) await wait(250);
+  return outcome;
 }
 
 /** GitHub can name the commit before for a moment after a push. */

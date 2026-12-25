@@ -69,12 +69,12 @@ async function change(learnerId: string, id: string, now: Date, work: (tx: Tx, r
   }
 }
 
-const modelAnswerOf = (asked: AskedQuestion | undefined) => (asked?.question.kind === "short" ? asked.question.answer : null);
+const modelAnswerOf = (asked: Pick<AskedQuestion, "question"> | undefined) => (asked?.question.kind === "short" ? asked.question.answer : null);
 
-/** For the learner to compare their own with. */
+/** For the learner to compare their own with. It opens the quiz: what was shown must not change after that. */
 export async function getModelAnswer(learnerId: string, id: string, { revision, questionId }: Pick<QuizAnswer, "revision" | "questionId">, now = new Date()): Promise<string | null> {
-  const row = await findRow(await getDb(), learnerId, id, now);
-  return row?.revision === revision ? modelAnswerOf(questionsOf(row).find(({ question }) => question.id === questionId)) : null;
+  const quiz = await change(learnerId, id, now, (_, row) => (row.revision === revision ? Promise.resolve() : Promise.reject(new LessonChangedError("The quiz has changed."))));
+  return modelAnswerOf(quiz?.questions.find(({ question }) => question.id === questionId));
 }
 
 export interface EarlierQuiz {

@@ -14,11 +14,14 @@ export interface Folder {
   idOf: (path: string) => string | null;
   field: string;
   kilobytes: number;
+  /** The latest matter most, so they come first. */
+  isNewestFirst?: true;
 }
 
 const isDate = (text: string) => {
   const day = new Date(`${text}T00:00:00Z`);
-  return !Number.isNaN(day.getTime()) && day.toISOString().startsWith(text);
+  // The database has no year 0.
+  return day.getUTCFullYear() > 0 && day.toISOString().startsWith(text);
 };
 
 export const answersFolder: Folder = {
@@ -40,6 +43,7 @@ export const quizzesFolder: Folder = {
   },
   field: "date",
   kilobytes: 64,
+  isNewestFirst: true,
 };
 
 /** Null when the size is fine. */

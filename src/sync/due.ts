@@ -47,13 +47,16 @@ export function visibleText(text: string): string {
 const unique = (items: readonly string[]) => [...new Set(items)].sort();
 
 /** The one rule for "weak": the nodes of everything on the Review screen. An exercise counts for its lesson's nodes. */
-const weakNodes = (review: readonly ReviewItem[], quizQuestions: readonly Question[], nodesOf: (lesson: string) => string[]) =>
-  unique([...review.flatMap((item) => (item.kind === "question" ? item.question.nodes : nodesOf(item.lesson.id))), ...quizQuestions.flatMap(({ nodes }) => nodes)]);
+const weakNodes = (review: readonly ReviewItem[], nodesOf: (lesson: string) => string[]) =>
+  unique(review.flatMap((item) => (item.kind === "question" ? item.question.nodes : nodesOf(item.lesson.id))));
 
 export function makeDue({ roadmaps, lessons, doneLessons, review, quizQuestions, questions, broken, hasBrokenRoadmap, previous }: DueInput): Due {
   const nodes = roadmaps.flatMap(({ layers }) => layers.flatMap((layer) => layer.nodes));
   const nodesBefore = new Map(hasBrokenRoadmap ? previous?.taught.map((entry) => [entry.lesson, entry.nodes]) : []);
   const nodesOf = (lesson: string) => unique([...nodes.filter((node) => node.lesson === lesson).map(({ id }) => id), ...(nodesBefore.get(lesson) ?? [])]);
+  // What a quiz calls its nodes comes from outside, and others read this file: only a name that is known here is passed on.
+  const knownNodes = new Set([...nodes.map(({ id }) => id), ...(hasBrokenRoadmap ? [...(previous?.taught.flatMap((entry) => entry.nodes) ?? []), ...(previous?.weak ?? [])] : [])]);
+  const quizNodes = quizQuestions.flatMap((question) => question.nodes).filter((node) => knownNodes.has(node));
   const open = questions.filter(({ ownAnswer, answer }) => ownAnswer === null && answer === null);
   // The exchange takes an answer only for a lesson under "taught", so one with an open question is there too.
   const kept = new Map(previous?.taught.filter(({ lesson }) => broken.has(lesson)).map((entry) => [entry.lesson, entry]));
@@ -68,7 +71,7 @@ export function makeDue({ roadmaps, lessons, doneLessons, review, quizQuestions,
       const keyPoints = lesson?.keyPoints ?? (lesson ? [lesson.outcome] : []);
       return { lesson: id, title: visibleText(lesson?.title ?? id), nodes: nodesOf(id), keyPoints: keyPoints.map(visibleText) };
     }),
-    weak: unique([...weakNodes(review, quizQuestions, nodesOf), ...(previous?.weak.filter((node) => keptNodes.has(node)) ?? [])]),
+    weak: unique([...weakNodes(review, nodesOf), ...quizNodes, ...(previous?.weak.filter((node) => keptNodes.has(node)) ?? [])]),
     parked: open.map(({ ref, lessonId, question }) => ({ ref, lesson: lessonId, question: visibleText(question) })).sort((a, b) => (a.ref < b.ref ? -1 : 1)),
   };
 }
