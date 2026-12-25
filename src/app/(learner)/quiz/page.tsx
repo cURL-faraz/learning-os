@@ -5,8 +5,9 @@ import { after } from "next/server";
 import { Suspense } from "react";
 import { requireLearner } from "@/auth";
 import { getEarlierQuizzes, getTodaysQuiz } from "@/quiz";
-import { getSyncStatus, lookForQuiz } from "@/sync";
+import { lookForQuiz, type QuizLook } from "@/sync";
 import { PrimaryLink } from "@/ui";
+import { LostWords } from "./lost-words";
 
 export const metadata: Metadata = { title: "Quiz" };
 
@@ -18,7 +19,7 @@ export default async function QuizPage() {
     after(() => lookForQuiz(id));
     redirect(`/quiz/${quiz.id}`);
   }
-  const hasEarlier = (await getEarlierQuizzes(id)).length > 0;
+  const earlier = await getEarlierQuizzes(id);
   return (
     <>
       <h1>No quiz for now</h1>
@@ -27,19 +28,24 @@ export default async function QuizPage() {
       </p>
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
         <PrimaryLink href="/">Go to Today</PrimaryLink>
-        {hasEarlier && <Link href="/quiz/earlier" className="inline-flex min-h-12 items-center underline underline-offset-4">Earlier quizzes</Link>}
+        {earlier.length > 0 && <Link href="/quiz/earlier" className="inline-flex min-h-12 items-center underline underline-offset-4">Earlier quizzes</Link>}
       </div>
+      <LostWords known={earlier.map(({ id }) => id)} />
     </>
   );
 }
 
 /** Comes after the rest of the page: the quiz that has just arrived, or why there is none. */
 async function AfterLooking({ learnerId }: { learnerId: string }) {
-  await lookForQuiz(learnerId);
+  const look = await lookForQuiz(learnerId);
   const quiz = await getTodaysQuiz(learnerId);
   if (quiz) redirect(`/quiz/${quiz.id}`);
-  const { exchange } = await getSyncStatus(learnerId);
-  if (!exchange) return "Quizzes arrive through the exchange, and none is connected.";
-  if (exchange.failure) return "The exchange could not be read just now. The app tries again while you use it.";
-  return "The next one is here when it arrives. A day without a quiz is just a day.";
+  return outcomes[look];
 }
+
+const outcomes: Record<QuizLook, string> = {
+  "no-exchange": "Quizzes arrive through the exchange, and none is connected.",
+  failed: "The exchange could not be read just now. The app tries again while you use it.",
+  "still-looking": "Still looking. Open this page again in a moment.",
+  looked: "The next one is here when it arrives. A day without a quiz is just a day.",
+};

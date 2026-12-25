@@ -3,7 +3,7 @@ import Link from "next/link";
 import { requireLearner } from "@/auth";
 import { getEarlierQuizzes, type EarlierQuiz } from "@/quiz";
 import { PrimaryLink } from "@/ui";
-import { shownDay } from "../quiz-view";
+import { shownDay } from "../shown-day";
 
 export const metadata: Metadata = { title: "Earlier quizzes" };
 
@@ -32,4 +32,4 @@ export default async function EarlierQuizzesPage() {
   );
 }
 
-const howItWent = ({ questions, answered, gotIt }: EarlierQuiz) => (answered < questions ? "half done" : `${gotIt} of ${questions} got it`);
+const howItWent = ({ questions, answered, gotIt }: EarlierQuiz) => (answered === 0 ? "nothing answered" : answered < questions ? `${answered} of ${questions} answered` : `${gotIt} of ${questions} got it`);

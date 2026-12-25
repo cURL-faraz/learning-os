@@ -12,6 +12,16 @@ async function pick(page: Page, prompt: string, options: string[]) {
   for (const option of options) await question(page, prompt).getByLabel(option).check();
   await question(page, prompt).getByRole("button", { name: "Check" }).click();
 }
+/** The second and the third question, both right. */
+async function pickRest(page: Page) {
+  await next(page).click();
+  await pick(page, second, ["In a line", "In a ring"]);
+  await next(page).click();
+  await question(page, third).getByRole("textbox").fill("Mine");
+  await question(page, third).getByRole("button", { name: "Compare" }).click();
+  await question(page, third).getByRole("button", { name: "Got it" }).click();
+  await page.getByRole("button", { name: "See how it went" }).click();
+}
 const savedAnswers = () => databaseQuery("select question_id, result from question_answer order by question_id");
 const isOpened = () => databaseQuery("select 1 from quiz where opened_at is not null");
 /** Everything the server sends to this page from now on. */
@@ -146,7 +156,7 @@ test("two tabs ask no question twice, and lose no answer or words", async ({ pag
   await expect(next(page)).toBeVisible();
   // The first answer counts, and the other tab says so.
   await question(other, first).getByRole("button", { name: "Check" }).click();
-  await expect(other.getByText("You answered this on another screen before. That answer counts.")).toBeVisible();
+  await expect(other.getByText("You answered this before. That answer counts.")).toBeVisible();
   await expect(question(other, first).getByText("That’s right")).toBeVisible();
   await next(other).click();
   await pick(other, second, ["In a line", "In a ring"]);
@@ -201,6 +211,141 @@ test("an answer that could not be saved stays, with Try again", async ({ page })
   await expect(question(page, third).getByText("You said: partly")).toBeVisible();
 });
 
+const drafts = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("parked-draft:")).length);
+const comeBack = (page: Page) => page.evaluate(() => {
+  window.dispatchEvent(new Event("focus"));
+  document.dispatchEvent(new Event("visibilitychange"));
+});
+/** Takes the first two questions, and stops at the short one. */
+async function goToThird(page: Page) {
+  await pick(page, first, ["In a line"]);
+  await next(page).click();
+  await pick(page, second, ["In a line", "In a ring"]);
+  await next(page).click();
+}
+
+for (const [name, fail] of [["offline", null], ["with a server that fails", 500]] as const) {
+  test(`coming back to the page ${name} leaves the quiz and the choice as they are`, async ({ page, context }) => {
+    await addQuiz();
+    await page.goto("/quiz");
+    await expect.poll(isOpened).toHaveLength(1);
+    await page.waitForLoadState("networkidle");
+    await question(page, first).getByLabel("In a line").check();
+    if (fail) await page.route("**/*", (route) => route.fulfill({ status: fail, contentType: "text/plain", body: "Raw error text" }));
+    else await context.setOffline(true);
+    await question(page, first).getByRole("button", { name: "Check" }).click();
+    await expect(question(page, first).getByText("Your answer could not be saved.")).toBeVisible();
+    const asked = page.waitForEvent("request");
+    await comeBack(page);
+    await asked;
+    await page.waitForTimeout(1_000);
+    await expect(question(page, first).getByLabel("In a line")).toBeChecked();
+    if (fail) await page.unroute("**/*");
+    else await context.setOffline(false);
+    await question(page, first).getByRole("button", { name: "Try again" }).click();
+    await expect(question(page, first).getByText("That’s right")).toBeVisible();
+  });
+}
+
+test("a save whose reply got lost: the words are saved, and nothing says otherwise", async ({ page }) => {
+  await addQuiz();
+  await page.goto("/quiz");
+  await goToThird(page);
+  await question(page, third).getByRole("textbox").fill("  Mine ");
+  await question(page, third).getByRole("button", { name: "Compare" }).click();
+  await expect(question(page, third).getByText("How close was yours?")).toBeVisible();
+  await page.route("**/quiz/**", async (route) => {
+    await route.fetch();
+    await route.abort();
+  });
+  await question(page, third).getByRole("button", { name: "Partly" }).click();
+  await expect(question(page, third).getByText("Your answer could not be saved.")).toBeVisible();
+  await page.unroute("**/quiz/**");
+  // With another judgement than the one that was saved.
+  await question(page, third).getByRole("button", { name: "Got it" }).click();
+  await expect(question(page, third).getByText("You said: partly")).toBeVisible();
+  await expect(page.getByText("You answered this before. That answer counts.")).toBeVisible();
+  await expect(page.getByText("You also typed this")).toHaveCount(0);
+  await expect.poll(() => drafts(page)).toBe(0);
+});
+
+test("the same after a reload, when the question is no longer asked", async ({ page }) => {
+  const { id, day } = await addQuiz();
+  await page.goto("/quiz");
+  await goToThird(page);
+  await question(page, third).getByRole("textbox").fill("Mine");
+  await expect.poll(() => drafts(page)).toBe(1);
+  await databaseQuery(`insert into question_answer (learner_id, quiz_id, lesson_id, question_id, node_ids, response, result) select id, '${id}', 'how-queues-work', '${day}-3', '{queues}', '["Mine"]', 'partly' from learner`);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "2 of 3 got it" })).toBeVisible();
+  await expect.poll(() => drafts(page)).toBe(0);
+  await expect(page.getByText("You also typed this")).toHaveCount(0);
+});
+
+test("a quiz that was taken back while its page was open leads to the next one, and keeps the words", async ({ page }) => {
+  await addQuiz();
+  await page.route("**/quiz/**", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await page.goto("/quiz");
+  await expect(page.getByText("Question 1 of 3")).toBeVisible();
+  // Opening it did not get through. As when the learner had typed something.
+  await databaseQuery("update quiz set questions = jsonb_build_array(questions->2, questions->0, questions->1)");
+  await page.reload();
+  await question(page, third).getByRole("textbox").fill("My lost words");
+  await databaseQuery("delete from quiz");
+  await page.unroute("**/quiz/**");
+  await comeBack(page);
+  await expect(heading(page)).toHaveText("No quiz for now");
+  await expect(page.getByText("My lost words")).toBeVisible();
+  await addQuiz({ daysAgo: 1 });
+  await page.goto("/quiz");
+  await expect(page.getByText("Question 1 of 3")).toBeVisible();
+  await expect(page.getByText("My lost words")).toBeVisible();
+  await page.getByRole("button", { name: "Throw these words away" }).click();
+  await expect(page.getByText("My lost words")).toHaveCount(0);
+  expect(await drafts(page)).toBe(0);
+});
+
+test("opening that did not get through is tried again when the learner comes back", async ({ page }) => {
+  await addQuiz();
+  await page.route("**/quiz/**", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
+  await page.goto("/quiz");
+  await expect(page.getByText("Question 1 of 3")).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  expect(await isOpened()).toEqual([]);
+  await page.unroute("**/quiz/**");
+  await comeBack(page);
+  await expect.poll(isOpened).toHaveLength(1);
+});
+
+test("a quiz of another day says so, and one without an answer is not half done", async ({ page }) => {
+  const { id, day } = await addQuiz({ daysAgo: 10 });
+  await databaseQuery("update quiz set opened_at = now()");
+  await page.goto("/");
+  await expect(page.getByRole("region", { name: "Quiz" })).toHaveCount(0);
+  await page.goto("/quiz/earlier");
+  await expect(page.getByRole("listitem")).toContainText("nothing answered");
+  await page.goto(`/quiz/${id}`);
+  await pick(page, first, ["In a line"]);
+  await expect(next(page)).toBeVisible();
+  await page.goto("/");
+  const shown = new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+  await expect(page.getByRole("region", { name: "Quiz" })).toContainText(`From ${shown}, 2 of 3 questions left`);
+});
+
+test("log out tells the words of two quizzes apart", async ({ page }) => {
+  for (const daysAgo of [0, 1]) {
+    const { id } = await addQuiz({ daysAgo });
+    await databaseQuery("update quiz set opened_at = now()");
+    await page.goto(`/quiz/${id}`);
+    await goToThird(page);
+    await question(page, third).getByRole("textbox").fill(`Words ${daysAgo}`);
+  }
+  await page.getByRole("button", { name: "Log out" }).click();
+  const names = await page.getByRole("dialog", { name: "Log out?" }).getByRole("link").allTextContents();
+  expect(names).toHaveLength(2);
+  expect(new Set(names).size).toBe(2);
+});
+
 test("a file that changes: before the quiz is opened it counts, after that it does not", async ({ page }) => {
   const { id } = await addQuiz();
   await databaseQuery("update quiz set title = 'Corrected', revision = 2");
@@ -213,6 +358,7 @@ test("a file that changes: before the quiz is opened it counts, after that it do
   await pick(page, first, ["In a line"]);
   await expect(page.getByText("This quiz has changed.")).toBeVisible();
   await page.getByRole("button", { name: "Open it again" }).click();
+  await expect(page.getByText("This quiz has changed.")).toHaveCount(0);
   await pick(page, first, ["In a line"]);
   await expect(question(page, first).getByText("That’s right")).toBeVisible();
   await expect(page).toHaveURL(`/quiz/${id}`);
@@ -237,7 +383,7 @@ test("a question that was not got waits on Review and on its lesson's cheat shee
   await expect(heading(page)).toHaveText("Nothing to review");
   // The quiz itself stays as it was.
   await page.goto("/quiz/earlier");
-  await expect(page.getByRole("listitem")).toContainText("half done");
+  await expect(page.getByRole("listitem")).toContainText("1 of 3 answered");
   expect(await databaseQuery("select result from question_answer where quiz_id is not null")).toEqual([{ result: "not-yet" }]);
 });
 
@@ -263,6 +409,9 @@ test("a quiz about a lesson that is gone can still be taken", async ({ page }) =
   await pick(page, first, ["In a heap"]);
   await expect(question(page, first).getByText("Not quite")).toBeVisible();
   await expect(page.getByRole("link", { name: /Open the lesson/ })).toHaveCount(0);
+  await pickRest(page);
+  await expect(page.getByRole("region", { name: "To look at again" })).toBeVisible();
+  await expect(page.getByText("on Review")).toHaveCount(0);
   await page.goto("/review");
   await expect(heading(page)).toHaveText("Nothing to review");
 });
@@ -288,12 +437,25 @@ for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]
     await page.goto("/quiz");
     await expect(heading(page)).toHaveText("No quiz for now");
     await check("none");
+    const draft = { id: "lost", place: "quiz 00000000-0000-4000-8000-000000000000 2027-01-05-3", words: "What I typed before the quiz was taken back", seen: null, at: 1 };
+    await page.evaluate((value) => { localStorage.setItem("parked-draft:lost", value); }, JSON.stringify(draft));
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Words you did not save" })).toBeVisible();
+    await check("lost-words");
+    await page.getByRole("button", { name: "Throw these words away" }).click();
     await addQuiz();
     await page.goto("/");
     await check("today");
     await page.goto("/quiz");
     await expect(page.getByText("Question 1 of 3")).toBeVisible();
     await check("question");
+    await expect.poll(isOpened).toHaveLength(1);
+    await databaseQuery("update quiz set revision = 2");
+    await pick(page, first, ["In a heap"]);
+    await expect(page.getByText("This quiz has changed.")).toBeVisible();
+    await check("changed");
+    await page.getByRole("button", { name: "Open it again" }).click();
+    await expect(page.getByText("This quiz has changed.")).toHaveCount(0);
     await pick(page, first, ["In a heap"]);
     await expect(next(page)).toBeVisible();
     await check("feedback");
@@ -312,6 +474,10 @@ for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]
     await databaseQuery("update quiz set opened_at = now()");
     await page.goto("/quiz/earlier");
     await check("earlier");
+    await databaseQuery("insert into question_answer (learner_id, quiz_id, lesson_id, question_id, node_ids, response, result) select learner_id, id, 'how-queues-work', day || '-1', '{queues}', '[\"In a line\"]', 'got-it' from quiz where title = 'The day before'");
+    await page.goto("/");
+    await expect(page.getByRole("region", { name: "Quiz" })).toContainText("From ");
+    await check("today-older");
     await page.goto("/review");
     await check("review");
   });

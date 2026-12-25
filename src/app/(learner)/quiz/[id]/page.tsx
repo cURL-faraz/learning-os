@@ -15,5 +15,5 @@ export default async function OneQuizPage({ params }: { params: Promise<{ id: st
   const quiz = id === undefined ? null : await getQuiz(learner.id, id);
   if (!quiz) redirect("/quiz");
   const earlier = await getEarlierQuizzes(learner.id);
-  return <QuizPlayer key={quiz.id} quiz={await viewQuiz(quiz)} hasEarlier={earlier.some(({ id }) => id !== quiz.id)} />;
+  return <QuizPlayer key={quiz.id} quiz={await viewQuiz(quiz)} known={[quiz.id, ...earlier.map(({ id }) => id)]} />;
 }

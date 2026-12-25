@@ -32,6 +32,13 @@ export async function openQuiz(opened: z.input<typeof quizSchema>): Promise<Quiz
   return shown(await quizzes.openQuiz(learner.id, quizSchema.parse(opened).quizId));
 }
 
+/** As it is now, for a page that has been open for a while. */
+export async function readQuiz(asked: z.input<typeof quizSchema>): Promise<QuizView | null> {
+  const learner = await requireLearner();
+  const quiz = await quizzes.getQuiz(learner.id, quizSchema.parse(asked).quizId);
+  return quiz && viewQuiz(quiz);
+}
+
 const answerInQuizSchema = inQuizSchema.extend(answerSchema.shape);
 
 export async function answerQuestion(answered: z.input<typeof answerInQuizSchema>): Promise<QuizView | null> {

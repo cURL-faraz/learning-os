@@ -1,6 +1,7 @@
 import { ContentError, ContentSourceError, getLesson } from "@/content";
 import type { Quiz } from "@/quiz";
 import { viewQuestion, type QuestionView } from "../lessons/[id]/lesson-view";
+import { shownDay } from "./shown-day";
 
 export interface QuizQuestionView extends QuestionView {
   /** Null when it cannot be opened now. */
@@ -17,9 +18,6 @@ export interface QuizView {
   isOpened: boolean;
   questions: QuizQuestionView[];
 }
-
-/** The day as its author wrote it, whatever the time zone. */
-export const shownDay = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
 
 export async function viewQuiz({ id, title, day, revision, isOpened, questions }: Quiz): Promise<QuizView> {
   return {

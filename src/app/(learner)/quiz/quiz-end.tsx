@@ -18,8 +18,10 @@ const link = "inline-flex min-h-12 items-center underline underline-offset-4";
 export function QuizEnd({ quiz, heading, hasEarlier }: Props) {
   const { id, title, day, questions } = quiz;
   const again = questions.filter(({ earlier }) => earlier?.feedback.result !== "got-it");
+  // Review only has what belongs to a lesson that is there.
+  const comingBack = again.filter(({ lesson }) => lesson).length;
   return (
-    <div className="mx-auto max-w-[42rem]">
+    <>
       <p className="text-muted">Quiz of {day}</p>
       <h1 dir="auto" className="mt-1 text-3xl sm:text-4xl">{title}</h1>
       <div className="bg-surface border-line mt-8 rounded-2xl border p-6 sm:p-8">
@@ -37,7 +39,9 @@ export function QuizEnd({ quiz, heading, hasEarlier }: Props) {
                 </li>
               ))}
             </ul>
-            <p className="text-muted mt-3">What you did not get yet comes back on Review.</p>
+            {comingBack > 0 && (
+              <p className="text-muted mt-3">{comingBack < again.length ? "Those with a lesson come back on Review." : "What you did not get yet comes back on Review."}</p>
+            )}
           </section>
         )}
         <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
@@ -62,6 +66,6 @@ export function QuizEnd({ quiz, heading, hasEarlier }: Props) {
           </div>
         ))}
       </div>
-    </div>
+    </>
   );
 }

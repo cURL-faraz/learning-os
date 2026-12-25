@@ -36,8 +36,11 @@ export const questionOf = ({ place }: Draft) => /^(?:reword|answer) (.+)$/.exec(
 /** The lesson that own notes are on. */
 export const notesLessonOf = ({ place }: Draft) => /^notes (.+)$/.exec(place)?.[1];
 
-/** The quiz that a short answer is for. */
-export const quizOf = ({ place }: Draft) => /^quiz (\S+) /.exec(place)?.[1];
+/** The question of a quiz that a short answer is for. */
+export function quizOf({ place }: Draft): { quizId: string; questionId: string } | undefined {
+  const [, quizId, questionId] = /^quiz (\S+) (.+)$/.exec(place) ?? [];
+  return quizId && questionId ? { quizId, questionId } : undefined;
+}
 
 const prefix = "parked-draft:";
 /** Changes with every log out. It holds no words. */
@@ -49,6 +52,8 @@ let drafts: Map<string, Draft> | null = null;
 let list: readonly Draft[] = none;
 /** Those about parked questions. */
 let parked: readonly Draft[] = none;
+/** Those typed in a quiz. */
+let inQuizzes: readonly Draft[] = none;
 /** Those written on this page. */
 const own = new Set<string>();
 /** Those that the storage did not take. */
@@ -98,6 +103,7 @@ function all(): Map<string, Draft> {
 function sort() {
   list = [...(drafts ?? new Map<string, Draft>()).values()].sort((a, b) => b.at - a.at);
   parked = list.filter((draft) => notesLessonOf(draft) === undefined && quizOf(draft) === undefined);
+  inQuizzes = list.filter((draft) => quizOf(draft) && draft.words.trim());
 }
 function tell() {
   sort();
@@ -202,6 +208,13 @@ export function dropDraft(known: Known) {
   remove(known.id);
   tell();
 }
+/** For words that turn out to be saved already, whichever tab wrote them. */
+export function dropSavedDrafts(place: string, saved: string) {
+  const isSaved = (words: string | undefined) => words?.trim() === saved.trim();
+  const same = [...all().values()].filter((draft) => draft.place === place && isSaved(draft.words) && isSaved(readNow(draft.id)?.words));
+  for (const { id } of same) remove(id);
+  if (same.length) tell();
+}
 function remove(id: string) {
   all().delete(id);
   try {
@@ -285,6 +298,13 @@ export const parkedDrafts = (): readonly Draft[] => {
 };
 /** The same. None while the page comes from the server. */
 export const useDrafts = () => useSyncExternalStore(listen, parkedDrafts, () => none);
+
+/** Those typed in a quiz, the latest first. None while the page comes from the server. */
+export const useQuizDrafts = () => useSyncExternalStore(listen, quizDrafts, () => none);
+const quizDrafts = (): readonly Draft[] => {
+  all();
+  return inQuizzes;
+};
 
 /** The own notes that are not saved, the latest first. */
 export const notesDrafts = (): readonly Draft[] => snapshot().filter((draft) => notesLessonOf(draft) !== undefined);
