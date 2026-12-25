@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { answerFixtureQuestions, databaseQuery, expect, learnerTest as test, studiedForAYear, withVaultFiles, yearOfLessons } from "./support/test";
+import { answeredWeeksAgo, answerFixtureQuestions, databaseQuery, expect, learnerTest as test, manyQuestions, studiedForAYear, withVaultFiles, yearOfLessons } from "./support/test";
 
 const minutes = () => databaseQuery("select kind, minutes from study_time order by kind");
 /** Lets time pass in the page, with the learner doing something every so often. */
@@ -45,16 +45,56 @@ test("a page without a connection goes on, and the minute is lost, not added lat
 test("the learner goes from a weak topic to its questions with the keyboard", async ({ page }) => {
   await databaseQuery("insert into lesson_progress (learner_id, lesson_id, trail, end_trail, done_at) select id, 'how-queues-work', '{a}', '{a}', now() from learner");
   await answerFixtureQuestions();
-  await databaseQuery("update question_answer set result = 'not-yet' where question_id = 'queue-fair'");
+  await databaseQuery("update question_answer set answered_at = now() - interval '2 days', result = case question_id when 'queue-fair' then 'not-yet' else result end");
   await page.goto("/stats");
-  await expect(page.getByText("“Queues” is worth another look.")).toBeVisible();
+  await expect(page.getByText("“How does a queue work?” is worth another look.")).toBeVisible();
   await expect(page.getByText("1 Got it and 2 Not yet in the last 3 answers.")).toBeVisible();
   await page.locator("#main").focus();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Go to its questions", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/review#lesson-how-queues-work-0$/);
-  await expect(page.locator("#lesson-how-queues-work-0")).toBeInViewport();
+  await expect(page).toHaveURL(/\/review\?topic=queues#question-queue-/);
+  await expect(page.locator("[id^=question-queue-]").first()).toBeInViewport();
+});
+
+test("the button lands on the questions of the topic, also when they are in the last portion of Review", async ({ page }) => {
+  await withVaultFiles(page, manyQuestions, async () => {
+    await answeredWeeksAgo();
+    await answerFixtureQuestions();
+    // 34 questions were last seen weeks ago, and were not right. The weak topic was seen yesterday, so it comes last.
+    await databaseQuery("update question_answer set result = 'not-yet', response = '[\"that one\"]' where lesson_id = 'sample-many'");
+    await databaseQuery("update question_answer set result = 'not-yet', answered_at = now() - interval '1 day' where lesson_id = 'how-queues-work'");
+    await databaseQuery(`update question_answer set response = '["The one who came last"]' where question_id = 'queue-order'`);
+    const questions = page.locator("[id^=question-]");
+    const ofTopic = page.locator("[id^=question-queue-]");
+    await page.goto("/review");
+    await expect(questions).toHaveCount(10);
+    await expect(ofTopic).toHaveCount(0);
+
+    await page.goto("/stats");
+    await expect(page.getByText("“How does a queue work?” is worth another look.")).toBeVisible();
+    await page.getByRole("link", { name: "Go to its questions", exact: true }).click();
+    await expect(ofTopic).toHaveCount(3);
+    await expect(questions).toHaveCount(3);
+    await expect(ofTopic.first()).toBeInViewport();
+    await page.reload();
+    await expect(ofTopic).toHaveCount(3);
+    await page.getByRole("button", { name: "Go on" }).click();
+    await expect(questions).toHaveCount(13);
+  });
+});
+
+test("a page of another website cannot add a minute", async ({ page, context }) => {
+  await page.goto("/stats");
+  const other = "http://other.localhost:3123";
+  const sent = await page.evaluate(async () => (await fetch("/api/study-time", { method: "POST", body: JSON.stringify({ id: crypto.randomUUID(), kind: "lesson" }) })).status);
+  expect(sent).toBe(204);
+  await databaseQuery("delete from study_time");
+  await databaseQuery("delete from study_clock");
+  const cookies = (await context.cookies()).map(({ name, value }) => `${name}=${value}`).join("; ");
+  const response = await page.request.post("/api/study-time", { headers: { origin: other, cookie: cookies }, data: { id: crypto.randomUUID(), kind: "lesson" } });
+  expect(response.status()).toBe(403);
+  expect(await minutes()).toEqual([]);
 });
 
 test("a year of data stays calm and quick, and the rest of a level opens", async ({ page }) => {
