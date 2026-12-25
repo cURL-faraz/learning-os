@@ -41,3 +41,10 @@ test("answers and files that were left out are named, as text", () => {
   expect(text).toContain("questions/&lt;b&gt;.yaml It is not valid YAML.");
   expect(text).toContain("Notes/Mine/a.md");
 });
+
+test("quizzes that were left out are counted by their own name", () => {
+  const refused = [{ file: "questions/a.yaml", reason: "A" }, { file: "quizzes/b.yaml", reason: "B" }, { file: "quizzes/c.yaml", reason: "C" }];
+  const { text } = show({ notes: good, exchange: { failure: null, refused } });
+  expect(text).toContain("1 answer could not be used, 2 quizzes could not be used");
+  expect(text).toContain("quizzes/b.yaml B.");
+});

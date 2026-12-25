@@ -52,7 +52,7 @@ function byLesson(items: ReviewItem[], first: number): ReviewLesson[] {
     const { id, title } = item.lesson;
     const lesson = lessons.get(id) ?? { id, title, questions: [], exercises: [] };
     lessons.set(id, lesson);
-    if (item.kind === "question") lesson.questions.push({ ...viewQuestion(item.question), portion: portionOf(place++, first) });
+    if (item.kind === "question") lesson.questions.push({ ...viewQuestion(item.question), portion: portionOf(place++, first), isFromQuiz: item.isFromQuiz });
     else lesson.exercises.push({ id: item.exercise.id, title: item.exercise.title, step: item.step + 1, wasSkipped: item.wasSkipped });
   }
   return [...lessons.values()];

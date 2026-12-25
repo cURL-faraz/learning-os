@@ -119,13 +119,13 @@ function Sheet({ sheet, ownNotes }: { sheet: CheatSheet; ownNotes: ReactNode }) 
       {toReview.length > 0 && (
         <Part id="to-review" name="Answers to review">
           <div className="grid grid-cols-1 gap-8 print:block print:space-y-5">
-            {toReview.map(({ id, prompt, result, response, answer, explanation, step }) => (
+            {toReview.map(({ id, prompt, result, response, answer, explanation, step, isFromQuiz }) => (
               <section key={id} id={id} className="grid scroll-mt-6 grid-cols-1 gap-3 print:break-inside-avoid">
                 <h3 dir="auto" className="text-lg leading-snug font-semibold whitespace-pre-wrap">{prompt}</h3>
                 <Named name="The answer"><Texts texts={answer} /></Named>
                 <p dir="auto" className="whitespace-pre-wrap">{explanation}</p>
                 <Named name={`Your answer: ${resultNames[result].toLowerCase()}`}><Texts texts={response} /></Named>
-                {place(step)}
+                {isFromQuiz ? <p className="text-muted py-2 text-sm">From a quiz</p> : place(step)}
               </section>
             ))}
           </div>

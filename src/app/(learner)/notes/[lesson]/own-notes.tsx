@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { startTransition, useEffect, useRef, useState, useTransition } from "react";
 import type { OwnNotes as SavedNotes } from "@/notes";
 import { Prose } from "../../lessons/[id]/prose";
+import { showFresh } from "../../show-fresh";
 import { OwnNotesField } from "../own-notes-field";
 import { useOwnNotes } from "../use-own-notes";
 
@@ -20,7 +20,6 @@ export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: S
     settle: (choice) => { setWriting(true); kept.settle(choice); },
   };
   const [isClosing, startClosing] = useTransition();
-  const router = useRouter();
   const field = useRef<HTMLTextAreaElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const wasWriting = useRef(false);
@@ -28,7 +27,7 @@ export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: S
   const isOpen = isWriting || notes.state !== "saved" || notes.other !== null;
   // Words from a draft, another tab or the lesson, which the page does not have yet.
   const isOld = !isOpen && notes.text !== saved.text;
-  useEffect(() => { if (isOld) router.refresh(); }, [isOld, notes.text, router]);
+  useEffect(() => { if (isOld) void showFresh(); }, [isOld, notes.text]);
 
   useEffect(() => {
     const area = field.current;
@@ -47,9 +46,9 @@ export function OwnNotes({ lessonId, saved, html }: { lessonId: string; saved: S
   const close = async () => {
     if (isClosing || !(await notes.save())) return;
     // Both at once, so that the old text never shows in between.
-    startClosing(() => {
-      router.refresh();
-      setWriting(false);
+    startClosing(async () => {
+      await showFresh();
+      startTransition(() => { setWriting(false); });
     });
   };
 

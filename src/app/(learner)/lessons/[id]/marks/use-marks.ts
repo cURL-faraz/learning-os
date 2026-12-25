@@ -1,9 +1,9 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { Mark, MarkInput, Meaning } from "@/marks";
 import { lastWords, quoteAt, readText, type Block } from "@/text";
+import { showFresh } from "../../../show-fresh";
 import { saveMarks } from "../actions";
 import type { StepView } from "../lesson-view";
 import type { usePlace } from "../use-place";
@@ -158,15 +158,14 @@ export function useMarks({ lessonId, steps, initial, place, isVisit }: Start) {
   };
 
   // One more try on leaving, because nothing on the next screen asks for it.
-  const router = useRouter();
   const sendLatest = useRef(send);
   useEffect(() => { sendLatest.current = send; });
   useEffect(
     () => () => {
       // Those still on their way are waited for by the place.
-      if (unsaved.current.size) void sendLatest.current(latest.current).then(() => { router.refresh(); });
+      if (unsaved.current.size) void sendLatest.current(latest.current).then(showFresh);
     },
-    [router],
+    [],
   );
   useEffect(
     () =>

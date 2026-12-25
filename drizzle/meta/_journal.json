@@ -71,6 +71,27 @@
       "when": 1798138066686,
       "tag": "0009_furthest_step",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798178750805,
+      "tag": "0010_quiz",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798181992088,
+      "tag": "0011_urgent_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798183827508,
+      "tag": "0012_bank_and_interview",
+      "breakpoints": true
     }
   ]
 }

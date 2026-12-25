@@ -56,6 +56,14 @@ const optional = <T extends z.ZodType>(schema: T) =>
 
 const numericId = /^[1-9]\d{0,18}$/;
 
+const isTimeZone = (name: string) => {
+  try {
+    return Boolean(new Intl.DateTimeFormat("en", { timeZone: name }));
+  } catch {
+    return false;
+  }
+};
+
 const schema = z.object({
   DATABASE_URL: databaseUrl,
   BETTER_AUTH_SECRET: z
@@ -68,6 +76,8 @@ const schema = z.object({
   ALLOWED_GITHUB_ID: z.string().regex(numericId).nullable().catch(null),
   /** Where questions are asked. Its value is private, so nothing but the link to it may show it. */
   ASK_TELEGRAM_CHAT: optional(z.string().regex(/^[a-z]\w{3,31}$/i, "must be the username of one Telegram chat or bot, without @ or https://t.me/")),
+  /** Where the author of the quizzes is: their dates are days there. */
+  QUIZ_TIME_ZONE: optional(z.string().refine(isTimeZone, "must be the name of a time zone, such as Europe/Paris")).transform((zone) => zone ?? "UTC"),
   /** Turns on the pages under /examples, which show synthetic content to the browser tests. */
   SHOW_EXAMPLES: optional(z.enum(["yes", "no"], "must be yes or no")).transform((value) => value === "yes"),
 });

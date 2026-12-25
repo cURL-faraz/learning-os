@@ -1,6 +1,7 @@
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
 import { planReview, type PlannerInput, type ReviewPlan } from "@/planner";
 import { getChoices, getProgress, getReview, type Choices, type LessonRecord, type Review } from "@/progress";
+import { getQuizQuestions } from "@/quiz";
 import { getLearnerDay, getToday } from "./today";
 
 export interface LearningState {
@@ -44,15 +45,19 @@ export async function getLearningState(learnerId: string): Promise<LearningState
   return { kind: "ready", choices, lessons, progress, input };
 }
 
-/** Everything to review, in every lesson the learner started. Null when the vault cannot be read. */
+/** Everything to review, in every lesson the learner started and every quiz, as far as its lesson can be opened. Null when the vault cannot be read. */
 export async function getToReview(learnerId: string): Promise<Review | null> {
   const started = await getProgress(learnerId, []);
-  try {
-    return await getReview(learnerId, [...(await readLessons(started.keys())).values()], await getLearnerDay());
-  } catch (error) {
-    if (error instanceof ContentSourceError) return null;
-    throw error;
-  }
+  const asked = await getQuizQuestions(learnerId);
+  return ifVaultCanBeRead(async () => {
+    const lessons = await readLessons(started.keys());
+    const about = await readLessons(asked.map(({ lessonId }) => lessonId));
+    const fromQuizzes = asked.flatMap(({ lessonId, question, progress: { isToReview } }) => {
+      const lesson = about.get(lessonId);
+      return lesson ? [{ lesson, question, isToReview }] : [];
+    });
+    return getReview(learnerId, [...lessons.values()], await getLearnerDay(), fromQuizzes);
+  });
 }
 
 /** What is left of today's portion, for Today and Review alike. What was answered today waits for another day. */
@@ -61,18 +66,23 @@ export function planToday({ items, reviewedToday }: Review, minutes: Choices["mi
   return planReview(waiting, minutes, reviewedToday);
 }
 
-/** For questions, which are shown and asked also when their lesson cannot be read now. */
-export async function readLessonsIfPossible(ids: string[]): Promise<Map<string, Lesson>> {
+/** What the bank needs lessons for. Null when the vault cannot be read. */
+export async function ifVaultCanBeRead<T>(work: () => Promise<T>): Promise<T | null> {
   try {
-    return await readLessons(ids);
+    return await work();
   } catch (error) {
-    if (error instanceof ContentSourceError) return new Map();
+    if (error instanceof ContentSourceError) return null;
     throw error;
   }
 }
 
+/** For questions, which are shown and asked also when their lesson cannot be read now. */
+export async function readLessonsIfPossible(ids: string[]): Promise<Map<string, Lesson>> {
+  return (await ifVaultCanBeRead(() => readLessons(ids))) ?? new Map<string, Lesson>();
+}
+
 /** Those that can be opened, by id. */
-async function readLessons(ids: Iterable<string>): Promise<Map<string, Lesson>> {
+export async function readLessons(ids: Iterable<string>): Promise<Map<string, Lesson>> {
   const lessons = new Map<string, Lesson>();
   for (const id of new Set(ids)) {
     try {

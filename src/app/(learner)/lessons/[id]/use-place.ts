@@ -1,7 +1,7 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { showFresh } from "../../show-fresh";
 import { saveAnswer, savePlace, type AnswerInput } from "./actions";
 import type { Feedback } from "./lesson-view";
 import type { Standing } from "./standing";
@@ -60,7 +60,6 @@ export function usePlace({ lessonId, titles, step: initial, furthest: known, ses
     goTo(step);
   };
 
-  const router = useRouter();
   const isOpening = useRef(true);
   const saving = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -118,9 +117,9 @@ export function usePlace({ lessonId, titles, step: initial, furthest: known, ses
     () => () => {
       void saving.current
         .then(() => Promise.all(unsavedWork.current.map((save) => send(save, true))))
-        .then(() => { router.refresh(); });
+        .then(showFresh);
     },
-    [router, send],
+    [send],
   );
 
   /** Saves an attempt, a skip or an opened solution. */
