@@ -3,6 +3,7 @@ import type { Exercise, Lesson, Question } from "@/content";
 import type { LearnerDay } from "@/days";
 import { getDb, questionAnswer } from "@/db";
 import { schedulesOf, type Schedule } from "@/schedule";
+import type { Evidence } from "./evidence";
 import { readWork } from "./lessons";
 
 /** One question or exercise to come back to. Without the earlier answer: it is answered from memory. */
@@ -29,9 +30,9 @@ export interface AskedElsewhere {
 }
 
 /** Everything to review in these lessons and quizzes (ADR 9 and 12). Worked out from what the learner did, and stored nowhere. */
-export async function getReview(learnerId: string, lessons: readonly Lesson[], day: LearnerDay, fromQuizzes: readonly AskedElsewhere[] = []): Promise<Review> {
-  const work = await readWork(await getDb(), learnerId, [...lessons]);
-  const schedules = await getSchedules(learnerId, day);
+export async function getReview(learnerId: string, lessons: readonly Lesson[], day: LearnerDay, fromQuizzes: readonly AskedElsewhere[] = [], evidence?: Evidence): Promise<Review> {
+  const work = await readWork(await getDb(), learnerId, [...lessons], evidence);
+  const schedules = evidence ? schedulesOf(evidence.answers, day) : await getSchedules(learnerId, day);
   const parts = lessons.flatMap((lesson) => lesson.steps.flatMap(({ core }, step) => core.map((part) => ({ lesson, step, part }))));
   const asked = [
     ...parts.flatMap(({ lesson, part }) =>

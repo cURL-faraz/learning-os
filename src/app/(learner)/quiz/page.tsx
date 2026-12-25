@@ -55,7 +55,7 @@ async function AfterLooking({ learnerId }: { learnerId: string }) {
   return (
     <Outcome
       text={outcomes[look]}
-      more={offer ? `The app cannot make one itself yet. ${describeTooFew(offer, day.today)}` : "The app cannot make one itself now, because the vault could not be read."}
+      more={offer ? `The app cannot make one itself yet. ${describeTooFew(offer)}` : "The app cannot make one itself now, because the vault could not be read."}
     />
   );
 }

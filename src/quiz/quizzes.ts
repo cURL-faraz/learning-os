@@ -1,9 +1,9 @@
-import { and, between, desc, eq, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Question } from "@/content";
 import { getDb, quiz, type Db } from "@/db";
 import { getEnv } from "@/env";
-import { getQuizAnswers, type Answer } from "@/progress";
+import { getQuizAnswers, type Answer, type SavedAnswer } from "@/progress";
 import { dayIn, daysBefore } from "./day";
 import { quizQuestionSchema, readQuizFile } from "./file";
 
@@ -66,42 +66,45 @@ export type Reader = Pick<Db, "select">;
 export const parseQuestions = (questions: unknown) => z.array(quizQuestionSchema).parse(questions);
 export const questionsOf = ({ questions }: Row) => parseQuestions(questions);
 
-export async function readQuiz(db: Reader, row: Row): Promise<Quiz> {
+export function quizOf(row: Row, answers: ReadonlyMap<string, Answer> | undefined): Quiz {
   const { id, day, title, revision, openedAt, origin } = row;
-  const answers = (await getQuizAnswers(db, row.learnerId, [id])).get(id);
   return { id, isFromBank: origin === "bank", day, title, revision, isOpened: openedAt !== null, questions: questionsOf(row).map((asked) => ({ ...asked, answer: answers?.get(asked.question.id) ?? null })) };
 }
+export const readQuiz = async (db: Reader, row: Row): Promise<Quiz> => quizOf(row, (await getQuizAnswers(db, row.learnerId, [row.id])).get(row.id));
+
+/** Every quiz that is saved, the latest day first. */
+export const readQuizRows = (db: Reader, learnerId: string): Promise<Row[]> => db.select().from(quiz).where(eq(quiz.learnerId, learnerId)).orderBy(desc(quiz.day), desc(quiz.createdAt));
+
+/** What it takes to say which quiz is offered. */
+export interface Offered {
+  quizzes: readonly Row[];
+  answers: readonly SavedAnswer[];
+}
+
+const isBegun = ({ answers }: Offered, id: string) => answers.some(({ quizId }) => quizId === id);
 
 /**
  * What to offer from the exchange: the newest whose day has come where its author is, if it is not too old and not
  * finished. Without one, the last that was left with an answer in it, however old it is.
  */
-export async function findArrivedRow(db: Reader, learnerId: string, now: Date): Promise<Row | null> {
+export function findArrivedRow(offered: Offered, now: Date): Row | null {
   const today = dayIn(getEnv().QUIZ_TIME_ZONE, now);
-  const mine = eq(quiz.learnerId, learnerId);
-  const [newest] = await db.select().from(quiz).where(and(mine, eq(quiz.origin, "exchange"), between(quiz.day, daysBefore(today, MOST_DAYS_OLD), today))).orderBy(desc(quiz.day)).limit(1);
+  const newest = offered.quizzes.find(({ origin, day }) => origin === "exchange" && day >= daysBefore(today, MOST_DAYS_OLD) && day <= today);
   if (newest && !newest.finishedAt) return newest;
-  const left = await db.select().from(quiz).where(and(mine, isNotNull(quiz.openedAt), isNull(quiz.finishedAt))).orderBy(desc(quiz.day));
-  const answers = await getQuizAnswers(db, learnerId, left.map(({ id }) => id));
-  return left.find(({ id }) => answers.get(id)?.size) ?? null;
+  return offered.quizzes.find(({ id, openedAt, finishedAt }) => openedAt && !finishedAt && isBegun(offered, id)) ?? null;
 }
+
+/** The one that the app made on this day, until it is finished. */
+export const findMadeRow = ({ quizzes }: Offered, today: string): Row | undefined => quizzes.find(({ origin, day, finishedAt }) => origin === "bank" && day === today && !finishedAt);
 
 /**
  * The one quiz to offer. One from the bank that was begun today is finished first; without an answer in it,
  * one that arrived meanwhile goes before it. `today` is the learner's own day.
  */
-export async function findTodaysRow(db: Reader, learnerId: string, today: string, now: Date): Promise<Row | null> {
-  const [made] = await db.select().from(quiz).where(and(eq(quiz.learnerId, learnerId), eq(quiz.origin, "bank"), eq(quiz.day, today), isNull(quiz.finishedAt)));
-  if (made && (await getQuizAnswers(db, learnerId, [made.id])).get(made.id)?.size) return made;
-  return (await findArrivedRow(db, learnerId, now)) ?? made ?? null;
+export function findTodaysRow(offered: Offered, today: string, now: Date): Row | null {
+  const made = findMadeRow(offered, today);
+  return made && isBegun(offered, made.id) ? made : (findArrivedRow(offered, now) ?? made ?? null);
 }
 
 /** Whether it is the day of this quiz, where its author is. `today` is the learner's own day. */
 export const isOfToday = ({ day, isFromBank }: Pick<Quiz, "day" | "isFromBank">, today: string, now = new Date()) => day === (isFromBank ? today : dayIn(getEnv().QUIZ_TIME_ZONE, now));
-
-/** Looking at it does not open it. */
-export async function getTodaysQuiz(learnerId: string, today: string, now = new Date()): Promise<Quiz | null> {
-  const db = await getDb();
-  const row = await findTodaysRow(db, learnerId, today, now);
-  return row && readQuiz(db, row);
-}

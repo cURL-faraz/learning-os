@@ -1,10 +1,11 @@
 import { and, desc, eq, isNotNull } from "drizzle-orm";
 import type { Question } from "@/content";
 import { getDb, quiz } from "@/db";
-import { getAnswersTo, getQuizAnswers, LessonChangedError, recordQuestionAnswer, type Answer, type QuestionProgress } from "@/progress";
+import { getQuizAnswers, LessonChangedError, progressOf, readSavedAnswers, recordQuestionAnswer, type Answer, type QuestionProgress } from "@/progress";
 import type { AskedQuestion } from "./file";
-import { readCopies } from "./copies";
-import { findArrivedRow, questionsOf, readQuiz, type Quiz, type Reader, type Row } from "./quizzes";
+import { copiesOn } from "./copies";
+import { findArrivedRow, questionsOf, readQuiz, readQuizRows, type Quiz, type Reader, type Row } from "./quizzes";
+import { getShelf, type Shelf } from "./shelf";
 
 // The page names the revision it shows. Null means that there is something else by now, or nothing: then
 // nothing is written, and the page has to be opened again.
@@ -15,7 +16,8 @@ const mine = (learnerId: string, id: string) => and(eq(quiz.learnerId, learnerId
 async function findRow(db: Reader, learnerId: string, id: string, now: Date): Promise<Row | null> {
   const [row] = await db.select().from(quiz).where(mine(learnerId, id));
   if (!row || row.openedAt) return row ?? null;
-  return (await findArrivedRow(db, learnerId, now))?.id === id ? row : null;
+  const offered = { quizzes: await readQuizRows(db, learnerId), answers: await readSavedAnswers(db, learnerId) };
+  return findArrivedRow(offered, now)?.id === id ? row : null;
 }
 
 export async function getQuiz(learnerId: string, id: string, now = new Date()): Promise<Quiz | null> {
@@ -105,11 +107,12 @@ export async function getEarlierQuizzes(learnerId: string): Promise<EarlierQuiz[
 export type AskedInQuiz = AskedQuestion & { /** From its latest answer, in the quiz or later. */ progress: QuestionProgress };
 
 /** Every question of the quizzes that were opened, the latest quiz first, and of others as far as the bank asked them. */
-export async function getQuizQuestions(learnerId: string): Promise<AskedInQuiz[]> {
-  const opened = (await openedRows(learnerId)).filter(({ origin }) => origin === "exchange").flatMap(questionsOf);
+export async function getQuizQuestions(learnerId: string, given?: Shelf): Promise<AskedInQuiz[]> {
+  const shelf = given ?? (await getShelf(learnerId));
+  const opened = shelf.quizzes.filter(({ origin, openedAt }) => origin === "exchange" && openedAt).flatMap(questionsOf);
   const known = new Set<string>();
-  const asked = [...opened, ...(await readCopies(learnerId))].filter(({ question: { id } }) => !known.has(id) && known.add(id));
-  const progress = await getAnswersTo(learnerId, asked.map(({ question }) => question));
+  const asked = [...opened, ...copiesOn(shelf)].filter(({ question: { id } }) => !known.has(id) && known.add(id));
+  const progress = progressOf(asked.map(({ question }) => question), shelf.answers);
   return asked.flatMap((one) => {
     const known = progress.get(one.question.id);
     return known ? [{ ...one, progress: known }] : [];

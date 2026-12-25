@@ -4,9 +4,9 @@ import { beforeEach, expect, test } from "vitest";
 import type { Lesson, Question } from "@/content";
 import type { LearnerDay } from "@/days";
 import { getDb, interview, learner, lessonProgress, questionAnswer } from "@/db";
-import { getSchedules } from "@/progress";
+import { getAnswerHistory, getAnswersTo, getSchedules } from "@/progress";
 import { stubEnv } from "../../tests/support/env";
-import { compareGiven, getInterview, getInterviewOffer, getOpenInterview, giveAnswer, judgeGiven, makeQuiz, startInterview } from "./index";
+import { compareGiven, getInterview, getInterviewOffer, getLeftInterviews, getOpenInterview, giveAnswer, judgeGiven, makeQuiz, startInterview } from "./index";
 
 let me = "";
 const day: LearnerDay = { today: "2027-01-20", timeZone: undefined };
@@ -53,7 +53,7 @@ test("up to 5 questions for 10 minutes and 10 for 20, short ones first, and it n
 
 test("with too few there is none", async () => {
   await learn([short("a"), short("b")]);
-  expect(await getInterviewOffer(me, read, day, began)).toEqual({ kind: "too-few", ready: 2, isLeftOut: false, nextDue: null });
+  expect(await getInterviewOffer(me, read, day, began)).toEqual({ kind: "too-few", ready: 2, isLeftOut: false, next: null });
   expect(await start()).toBeNull();
 });
 
@@ -151,6 +151,52 @@ test("one that was left without an answer is over, and in the way of nothing", a
   expect(next).not.toBe(id);
   // Before that, the one that runs is the only one.
   expect(await startInterview(me, 20, read, day, after(DAY + 5))).toBe(next);
+});
+
+test("one that was left names the question whose words may still be in a browser, until that has an answer", async () => {
+  const id = await begin();
+  await give(id, "a", null);
+  expect(await getLeftInterviews(me, after(DAY - 1))).toEqual([]);
+  expect(await getLeftInterviews(me, after(2 * DAY))).toEqual([{ id, beganAt: began, questionId: "b" }]);
+  expect(await getLeftInterviews("someone", after(2 * DAY))).toEqual([]);
+  await give(id, "b", ["Typed the day before"], 2 * DAY);
+  expect(await getLeftInterviews(me, after(2 * DAY))).toEqual([]);
+});
+
+test("also when all its other answers are compared", async () => {
+  const id = await begin();
+  await give(id, "a", ["Mine"]);
+  await judgeGiven(me, id, { questionId: "a", selfRating: "got-it" }, after(2 * DAY));
+  expect(await getLeftInterviews(me, after(2 * DAY))).toMatchObject([{ id, questionId: "b" }]);
+});
+
+test("an answer is from the moment it was given, however late it is compared, and a later one stays the latest", async () => {
+  const id = await begin();
+  await give(id, "a", ["Mine"], 1);
+  await give(id, "b", ["Mine"], 2, true);
+  // Answered on Review before the interview is compared.
+  await (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId: "l", questionId: "a", nodeIds: [], response: ["Later"], result: "got-it", answeredAt: after(DAY) });
+  for (const questionId of ["a", "b"]) await judgeGiven(me, id, { questionId, selfRating: "not-yet" }, after(2 * DAY));
+  expect((await getAnswerHistory(me)).map(({ questionId, result, answeredAt }) => [questionId, result, answeredAt])).toEqual([["a", "not-yet", after(1)], ["b", "not-yet", after(2)], ["a", "got-it", after(DAY)]]);
+  expect((await getAnswersTo(me, [short("a")])).get("a")).toMatchObject({ isToReview: false, answer: { response: ["Later"] } });
+  const schedules = await getSchedules(me, { today: "2027-01-22", timeZone: undefined });
+  expect(schedules.get("b")).toMatchObject({ lastDay: "2027-01-20", isDue: true });
+  expect(schedules.get("a")).toMatchObject({ lastDay: "2027-01-21", isReviewedToday: false });
+});
+
+test("one from before the moments were kept counts from when the interview ended", async () => {
+  const id = await begin();
+  await give(id, "a", ["Mine"], 4, true);
+  await (await getDb()).update(interview).set({ givenAt: {} });
+  await judgeGiven(me, id, { questionId: "a", selfRating: "got-it" }, after(DAY));
+  expect((await getAnswerHistory(me))[0]?.answeredAt).toEqual(after(4));
+});
+
+test("words that the database cannot hold as they are do not get lost", async () => {
+  const id = await begin();
+  expect(await give(id, "a", ["Zero \0 and half \uD83D."], 1, true)).toMatchObject({ questions: [{ given: ["Zero \uFFFD and half \uFFFD."] }, {}, {}] });
+  await judgeGiven(me, id, { questionId: "a", selfRating: "got-it" }, after(2));
+  expect(await saved()).toMatchObject([{ response: ["Zero \uFFFD and half \uFFFD."] }]);
 });
 
 test("of another learner there is nothing to see", async () => {

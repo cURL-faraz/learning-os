@@ -1,0 +1,1 @@
+ALTER TABLE "interview" ADD COLUMN "given_at" jsonb DEFAULT '{}'::jsonb NOT NULL;

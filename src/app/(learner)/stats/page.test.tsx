@@ -56,6 +56,15 @@ test("with nothing yet it says what will be here, and leads to Today", async () 
   expect(text).not.toMatch(/\d/);
 });
 
+test("a quiz that waits before the first lesson is done is said, with the way to it", async () => {
+  await start();
+  await addQuiz();
+  const { text, html } = await show();
+  expect(text).toContain("A quiz is waiting.");
+  expect(text).not.toContain("first lesson");
+  expect(addresses(html)).toEqual(["/quiz"]);
+});
+
 test("the weakest topic comes first, with its numbers, and leads to its questions", async () => {
   await start();
   await done("a", "b");

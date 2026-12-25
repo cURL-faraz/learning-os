@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { flushSync } from "react-dom";
+import { storable } from "@/text";
 import { PrimaryButton } from "@/ui";
 import type { AnswerInput } from "../lessons/[id]/actions";
 import { openQuestion, QuestionCard, type QuestionState } from "../lessons/[id]/question-card";
@@ -84,7 +85,7 @@ function useLook({ id, isOpened, questions }: QuizView, take: (fresh: QuizView) 
   return lookOnce;
 }
 
-const inOrder = (texts: readonly string[]) => JSON.stringify(texts.map((text) => text.trim()).sort());
+const inOrder = (texts: readonly string[]) => JSON.stringify(texts.map((text) => storable(text).trim()).sort());
 
 interface QuestionsProps {
   quiz: QuizView;

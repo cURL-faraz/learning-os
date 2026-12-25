@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { storable } from "@/text";
 import { TypedWords } from "./lost-words";
 import type { QuizQuestionView } from "./quiz-view";
 import { throwWordsAway, useKeptWords } from "./use-words";
@@ -6,7 +7,7 @@ import { throwWordsAway, useKeptWords } from "./use-words";
 /** What stands below a question that was answered: its lesson, and words that did not become its answer. */
 export function AfterQuestion({ quizId, question: { id, kind, lesson, earlier } }: { quizId: string; question: QuizQuestionView }) {
   const left = useKeptWords("quiz", quizId, id);
-  const isLeft = kind === "short" && left && left.trim() !== earlier?.response[0]?.trim();
+  const isLeft = kind === "short" && left && storable(left).trim() !== earlier?.response[0]?.trim();
   return (
     <>
       {lesson && (

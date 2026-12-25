@@ -3,14 +3,13 @@ import Link from "next/link";
 import { requireLearner } from "@/auth";
 import type { Roadmap } from "@/content";
 import { mapRoadmap, type MappedLayer, type PlannerInput } from "@/planner";
-import { getAnswerHistory } from "@/progress";
 import { countQuestions } from "@/questions";
 import { heldOf, minutesByWeek, strengthsOf } from "@/stats";
 import { getStudyTime } from "@/studytime";
 import { PathAhead, PrimaryLink } from "@/ui";
 import { count, inDigits } from "@/words";
 import { describeOpen } from "../interview/interview-row";
-import { getLearningState, getToReview, getWaiting, planToday, type NoRoadmap, type Waiting } from "../learning-state";
+import { evidenceFor, getLearningState, getToReview, getWaiting, planToday, type NoRoadmap, type Waiting } from "../learning-state";
 import { whenIs } from "../time-zone";
 import { getLearnerDay } from "../today";
 import { Folded } from "./folded";
@@ -24,9 +23,9 @@ export const metadata: Metadata = { title: "Stats" };
 export default async function StatsPage() {
   const { id } = await requireLearner();
   const { today, timeZone } = await getLearnerDay();
-  const [state, toReview, elsewhere, parked, answers, days] = await Promise.all([getLearningState(id), getToReview(id), getWaiting(id), countQuestions(id), getAnswerHistory(id), getStudyTime(id)]);
+  const [state, toReview, elsewhere, parked, { answers }, days] = await Promise.all([getLearningState(id), getToReview(id), getWaiting(id), countQuestions(id), evidenceFor(id), getStudyTime(id)]);
   const isReady = state.kind === "ready";
-  if (!answers.length && !days.length && (isReady ? !state.progress.size : isEmpty[state.kind])) return <Nothing />;
+  if (!answers.length && !days.length && (isReady ? !state.progress.size : isEmpty[state.kind])) return <Nothing waiting={elsewhere && helpElsewhere(elsewhere)} />;
 
   const topics = isReady ? topicsOf(state.input.roadmaps, strengthsOf(answers, { today, timeZone }), state.lessons, toReview) : [];
   const review = toReview ?? { items: [], nextDue: null, reviewedToday: [] };
@@ -112,13 +111,14 @@ const withoutRoadmap: Record<NoRoadmap["kind"], Help> = {
   "unreadable-vault": { ...fix, text: "The vault could not be read, so topics and layers are not shown. Your answers are safe." },
 };
 
-function Nothing() {
+/** Before the first answer. A quiz can wait already. */
+function Nothing({ waiting }: { waiting: Help | null }) {
   return (
     <div className="grid items-center gap-x-12 gap-y-10 md:grid-cols-[1fr_1.1fr]">
       <div>
         <h1>Stats</h1>
-        <p className="text-muted mt-5 mb-8 max-w-[38ch] text-xl leading-normal">Here you will see what holds and what is worth another look. It begins with your first lesson.</p>
-        <PrimaryLink href="/">Go to Today</PrimaryLink>
+        <p className="text-muted mt-5 mb-8 max-w-[38ch] text-xl leading-normal">Here you will see what holds and what is worth another look. {waiting?.text ?? "It begins with your first lesson."}</p>
+        <PrimaryLink href={waiting?.href ?? "/"}>{waiting?.name ?? "Go to Today"}</PrimaryLink>
       </div>
       <PathAhead className="w-full max-w-56 md:max-w-sm md:justify-self-center" />
     </div>
