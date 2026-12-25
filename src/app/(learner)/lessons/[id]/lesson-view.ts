@@ -45,9 +45,17 @@ export interface LessonView extends Pick<Lesson, "id" | "title" | "timeBox" | "o
   steps: StepView[];
 }
 
-/** To review is also what is due again, as on Review. */
+/**
+ * To review is also what is due again, as on Review. When that cannot be read, the rest is still true: what
+ * the learner did was saved before, and must not look lost.
+ */
 export async function readStanding(learnerId: string, { status, isEndSeen, exercises, questions }: LessonProgress): Promise<Standing> {
-  const schedules = await getSchedules(learnerId, await getLearnerDay(), [...questions.keys()]);
+  let schedules: Awaited<ReturnType<typeof getSchedules>> = new Map();
+  try {
+    schedules = await getSchedules(learnerId, await getLearnerDay(), [...questions.keys()]);
+  } catch (error) {
+    console.error("What is due could not be read.", error);
+  }
   return {
     isDone: status === "done",
     isEndSeen,
