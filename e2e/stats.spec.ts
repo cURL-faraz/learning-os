@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { answeredWeeksAgo, answerFixtureQuestions, databaseQuery, expect, learnerTest as test, manyQuestions, studiedForAYear, withVaultFiles, yearOfLessons } from "./support/test";
+import { addQuiz, answeredWeeksAgo, answerFixtureQuestions, databaseQuery, expect, learnerTest as test, manyQuestions, studiedForAYear, withVaultFiles, yearOfLessons } from "./support/test";
 
 const minutes = () => databaseQuery("select kind, minutes from study_time order by kind");
 /** Lets time pass in the page, with the learner doing something every so often. */
@@ -27,6 +27,30 @@ test("a minute in a lesson and in Review is counted, and Stats shows it", async 
 
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Stats" }).click();
   await expect(page.getByText("This week: 2 minutes, 1 in lessons and 1 in Review.")).toBeVisible();
+});
+
+test("a minute in a quiz and in an interview is counted, and none on the pages that only offer one", async ({ page }) => {
+  await databaseQuery("insert into lesson_progress (learner_id, lesson_id, trail, end_trail, done_at) select id, 'how-queues-work', '{a}', '{a}', now() from learner");
+  await page.clock.install();
+  for (const address of ["/interview", "/quiz", "/quiz/earlier"]) {
+    await page.goto(address);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await study(page, 90);
+  }
+  expect(await minutes()).toEqual([]);
+  await addQuiz();
+  await page.goto("/quiz");
+  await expect(page.getByText("Question 1 of 3")).toBeVisible();
+  await study(page, 90);
+  await expect.poll(minutes).toEqual([{ kind: "quiz", minutes: 1 }]);
+  await databaseQuery("update study_clock set counted_until = counted_until - interval '1 minute'");
+  await page.goto("/interview");
+  await page.getByRole("button", { name: "10 minutes" }).click();
+  await expect(page.getByText("Question 1 of 3")).toBeVisible();
+  await study(page, 90);
+  await expect.poll(minutes).toEqual([{ kind: "interview", minutes: 1 }, { kind: "quiz", minutes: 1 }]);
+  await page.goto("/stats");
+  await expect(page.getByText("This week: 2 minutes, 1 in quizzes and 1 in interviews.")).toBeVisible();
 });
 
 test("a page without a connection goes on, and the minute is lost, not added later", async ({ page, context }) => {

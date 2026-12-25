@@ -1,6 +1,5 @@
-import { AxeBuilder } from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { addQuiz, databaseQuery, expect, learnerTest as test } from "./support/test";
+import { addQuiz, databaseQuery, doneBefore, expect, learnerTest as test, screenChecker } from "./support/test";
 
 const heading = (page: Page) => page.getByRole("heading", { level: 1 });
 const question = (page: Page, name: string) => page.getByRole("region", { name });
@@ -35,9 +34,10 @@ function listen(page: Page): string[] {
 }
 
 test("take a quiz with the keyboard: one question at a time, its result, why, the lesson, and how it went", async ({ page }) => {
+  await doneBefore();
   const { id, day } = await addQuiz();
   await page.goto("/");
-  const row = page.getByRole("region", { name: "Quiz" });
+  const row = page.getByRole("region", { name: "Quiz", exact: true });
   await expect(row).toContainText("3 questions");
   await row.getByRole("link", { name: "Take the quiz" }).click();
   await expect(page).toHaveURL(`/quiz/${id}`);
@@ -79,11 +79,11 @@ test("take a quiz with the keyboard: one question at a time, its result, why, th
   expect(await savedAnswers()).toEqual([
     { question_id: `${day}-1`, result: "not-yet" }, { question_id: `${day}-2`, result: "got-it" }, { question_id: `${day}-3`, result: "partly" },
   ]);
-  expect(await databaseQuery("select 1 from lesson_progress")).toEqual([]);
+  expect(await databaseQuery("select 1 from lesson_progress where lesson_id <> 'an-earlier-lesson'")).toEqual([]);
 
   await page.getByRole("link", { name: "Go to Today" }).click();
   await expect(page.getByText("2 questions")).toBeVisible();
-  await expect(page.getByRole("region", { name: "Quiz" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Quiz", exact: true })).toHaveCount(0);
   // It is one of the earlier ones now.
   await page.goto("/quiz");
   await expect(heading(page)).toHaveText("No quiz for now");
@@ -94,6 +94,7 @@ test("take a quiz with the keyboard: one question at a time, its result, why, th
 });
 
 test("no answer and no explanation reaches the browser before its question is answered", async ({ page }) => {
+  await doneBefore();
   await addQuiz();
   const sent = listen(page);
   await page.goto("/");
@@ -111,13 +112,14 @@ test("no answer and no explanation reaches the browser before its question is an
 });
 
 test("leaving halfway: it goes on where it was, with the typed words, and Today says so", async ({ page }) => {
+  await doneBefore();
   await addQuiz();
   await page.goto("/quiz");
   await pick(page, first, ["In a line"]);
   // Left before "Next question".
   await expect(next(page)).toBeVisible();
   await page.goto("/");
-  await expect(page.getByRole("region", { name: "Quiz" })).toContainText("2 of 3 questions left");
+  await expect(page.getByRole("region", { name: "Quiz", exact: true })).toContainText("2 of 3 questions left");
   await page.getByRole("link", { name: "Go on" }).click();
   await expect(page.getByText("Question 2 of 3")).toBeVisible();
   await pick(page, second, ["In a line"]);
@@ -318,10 +320,11 @@ test("opening that did not get through is tried again when the learner comes bac
 });
 
 test("a quiz of another day says so, and one without an answer is not half done", async ({ page }) => {
+  await doneBefore();
   const { id, day } = await addQuiz({ daysAgo: 10 });
   await databaseQuery("update quiz set opened_at = now()");
   await page.goto("/");
-  await expect(page.getByRole("region", { name: "Quiz" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Quiz", exact: true })).toHaveCount(0);
   await page.goto("/quiz/earlier");
   await expect(page.getByRole("listitem")).toContainText("nothing answered");
   await page.goto(`/quiz/${id}`);
@@ -329,7 +332,7 @@ test("a quiz of another day says so, and one without an answer is not half done"
   await expect(next(page)).toBeVisible();
   await page.goto("/");
   const shown = new Date(day).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
-  await expect(page.getByRole("region", { name: "Quiz" })).toContainText(`From ${shown}, 2 of 3 questions left`);
+  await expect(page.getByRole("region", { name: "Quiz", exact: true })).toContainText(`From ${shown}, 2 of 3 questions left`);
 });
 
 test("log out tells the words of two quizzes apart", async ({ page }) => {
@@ -388,9 +391,10 @@ test("a question that was not got waits on Review and on its lesson's cheat shee
 });
 
 test("a day without a quiz is just a day, and old ones do not pile up", async ({ page }) => {
+  await doneBefore();
   const { id } = await addQuiz({ daysAgo: 5 });
   await page.goto("/");
-  await expect(page.getByRole("region", { name: "Quiz" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Quiz", exact: true })).toHaveCount(0);
   await page.goto("/quiz");
   await expect(heading(page)).toHaveText("No quiz for now");
   await expect(page.getByText("Quizzes arrive through the exchange, and none is connected.")).toBeVisible();
@@ -419,21 +423,8 @@ test("a quiz about a lesson that is gone can still be taken", async ({ page }) =
 for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]] as const) {
   test(`every screen of the quiz fits and passes axe on a ${name}, in both themes`, async ({ page }) => {
     test.slow();
-    await page.setViewportSize({ width, height });
-    const check = async (screen: string) => {
-      for (const colorScheme of ["light", "dark"] as const) {
-        await page.emulateMedia({ colorScheme });
-        // The links in the header fade to their new colour.
-        await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(resolve); }));
-        await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
-        expect(await page.evaluate(() => document.documentElement.scrollWidth), screen).toBeLessThanOrEqual(width);
-        expect((await new AxeBuilder({ page }).analyze()).violations, `${screen} in ${colorScheme}`).toEqual([]);
-        const small = await page.locator("main").locator("a, button, label:has(input)").evaluateAll((all) =>
-          all.filter((one) => one.checkVisibility()).map((one) => one.getBoundingClientRect()).filter(({ width, height }) => width < 44 || height < 44).length);
-        expect(small, `${screen} has small targets`).toBe(0);
-        if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/${name}-${colorScheme}-${screen}.png`, fullPage: true });
-      }
-    };
+    const check = await screenChecker(page, name, width, height);
+    await doneBefore();
     await page.goto("/quiz");
     await expect(heading(page)).toHaveText("No quiz for now");
     await check("none");
@@ -476,7 +467,7 @@ for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]
     await check("earlier");
     await databaseQuery("insert into question_answer (learner_id, quiz_id, lesson_id, question_id, node_ids, response, result) select learner_id, id, 'how-queues-work', day || '-1', '{queues}', '[\"In a line\"]', 'got-it' from quiz where title = 'The day before'");
     await page.goto("/");
-    await expect(page.getByRole("region", { name: "Quiz" })).toContainText("From ");
+    await expect(page.getByRole("region", { name: "Quiz", exact: true })).toContainText("From ");
     await check("today-older");
     await page.goto("/review");
     await check("review");

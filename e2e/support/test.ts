@@ -1,3 +1,4 @@
+import { AxeBuilder } from "@axe-core/playwright";
 import { createHmac, randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -57,6 +58,28 @@ export async function answerFixtureQuestions() {
       ('queue-order', '["The one who came first"]', 'got-it'),
       ('queue-examples', '["queue"]', 'not-yet'),
       ('queue-fair', '["An earlier answer"]', 'partly')) as answers (question, response, result)`);
+}
+
+/** A lesson was done before that the vault no longer has, so the next one stays the main thing on Today. */
+export const doneBefore = () => databaseQuery("insert into lesson_progress (learner_id, lesson_id, trail, end_trail, done_at) select id, 'an-earlier-lesson', '{a}', '{a}', now() - interval '20 days' from learner");
+
+/** Sets the size, and gives what checks a screen in both themes: it fits, passes axe and has no small target. With SHOTS it takes a picture, too. */
+export async function screenChecker(page: Page, name: string, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  return async (screen: string) => {
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      // The links in the header fade to their new colour.
+      await page.evaluate(() => new Promise((resolve) => { requestAnimationFrame(resolve); }));
+      await base.expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+      base.expect(await page.evaluate(() => document.documentElement.scrollWidth), screen).toBeLessThanOrEqual(width);
+      base.expect((await new AxeBuilder({ page }).analyze()).violations, `${screen} in ${colorScheme}`).toEqual([]);
+      const small = await page.locator("main").locator("a, button, label:has(input)").evaluateAll((all) =>
+        all.filter((one) => one.checkVisibility()).map((one) => one.getBoundingClientRect()).filter(({ width, height }) => width < 44 || height < 44).length);
+      base.expect(small, `${screen} has small targets`).toBe(0);
+      if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/${name}-${colorScheme}-${screen}.png`, fullPage: true });
+    }
+  };
 }
 
 const MANY = 34;

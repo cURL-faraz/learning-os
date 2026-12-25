@@ -24,14 +24,16 @@ interface Options {
   nextDepth?: "job-ready" | "deep";
   minutes?: number | null;
   kind?: "single" | "short";
+  /** After the questions. */
+  more?: string;
 }
 
 /** A learner with one done lesson of so many questions, each Got it so many days ago, and maybe a new lesson. */
-async function start(questions: number, daysAgo: number, { hasNext = false, nextDepth = "job-ready", minutes = null, kind = "single" }: Options = {}) {
+async function start(questions: number, daysAgo: number, { hasNext = false, nextDepth = "job-ready", minutes = null, kind = "single", more = "" }: Options = {}) {
   await logIn({
     VAULT_FOLDER: await writeVault({
       "Roadmaps/r.yaml": roadmap(hasNext ? ["a", "b"] : ["a"], nextDepth),
-      "Lessons/a/lesson.md": lesson("a", Array.from({ length: questions }, (_, index) => question(index, kind)).join("\n")),
+      "Lessons/a/lesson.md": lesson("a", Array.from({ length: questions }, (_, index) => question(index, kind)).join("\n") + more),
       ...(hasNext && { "Lessons/b/lesson.md": lesson("b", "") }),
     }),
   });
@@ -47,8 +49,8 @@ async function start(questions: number, daysAgo: number, { hasNext = false, next
 }
 
 const textOf = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").replaceAll(" ,", ",");
-async function show(screen: "today" | "review"): Promise<string> {
-  const { default: Page } = await (screen === "today" ? import("./page") : import("./review/page"));
+async function show(screen: "today" | "review" | "stats"): Promise<string> {
+  const { default: Page } = await (screen === "today" ? import("./page") : screen === "stats" ? import("./stats/page") : import("./review/page"));
   return textOf(renderToStaticMarkup(await Page()));
 }
 
@@ -287,4 +289,30 @@ test("a done lesson that is gone from the vault still leaves the way to the quiz
   const { getDb, lessonProgress } = await import("@/db");
   await (await getDb()).update(lessonProgress).set({ lessonId: "gone" });
   expect((await showWayIn()).ways).toEqual(["/quiz"]);
+});
+
+const exercise = "\n```los:exercise\nid: e1\ntitle: T\nprompt: P\nstarter: a = 1\ntests:\n  - name: t\n    code: assert a\nsolution: a = 2\n```\n";
+async function skipExercise() {
+  const { getDb, skippedExercise } = await import("@/db");
+  await (await getDb()).insert(skippedExercise).values({ learnerId: "me", lessonId: "a", exerciseId: "e1" });
+}
+const portionDone = async () => {
+  const { answer } = await start(12, 21);
+  for (let index = 0; index < 10; index++) await answer(`q${index}`, "got-it", new Date());
+};
+
+test.each<[state: string, prepare: () => Promise<unknown>, today: RegExp, stats: RegExp, review: RegExp]>([
+  ["a review and a quiz wait", async () => { await start(3, 5); await addQuiz(3); }, /Time to review 3 questions.*Quiz 3 questions Take the quiz/, /Some questions are ready to be answered again\. Go to Review/, /3 questions to review\./],
+  ["only a quiz waits", async () => { await start(3, 0); await addQuiz(3); }, /A quiz is waiting 3 questions/, /A quiz is waiting\. Take the quiz/, /Nothing to review/],
+  ["a quiz is half done", async () => { await start(3, 0); await addQuiz(3, ["got-it"]); }, /A quiz is waiting 2 of 3 questions left.*Go on/, /You are in the middle of a quiz\. Go on/, /Nothing to review/],
+  ["an interview is half done", async () => { await start(3, 0); await addInterview(); }, /You finished your roadmap.*Your mock interview is running Go on/, /Your mock interview is running\. Go on/, /Nothing to review/],
+  ["today's portion is done", portionDone, /Done for today.*What is left to review can wait\./, /That is enough review for today\. What is left can wait\./, /2 questions to review\./],
+  ["today's portion is done and a quiz waits", async () => { await portionDone(); await addQuiz(3); }, /A quiz is waiting 3 questions/, /A quiz is waiting\. Take the quiz/, /2 questions to review\./],
+  ["only an exercise is left", async () => { await start(3, 0, { more: exercise }); await skipExercise(); }, /You finished your roadmap.*To review 1 exercise Go to Review/, /An exercise is waiting on Review\. Go to Review/, /1 exercise to review\./],
+  ["everything is done", () => start(3, 0), /You finished your roadmap.*The next question comes back/, /You have begun\. With more answers you see here what holds\. Go to Today/, /Nothing to review/],
+])("Today, Stats and Review say the same when %s", async (_, prepare, today, stats, review) => {
+  await prepare();
+  expect(await show("today")).toMatch(today);
+  expect(await show("stats")).toMatch(stats);
+  expect(await show("review")).toMatch(review);
 });
