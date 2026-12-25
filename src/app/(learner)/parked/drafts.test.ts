@@ -166,4 +166,8 @@ test("words of a quiz that turn out to be saved go, also those of another tab, b
   page.dropSavedDrafts(place, "Mine");
   expect(page.readWaiting().map(({ words }) => words).sort()).toEqual(["Another", "Mine"]);
   expect(items.size).toBe(2);
+  // Typed in another tab since this page looked.
+  (await openPage()).keepDraft(null, write(place, "Mine"));
+  page.dropSavedDrafts(place, "Mine");
+  expect(items.size).toBe(2);
 });

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { count } from "@/words";
 import { saveAllNotes } from "./notes/keepers";
 import { askedIn, notesLessonOf, readWaiting, type Draft } from "./parked/drafts";
+import { forgetSavedWords } from "./quiz/saved-words";
 
 const button = "border-edge hover:border-focus bg-paper min-h-11 cursor-pointer rounded-lg border px-4 transition-colors";
 const link = "inline-flex min-h-11 items-center underline underline-offset-4";
@@ -27,8 +28,8 @@ export function LogOut({ action }: { action: () => Promise<never> }) {
   const check = async (form: HTMLFormElement) => {
     if (isChecking.current) return;
     isChecking.current = true;
-    // Words from a moment ago may only need their save.
-    await saveAllNotes();
+    // Words from a moment ago may only need their save, and others may be saved without this browser knowing.
+    await Promise.all([saveAllNotes(), forgetSavedWords()]);
     isChecking.current = false;
     const left = readWaiting();
     if (left.length) setWaiting(left);

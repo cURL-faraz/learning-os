@@ -6,7 +6,7 @@ import type { LearnerDay } from "@/days";
 import { getDb, interview, learner, lessonProgress, questionAnswer } from "@/db";
 import { getAnswerHistory, getAnswersTo, getSchedules } from "@/progress";
 import { stubEnv } from "../../tests/support/env";
-import { compareGiven, getInterview, getInterviewOffer, getLeftInterviews, getOpenInterview, giveAnswer, judgeGiven, makeQuiz, startInterview } from "./index";
+import { compareGiven, getInterview, getInterviewOffer, getLeftInterviews, getOpenInterview, getSavedWords, giveAnswer, judgeGiven, makeQuiz, startInterview } from "./index";
 
 let me = "";
 const day: LearnerDay = { today: "2027-01-20", timeZone: undefined };
@@ -190,6 +190,17 @@ test("one from before the moments were kept counts from when the interview ended
   await (await getDb()).update(interview).set({ givenAt: {} });
   await judgeGiven(me, id, { questionId: "a", selfRating: "got-it" }, after(DAY));
   expect((await getAnswerHistory(me))[0]?.answeredAt).toEqual(after(4));
+});
+
+test("it says what is saved of the learner's words, for each place that is asked for, and nothing else", async () => {
+  const id = await begin();
+  await give(id, "a", ["Mine"]);
+  await give(id, "b", null);
+  const places = [["interview", id, "a"], ["interview", id, "b"], ["interview", id, "c"], ["interview", randomUUID(), "a"], ["quiz", id, "a"]] as const;
+  const asked = places.map(([kind, id, questionId]) => ({ kind, id, questionId }));
+  expect(await getSavedWords(me, asked)).toEqual(["Mine", null, null, null, null]);
+  expect(await getSavedWords("someone", asked)).toEqual([null, null, null, null, null]);
+  expect(await getSavedWords(me, [])).toEqual([]);
 });
 
 test("words that the database cannot hold as they are do not get lost", async () => {

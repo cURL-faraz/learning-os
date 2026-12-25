@@ -16,6 +16,7 @@ export {
   type InterviewQuestion,
   type LeftInterview,
 } from "./interview";
+export { getSavedWords, type AskedPlace } from "./saved-words";
 export { getInterviewOffer, interviewMinutes, startInterview, type InterviewMinutes, type InterviewOffer } from "./start-interview";
 export {
   answerAgain,

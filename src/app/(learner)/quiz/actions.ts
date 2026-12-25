@@ -41,6 +41,14 @@ export async function readQuiz(asked: z.input<typeof quizSchema>): Promise<QuizV
   return quiz && viewQuiz(quiz);
 }
 
+const placesSchema = z.array(z.object({ kind: z.enum(["quiz", "interview"]), id: z.uuid(), ...questionSchema.shape })).max(200);
+
+/** The learner's own words as they are saved, for places in quizzes and interviews. Null where nothing is. */
+export async function readSavedWords(places: z.input<typeof placesSchema>): Promise<(string | null)[]> {
+  const learner = await requireLearner();
+  return quizzes.getSavedWords(learner.id, placesSchema.parse(places));
+}
+
 const answerInQuizSchema = inQuizSchema.extend(answerSchema.shape);
 
 export async function answerQuestion(answered: z.input<typeof answerInQuizSchema>): Promise<QuizView | null> {

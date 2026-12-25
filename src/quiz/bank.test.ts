@@ -5,7 +5,7 @@ import type { Lesson, Question } from "@/content";
 import type { LearnerDay } from "@/days";
 import { getDb, learner, lessonProgress, questionAnswer, quiz } from "@/db";
 import { stubEnv } from "../../tests/support/env";
-import { answerAgain, answerQuiz, getBankOffer, getInterviewOffer, getEarlierQuizzes, getQuiz, getQuizQuestions, getTodaysQuiz, makeQuiz, takeQuiz } from "./index";
+import { answerAgain, answerQuiz, getBankOffer, getInterviewOffer, getEarlierQuizzes, getQuiz, getQuizQuestions, getSavedWords, getTodaysQuiz, makeQuiz, takeQuiz } from "./index";
 
 let me = "";
 const today = "2027-01-20";
@@ -116,6 +116,13 @@ test("what waits in a quiz from the bank is free again tomorrow, unless it was b
   const [first] = (await getQuiz(me, id, now))?.questions ?? [];
   await answerQuiz(me, id, { revision: 1, questionId: first?.question.id ?? "", response: ["Mine"], selfRating: "partly" }, now);
   expect(await getInterviewOffer(me, read, day, now)).toMatchObject({ kind: "too-few", next: "after-waiting" });
+});
+
+test("it says what is saved of the words of a quiz", async () => {
+  await start([lesson("l", ["a", "b", "c"].map((id) => short(id)))]);
+  const id = (await make()) ?? "";
+  await answerQuiz(me, id, { revision: 1, questionId: "a", response: ["Mine"], selfRating: "partly" }, now);
+  expect(await getSavedWords(me, ["a", "b"].map((questionId) => ({ kind: "quiz", id, questionId })))).toEqual(["Mine", null]);
 });
 
 test("at most one a day, where the learner is, also when two tabs ask at once, and it stays as it was made", async () => {
