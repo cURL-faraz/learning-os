@@ -11,11 +11,11 @@ const answers = (...given: string[]): AnswerGiven[] =>
     const [questionId = "", result = "", day = "01"] = text.split(" ");
     return { questionId, nodeIds: ["queues"], result: results[result] ?? "got-it", answeredAt: new Date(`2026-03-${day}T12:00:00Z`) };
   });
-const strengthIn = (given: AnswerGiven[], timeZone?: string) => strengthsOf(given, timeZone).get("queues");
+const strengthIn = (given: AnswerGiven[], timeZone?: string) => strengthsOf(given, { today: "2026-03-31", timeZone }).get("queues");
 const strength = (...given: string[]) => strengthIn(answers(...given));
 
 test("under 3 answers it is too early to say", () => {
-  expect(strength("a N")).toEqual({ level: "too-early", results: ["not-yet"], isLaterDayMissing: false });
+  expect(strength("a N")).toEqual({ level: "too-early", results: ["not-yet"], isLaterDayMissing: false, isAnsweredToday: false });
   expect(strength("a N", "b N")?.level).toBe("too-early");
   expect(strength("a N", "b N", "c N")?.level).toBe("weak");
 });
@@ -51,7 +51,7 @@ test("a day later is a later day where the learner is", () => {
 
 test("only the last 2 answers to a question count", () => {
   expect(strength("a N 01", "a N 02", "a N 03", "a G 04", "a G 05")?.level).toBe("too-early");
-  expect(strength("a N 01", "a N 02", "a G 03", "a G 04", "b G 04")).toEqual({ level: "strong", results: ["got-it", "got-it", "got-it"], isLaterDayMissing: false });
+  expect(strength("a N 01", "a N 02", "a G 03", "a G 04", "b G 04")).toEqual({ level: "strong", results: ["got-it", "got-it", "got-it"], isLaterDayMissing: false, isAnsweredToday: false });
 });
 
 test("only the last 10 of those count", () => {
@@ -64,15 +64,15 @@ test("only the last 10 of those count", () => {
 
 test("an answer counts for each of its topics, and for no other", () => {
   const both = answers("a G", "b G", "c G").map((answer) => ({ ...answer, nodeIds: ["queues", "stacks"] }));
-  expect([...strengthsOf(both, undefined)].map(([id, { results }]) => [id, results.length])).toEqual([["queues", 3], ["stacks", 3]]);
+  expect([...strengthsOf(both, { today: "2026-03-31", timeZone: undefined })].map(([id, { results }]) => [id, results.length])).toEqual([["queues", 3], ["stacks", 3]]);
 });
 
 test("what still holds is the share of Got it among answers a day or more after an earlier one to the same question", () => {
   const held = (...given: string[]) => heldOf(answers(...given), undefined);
   expect(held()).toEqual({ gotIt: 0, total: 0 });
   expect(held("a G 01", "a G 01", "b G 02")).toEqual({ gotIt: 0, total: 0 });
-  // Of a: the ones on day 2, 3 and 9. Of b: the one on day 4. The two on day 3 follow one of an earlier day, both.
-  expect(held("a N 01", "a G 02", "b G 02", "a P 03", "a G 03", "b N 04", "a G 09")).toEqual({ gotIt: 3, total: 5 });
+  // Of a: the ones on day 2 and 9, and the first one on day 3. Of b: the one on day 4.
+  expect(held("a N 01", "a G 02", "b G 02", "a P 03", "a G 03", "b N 04", "a G 09")).toEqual({ gotIt: 2, total: 4 });
 });
 
 test("a day later counts there as well, where the learner is", () => {
@@ -105,4 +105,21 @@ test("the weeks begin with the first that has minutes, and are the last 12 at mo
   expect(weeks.at(0)?.monday).toBe("2026-10-12");
   // Travelling west can make today a day that is before the last one that counted.
   expect(minutesByWeek([{ day: "2026-04-06", kind: "quiz", minutes: 4 }], "2026-04-05").map(({ total }) => total)).toEqual([4]);
+});
+
+test("only the first answer to a question on a day counts, for strength and for what still holds", () => {
+  // A second try after seeing the answer, three times over.
+  expect(strength("a N 01", "a G 01", "b N 01", "b G 01", "c N 01", "c G 01")).toMatchObject({ level: "weak", results: ["not-yet", "not-yet", "not-yet"] });
+  expect(strength("a N 01", "a N 01", "a N 01")?.level).toBe("too-early");
+  // On day 2 the questions came back, and were Not yet at first.
+  const cameBack = ["a G 01", "b G 01", "c G 01", "d G 01", "e G 01", "a N 02", "a G 02"];
+  expect(strength(...cameBack)).toMatchObject({ level: "getting-there", results: [...Array<Result>(5).fill("got-it"), "not-yet"], isLaterDayMissing: true });
+  expect(heldOf(answers(...cameBack), undefined)).toEqual({ gotIt: 0, total: 1 });
+  // Nor does a wrong second try take anything away.
+  expect(heldOf(answers("a G 01", "a G 02", "a N 02"), undefined)).toEqual({ gotIt: 1, total: 1 });
+});
+
+test("it says whether a topic had an answer today, also one that does not count", () => {
+  const on = (today: string) => strengthsOf(answers("a N 01", "a N 02", "a G 02"), { today, timeZone: undefined }).get("queues")?.isAnsweredToday;
+  expect([on("2026-03-02"), on("2026-03-03")]).toEqual([true, false]);
 });

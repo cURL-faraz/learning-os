@@ -1,4 +1,4 @@
-import { addDays, dayIn, daysBetween } from "@/days";
+import { addDays, dayIn, daysBetween, type LearnerDay } from "@/days";
 import type { PastAnswer } from "@/schedule";
 import type { StudyDay, StudyKind } from "@/studytime";
 
@@ -17,6 +17,8 @@ export interface Strength {
   results: Result[];
   /** It would be strong, had one of them been Got it a day or more after an earlier answer to its question. */
   isLaterDayMissing: boolean;
+  /** One of its questions was answered today, whether that counted or not. */
+  isAnsweredToday: boolean;
 }
 
 const FEWEST = 3;
@@ -24,10 +26,11 @@ const MOST = 10;
 const MOST_PER_QUESTION = 2;
 
 /** How well each node holds that has an answer, by its id. The answers are in the order they were given. */
-export function strengthsOf(answers: readonly AnswerGiven[], timeZone: string | undefined): ReadonlyMap<string, Strength> {
-  const cameBack = cameBackAmong(answers, timeZone);
-  const counted = new Map<string, AnswerGiven[]>();
-  for (const answer of answers.toReversed()) {
+export function strengthsOf(answers: readonly AnswerGiven[], { today, timeZone }: LearnerDay): ReadonlyMap<string, Strength> {
+  const dayOf = dayIn(timeZone);
+  const answeredToday = new Set(answers.flatMap(({ nodeIds, answeredAt }) => (dayOf(answeredAt) === today ? nodeIds : [])));
+  const counted = new Map<string, CountedAnswer[]>();
+  for (const answer of firstOfEachDay(answers, timeZone).reverse()) {
     for (const nodeId of new Set(answer.nodeIds)) {
       const later = counted.get(nodeId) ?? [];
       counted.set(nodeId, later);
@@ -38,10 +41,10 @@ export function strengthsOf(answers: readonly AnswerGiven[], timeZone: string | 
   return new Map(
     [...counted].map(([nodeId, latest]) => {
       const results = latest.map(({ result }) => result).reverse();
-      const hasHeld = latest.some((answer) => answer.result === "got-it" && cameBack.has(answer));
+      const hasHeld = latest.some((answer) => answer.result === "got-it" && answer.cameBack);
       const level = levelOf(results);
       const isLaterDayMissing = level === "strong" && !hasHeld;
-      return [nodeId, { level: isLaterDayMissing ? "getting-there" : level, results, isLaterDayMissing }];
+      return [nodeId, { level: isLaterDayMissing ? "getting-there" : level, results, isLaterDayMissing, isAnsweredToday: answeredToday.has(nodeId) }];
     }),
   );
 }
@@ -55,24 +58,31 @@ function levelOf(results: readonly Result[]): Strength["level"] {
   return halves * 100 >= all * 80 ? "strong" : "getting-there";
 }
 
-/** How many of the questions that came back a day or more later were Got it then. */
+/** How many of the questions that came back on a later day were Got it then. */
 export function heldOf(answers: readonly AnswerGiven[], timeZone: string | undefined): { gotIt: number; total: number } {
-  const cameBack = [...cameBackAmong(answers, timeZone)];
+  const cameBack = firstOfEachDay(answers, timeZone).filter((answer) => answer.cameBack);
   return { gotIt: cameBack.filter(({ result }) => result === "got-it").length, total: cameBack.length };
 }
 
-/** The answers given at least one of the learner's days after an earlier answer to the same question. */
-function cameBackAmong(answers: readonly AnswerGiven[], timeZone: string | undefined): ReadonlySet<AnswerGiven> {
+interface CountedAnswer extends AnswerGiven {
+  /** Its question was answered on an earlier day, too. */
+  cameBack: boolean;
+}
+
+/**
+ * The first answer to each question on each of the learner's days. The only ones that count: a second
+ * try, minutes after seeing the answer, says nothing about knowing it.
+ */
+function firstOfEachDay(answers: readonly AnswerGiven[], timeZone: string | undefined): CountedAnswer[] {
   const dayOf = dayIn(timeZone);
-  const firstDays = new Map<string, string>();
-  return new Set(
-    answers.filter(({ questionId, answeredAt }) => {
-      const day = dayOf(answeredAt);
-      const first = firstDays.get(questionId);
-      if (first === undefined) firstDays.set(questionId, day);
-      return first !== undefined && first < day;
-    }),
-  );
+  const lastDays = new Map<string, string>();
+  return answers.flatMap((answer) => {
+    const day = dayOf(answer.answeredAt);
+    const last = lastDays.get(answer.questionId);
+    if (last !== undefined && last >= day) return [];
+    lastDays.set(answer.questionId, day);
+    return [{ ...answer, cameBack: last !== undefined }];
+  });
 }
 
 export interface Week {

@@ -52,9 +52,13 @@ Each day has at most one short quiz, checked before it is shown. Questions come 
 
 **Mock interview.** Up to 5 or 10 questions from the bank, short ones first, as interviews ask for words. It needs 3 at least. Its answers count like any others.
 
-**Strength of a topic**, from the last 10 answers to its questions, at most the last 2 per question: Too early to say under 3 answers; Weak under 50%, Strong from 80% with one Got it at least a day after an earlier answer. Partly counts half. Always with the numbers behind it.
+**What counts for strength and for what I still know** is the first answer to a question on each of the learner's days. A second try minutes after seeing the answer says nothing about knowing it.
 
-**What I still know:** of the answers given at least a day after an earlier answer to the same question, the share that was Got it.
+**Strength of a topic**, from the last 10 of these answers to its questions, at most the last 2 per question: Too early to say under 3 answers; Weak under 50%, Strong from 80% with one Got it on a later day than an earlier answer to the same question. Partly counts half. Always with the numbers behind it.
+
+**What I still know:** of these answers given on a later day than an earlier answer to the same question, the share that was Got it.
+
+**The one thing that helps most** is the weakest topic with something to do today. A topic that was answered today and has no question waiting is done for the day. When today's portion is done, Stats says that it is enough for today, as Today does.
 
 **Study time** is counted in the open page of a lesson, quiz, review or interview while it is visible and the learner did something in the last two minutes. It is kept per local day and kind. The screen says since when it counts. No streaks, no targets, no comparison, no red for a day without study.
 
