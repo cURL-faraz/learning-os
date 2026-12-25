@@ -275,6 +275,11 @@ for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]
     await page.goto("/interview");
     await check("too-few");
     await databaseQuery(done);
+    await addQuiz();
+    await page.goto("/");
+    await expect(heading(page)).toHaveText("A quiz is waiting");
+    await check("quiz-card");
+    await databaseQuery("delete from quiz");
     await page.goto("/quiz");
     await expect(button(page, "Make a quiz")).toBeVisible();
     await check("bank-offer");
@@ -319,5 +324,10 @@ for (const [name, width, height] of [["phone", 375, 812], ["desktop", 1280, 800]
     await button(page, "See how it went").click();
     await expect(page.getByRole("heading", { name: /of 2 got it/ })).toBeVisible();
     await check("end");
+    await databaseQuery("update interview set given = '{}', finished_at = now()");
+    await databaseQuery("delete from question_answer");
+    await page.reload();
+    await expect(heading(page)).toHaveText("No answers this time");
+    await check("no-answers");
   });
 }
