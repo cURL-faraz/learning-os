@@ -18,6 +18,14 @@ test("however much waits, the first portion is small", () => {
   for (const minutes of [null, 10, 90]) expect(planReview(many, minutes)).toEqual({ questions: 10, minutes: 10, isPart: true });
 });
 
+test("what was reviewed today already counts for the portion, in number and in time", () => {
+  const many = Array.from({ length: 30 }, () => quick);
+  expect(planReview(many, 25, [quick, short, quick])).toEqual({ questions: 7, minutes: 7, isPart: true });
+  expect(planReview(many, 10, Array.from({ length: 4 }, () => short))).toEqual({ questions: 2, minutes: 2, isPart: true });
+  expect(planReview(many, 90, many.slice(0, 10))).toEqual({ questions: 0, minutes: 0, isPart: true });
+  expect(planReview(many, null, many)).toEqual({ questions: 0, minutes: 0, isPart: true });
+});
+
 test("after the first portion the others have ten each", () => {
   expect([0, 4, 5, 14, 15, 24, 25].map((place) => portionOf(place, 5))).toEqual([0, 0, 1, 1, 2, 2, 3]);
 });

@@ -4,7 +4,7 @@ import { planReview, portionOf } from "@/planner";
 import { getChoices, type ReviewItem } from "@/progress";
 import { getAllQuestions, getAnswerProvider } from "@/questions";
 import { PrimaryLink } from "@/ui";
-import { getToReview, readLessonsIfPossible } from "../learning-state";
+import { getToReview, planToday, readLessonsIfPossible } from "../learning-state";
 import { viewQuestion } from "../lessons/[id]/lesson-view";
 import { ParkedList } from "../parked/parked-list";
 import { StudyTimer } from "../study-time/study-timer";
@@ -29,8 +29,9 @@ export default async function ReviewPage() {
   }
   const today = await getToday();
   const { items, nextDue } = review;
-  // As many as Today proposes, so that both say the same.
-  const { questions: first } = planReview(items.flatMap((item) => (item.kind === "question" ? item.question.kind : [])), (await getChoices(id, today)).minutes);
+  const { minutes } = await getChoices(id, today);
+  // As many as Today proposes, so that both say the same. Who comes for more once that is done gets a new portion.
+  const first = planToday(review, minutes).questions || planReview(items.flatMap((item) => (item.kind === "question" ? item.question.kind : [])), minutes).questions;
   const titles = new Map<string, string>();
   const questions = await getAllQuestions(id, async (ids) => {
     const lessons = await readLessonsIfPossible(ids);

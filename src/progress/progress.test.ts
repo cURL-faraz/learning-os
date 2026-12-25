@@ -208,7 +208,7 @@ const why = (id: string): Part => ({ kind: "question", question: { id, kind: "sh
 test("a question that was Got it comes back on its day, and says it is there because it is due", async () => {
   const quiz = lesson(["a"], [why("q")]);
   await answered("q", "2026-03-01T12:00:00Z");
-  expect(await getReview(me, [quiz], utc("2026-03-02"))).toEqual({ items: [], nextDue: "2026-03-03" });
+  expect(await getReview(me, [quiz], utc("2026-03-02"))).toEqual({ items: [], nextDue: "2026-03-03", reviewedToday: [] });
   expect(await getReview(me, [quiz], utc("2026-03-03"))).toMatchObject({ items: [{ kind: "question", question: { id: "q" }, why: "due" }], nextDue: null });
   // Where it is a day later already.
   expect((await getReview(me, [quiz], { today: "2026-03-03", timeZone: "Pacific/Kiritimati" })).items).toEqual([]);
@@ -239,7 +239,7 @@ test("a due question whose lesson is gone or was edited breaks nothing", async (
   // They were right, so they come back when due, as they are now.
   expect(items).toMatchObject([{ question: { id: "one" }, why: "due" }, { question: { id: "many" }, why: "due" }]);
   expect(nextDue).toBeNull();
-  expect(await getReview(me, [], utc("2026-04-01"))).toEqual({ items: [], nextDue: null });
+  expect(await getReview(me, [], utc("2026-04-01"))).toEqual({ items: [], nextDue: null, reviewedToday: [] });
   // The schedule itself knows every question that was ever answered, in a lesson or not.
   expect([...(await getSchedules(me, utc("2026-04-01"))).keys()].sort()).toEqual(["gone", "many", "one"]);
   expect([...(await getSchedules(me, utc("2026-04-01"), ["one", "never"])).keys()]).toEqual(["one"]);

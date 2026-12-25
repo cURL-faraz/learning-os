@@ -54,13 +54,15 @@ export function ReviewList(props: {
     return saved.feedback;
   };
 
+  const asked = lessons.flatMap((lesson) => lesson.questions);
   const [portions, setPortions] = useState(1);
   const newest = useRef<HTMLHeadingElement>(null);
   const goOn = () => {
-    flushSync(() => { setPortions(portions + 1); });
+    // A portion can be empty when its questions were answered elsewhere.
+    const next = Math.min(...asked.map(({ portion }) => portion).filter((portion) => portion >= portions));
+    flushSync(() => { setPortions(next + 1); });
     newest.current?.focus();
   };
-  const asked = lessons.flatMap((lesson) => lesson.questions);
   const hasMore = asked.some(({ portion }) => portion >= portions);
   const questionsLeft = asked.filter(({ id, portion }) => portion < portions && results[id] !== "got-it").length;
   const left = amounts(lessons.flatMap(({ exercises }) => exercises).length, questionsLeft);

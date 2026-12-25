@@ -13,11 +13,15 @@ export interface ReviewPlan {
 const PORTION = 10;
 const minutesOf = (kind: Question["kind"]) => (kind === "short" ? 2 : 1);
 
-/** How many of these questions to propose, from the first on: a small portion, and no more than fits the time. */
-export function planReview(kinds: readonly Question["kind"][], time: number | null): ReviewPlan {
+/**
+ * How many of these questions to propose, from the first on: a small portion, and no more than fits the
+ * time. What was reviewed today is a part of it, so that a day has one portion.
+ */
+export function planReview(kinds: readonly Question["kind"][], time: number | null, reviewed: readonly Question["kind"][] = []): ReviewPlan {
+  const spent = reviewed.reduce((sum, kind) => sum + minutesOf(kind), 0);
   let [questions, minutes] = [0, 0];
-  for (const kind of kinds.slice(0, PORTION)) {
-    if (time !== null && minutes + minutesOf(kind) > time) break;
+  for (const kind of kinds.slice(0, Math.max(0, PORTION - reviewed.length))) {
+    if (time !== null && spent + minutes + minutesOf(kind) > time) break;
     questions++;
     minutes += minutesOf(kind);
   }

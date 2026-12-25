@@ -41,10 +41,9 @@ test("fail, skip, answer wrong, done with a summary, review, answer right, nothi
   await expect(page.locator("dl dd")).toHaveText(["1 skipped", "1 Got it, 2 Not yet", "1 exercise and 2 questions"]);
 
   await page.getByRole("link", { name: "Go to Today" }).click();
-  // With every lesson done, the questions are the main thing, and the exercise waits below.
-  await expect(heading(page)).toHaveText("Time to review");
-  await expect(page.getByText("2 questions, about 3 minutes")).toBeVisible();
-  await expect(page.getByText("1 exercise", { exact: true })).toBeVisible();
+  // They were answered today, so they wait quietly.
+  await expect(heading(page)).toHaveText("Done for today");
+  await expect(page.getByText("1 exercise and 2 questions", { exact: true })).toBeVisible();
   await page.reload();
   await page.getByRole("link", { name: "Go to Review" }).click();
   await expect(heading(page)).toHaveText("Review");
@@ -64,7 +63,7 @@ test("fail, skip, answer wrong, done with a summary, review, answer right, nothi
   await expect(page.getByText("1 exercise and 1 question to review.")).toBeVisible();
   // At once: Today waits for no reload to count again.
   await page.getByRole("link", { name: "Today", exact: true }).click();
-  await expect(page.getByText("1 question, about 2 minutes")).toBeVisible();
+  await expect(page.getByText("1 exercise and 1 question", { exact: true })).toBeVisible();
   await page.goBack();
   await expect(question(page, "Three people join a queue.")).toHaveCount(0);
   await answerShort(page, "The best words", "Got it");

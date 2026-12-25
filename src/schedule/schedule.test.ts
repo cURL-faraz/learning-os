@@ -80,6 +80,18 @@ test("what was answered long ago is less likely known, but a strong one holds lo
   expect(on("2026-03-01", answer("2026-03-01")).recall).toBe(1);
 });
 
+test("a question counts as reviewed today when it was answered today and on an earlier day", () => {
+  const reviewed = (...answers: PastAnswer[]) => on("2026-03-05", ...answers).isReviewedToday;
+  expect(reviewed(answer("2026-03-01"), answer("2026-03-05", again))).toBe(true);
+  expect(reviewed(answer("2026-03-05T08:00:00Z"), answer("2026-03-05T09:00:00Z"))).toBe(false);
+  expect(reviewed(answer("2026-03-01"), answer("2026-03-04"))).toBe(false);
+});
+
+test("answers out of order are no reason to fail, and never bring a question back sooner", () => {
+  const inOrder = dueDay(answer("2026-03-10"), answer("2026-03-10"));
+  expect(dueDay(answer("2026-03-10"), answer("2026-03-01"))).toBe(inOrder);
+});
+
 test("each question has its own schedule, however the answers are mixed", () => {
   const [one, two] = [[answer("2026-03-01"), answer("2026-03-05")], [answer("2026-03-02", again), answer("2026-03-06", hard)]].map((answers, index) =>
     answers.map((given) => ({ ...given, questionId: String(index) })),

@@ -130,6 +130,25 @@ test("in a done lesson, a question that is due again is to review as well", asyn
   expect(await standing("queue-order", ["The one who came first"])).toEqual({ state: "answered", result: "got-it", isToReview: false });
 });
 
+test("an answer that was saved is never called lost, also when what comes after it fails", async () => {
+  await logIn({});
+  const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { saveAnswer } = await import("./actions");
+  const { getDb, questionAnswer } = await import("@/db");
+  const db = await getDb();
+  const select = db.select.bind(db) as (fields?: object) => unknown;
+  // Only the query for the schedule reads exactly these.
+  vi.spyOn(db, "select").mockImplementation(((fields?: object) => {
+    if (Object.keys(fields ?? {}).join() === "questionId,result,answeredAt") throw new Error("The connection is gone.");
+    return select(fields);
+  }) as typeof db.select);
+  const saved = await saveAnswer({ lessonId, questionId: "queue-order", response: ["The one who came last"] });
+  expect(saved).toMatchObject({ feedback: { result: "not-yet" }, standing: { questions: { "queue-order": { isToReview: true } } } });
+  expect(said).toHaveBeenCalledTimes(1);
+  vi.restoreAllMocks();
+  expect(await db.select().from(questionAnswer)).toHaveLength(1);
+});
+
 test("Review gives neither an earlier answer nor its feedback", async () => {
   await logIn({});
   const { saveAnswer, saveSolutionOpened } = await import("./actions");

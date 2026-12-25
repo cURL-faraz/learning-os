@@ -55,6 +55,48 @@ test("after weeks away a small portion comes first, and the keyboard goes on to 
   });
 });
 
+/** Answers the first of these cards that is still open. */
+async function answerNext(page: Page, option: string) {
+  const open = cards(page).filter({ has: page.getByRole("button", { name: "Check" }) }).first();
+  await open.getByRole("radio", { name: option }).check();
+  const before = await page.getByText(/^This one (is off|stays on) your list/).count();
+  await open.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText(/^This one (is off|stays on) your list/)).toHaveCount(before + 1);
+}
+
+test("a day has one portion: stopping early leaves the rest of it, and after it Today is calm", async ({ page }) => {
+  await withVaultFiles(page, manyQuestions, async () => {
+    await answeredWeeksAgo();
+    await page.goto("/");
+    await page.getByRole("link", { name: "Start" }).click();
+    for (let index = 0; index < 3; index++) await answerNext(page, "this one");
+    await page.getByRole("link", { name: "Go to Today" }).click();
+    await expect(page.getByText("7 questions, about 7 minutes")).toBeVisible();
+    await page.getByRole("link", { name: "Start" }).click();
+    await expect(page.getByText("7 questions for now.")).toBeVisible();
+    for (let index = 0; index < 7; index++) await answerNext(page, index ? "this one" : "that one");
+    await page.getByRole("link", { name: "Go to Today" }).click();
+    await expect(heading(page)).toHaveText("Done for today");
+    await expect(page.getByText("What is left to review can wait.")).toBeVisible();
+    await expect(page.getByText("More than 10 questions")).toBeVisible();
+    // Who wants more finds it.
+    await page.getByRole("link", { name: "Go to Review" }).click();
+    await expect(page.getByText("10 questions for now.")).toBeVisible();
+  });
+});
+
+test("one question answered Not yet does not come back as the main thing on the same day", async ({ page }) => {
+  await databaseQuery(done);
+  await databaseQuery(gotIt("9 days"));
+  await page.goto("/review");
+  await page.getByRole("radio", { name: "The one who came last" }).check();
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("This one stays on your list for another time.")).toBeVisible();
+  await page.getByRole("link", { name: "Today", exact: true }).click();
+  await expect(heading(page)).toHaveText("Done for today");
+  await expect(page.getByText("1 question", { exact: true })).toBeVisible();
+});
+
 test.describe("far from UTC", () => {
   test.use({ timezoneId: "Pacific/Kiritimati" });
 

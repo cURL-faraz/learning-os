@@ -14,6 +14,8 @@ export interface Schedule {
   lastDay: string;
   /** The day the question comes back, at least one after the latest answer. */
   dueDay: string;
+  /** Answered today, and on an earlier day before that. */
+  isReviewedToday: boolean;
   /** That day has come. */
   isDue: boolean;
   /** How likely the learner still knows it today, from 0 to 1. */
@@ -28,18 +30,20 @@ const grades: Record<PastAnswer["result"], Grade> = { "got-it": Rating.Good, par
 /** The schedule of every question in these answers, by question id. The answers are in the order they were given. */
 export function schedulesOf(answers: Iterable<PastAnswer>, { today, timeZone }: LearnerDay): ReadonlyMap<string, Schedule> {
   const dayOf = dayIn(timeZone);
-  const memories = new Map<string, { state: FSRSState; lastDay: string; dueDay: string }>();
+  const memories = new Map<string, { state: FSRSState; firstDay: string; lastDay: string; dueDay: string }>();
   for (const { questionId, result, answeredAt } of answers) {
-    const lastDay = dayOf(answeredAt);
+    const day = dayOf(answeredAt);
     const before = memories.get(questionId);
+    // The clock of a server can be set back. A wait is never negative, as FSRS refuses that.
+    const lastDay = before && before.lastDay > day ? before.lastDay : day;
     const waited = before ? daysBetween(before.lastDay, lastDay) : 0;
     const state = scheduler.next_state(before?.state ?? null, waited, grades[result]);
-    memories.set(questionId, { state, lastDay, dueDay: addDays(lastDay, scheduler.next_interval(state.stability, waited)) });
+    memories.set(questionId, { state, firstDay: before?.firstDay ?? day, lastDay, dueDay: addDays(lastDay, scheduler.next_interval(state.stability, waited)) });
   }
   return new Map(
-    [...memories].map(([id, { state, lastDay, dueDay }]) => {
+    [...memories].map(([id, { state, firstDay, lastDay, dueDay }]) => {
       const recall = scheduler.forgetting_curve(Math.max(0, daysBetween(lastDay, today)), state.stability);
-      return [id, { lastDay, dueDay, isDue: dueDay <= today, recall }];
+      return [id, { lastDay, isReviewedToday: lastDay === today && firstDay < today, dueDay, isDue: dueDay <= today, recall }];
     }),
   );
 }

@@ -80,7 +80,7 @@ learnerTest("Review and Today with something to review fit 375px and pass axe in
   await databaseQuery("insert into skipped_exercise (learner_id, lesson_id, exercise_id) select id, 'how-queues-work', 'take-next' from learner");
   await answerFixtureQuestions();
   await page.goto("/");
-  await expect(page.getByText("2 questions, about 3 minutes")).toBeVisible();
+  await expect(page.getByText("1 exercise and 2 questions")).toBeVisible();
   await expectScreensToFit(page, ["/", "/review", "/notes", "/notes#q=queue", "/notes/how-queues-work"]);
 });
 
