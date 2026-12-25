@@ -21,6 +21,17 @@ async function begin(page: Page, minutes: 10 | 20 = 10) {
   await expect(page.getByText("Question 1 of 3")).toBeVisible();
 }
 
+/** The next answer gets through, and its reply gets lost. The page also asks for news by itself, and that is left alone. */
+async function loseReply(page: Page) {
+  let isLost = false;
+  await page.route("**/interview/**", async (route) => {
+    if (isLost || !route.request().postData()?.includes('"isEnd"')) return route.fallback();
+    isLost = true;
+    await route.fetch();
+    return route.abort();
+  });
+}
+
 test("an interview with the keyboard: no results in between, then each answer is compared", async ({ page }) => {
   const sent: string[] = [];
   await databaseQuery(done);
@@ -101,6 +112,8 @@ test("a screen reader hears the time at the start, at half, at the last minute a
     heard.push(region?.textContent ?? "");
     if (region) new MutationObserver(() => { heard.push(region.textContent); }).observe(region, { childList: true, characterData: true, subtree: true });
   });
+  // The page has asked for the time of the server once. An answer to that after the clock moved would set it back.
+  await page.waitForLoadState("networkidle");
   for (let minute = 0; minute < 11; minute++) await page.clock.runFor(60_000);
   const heard = await page.evaluate(() => (window as unknown as { heard: string[] }).heard.filter(Boolean));
   expect(heard).toEqual(["10 minutes left.", "5 minutes left.", "About a minute left.", "Time is up. You can finish this answer."]);
@@ -134,13 +147,7 @@ test("a lost reply and a second try store an answer once, and two tabs lose no w
   await other.goto("/interview");
   await expect(other.getByText("Question 1 of 3")).toBeVisible();
   await words(page).fill("From the first");
-  let isLost = false;
-  await page.route("**/interview/**", async (route) => {
-    if (route.request().method() !== "POST" || isLost) return route.fallback();
-    isLost = true;
-    await route.fetch();
-    return route.abort();
-  });
+  await loseReply(page);
   await button(page, "Next question").click();
   await expect(page.getByText("That could not be saved.")).toBeVisible();
   await button(page, "Try again").click();
@@ -200,13 +207,7 @@ for (const isFirstLeftOut of [false, true]) {
 test("a lost reply says nothing about the next question, and the focus moves there", async ({ page }) => {
   await begin(page);
   await words(page).fill("Saved, but nobody heard");
-  let isLost = false;
-  await page.route("**/interview/**", async (route) => {
-    if (route.request().method() !== "POST" || isLost) return route.fallback();
-    isLost = true;
-    await route.fetch();
-    return route.abort();
-  });
+  await loseReply(page);
   await button(page, "Next question").click();
   await expect(page.getByText("That could not be saved.")).toBeVisible();
   await comeBack(page);
@@ -216,17 +217,6 @@ test("a lost reply says nothing about the next question, and the focus moves the
   await expect(page.getByRole("region", { name: "Words you did not save" })).toHaveCount(0);
   expect(await given()).toEqual({ "queue-fair": ["Saved, but nobody heard"] });
 });
-
-/** The next save gets through, and its reply gets lost. */
-async function loseReply(page: Page) {
-  let isLost = false;
-  await page.route("**/interview/**", async (route) => {
-    if (route.request().method() !== "POST" || isLost) return route.fallback();
-    isLost = true;
-    await route.fetch();
-    return route.abort();
-  });
-}
 
 for (const [next, check] of [
   ["the page of the interviews does not call its words unsaved", async (page: Page) => {
