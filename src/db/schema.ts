@@ -285,3 +285,23 @@ export const ownNotes = pgTable(
   },
   (table) => [primaryKey({ columns: [table.learnerId, table.lessonId] })],
 );
+
+/** The minutes the learner studied on each of their days. The studytime module owns both tables. */
+export const studyTime = pgTable(
+  "study_time",
+  {
+    learnerId: learnerId(),
+    day: date("day", { mode: "string" }).notNull(),
+    kind: text("kind", { enum: ["lesson", "quiz", "review", "interview"] }).notNull(),
+    minutes: integer("minutes").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.learnerId, table.day, table.kind] })],
+);
+
+/** Up to when study time is counted, so that no stretch of time counts twice. One row, for all tabs and devices. */
+export const studyClock = pgTable("study_clock", {
+  learnerId: learnerId().primaryKey(),
+  countedUntil: moment("counted_until").notNull(),
+  /** The last message that counted. */
+  messageId: uuid("message_id").notNull(),
+});
