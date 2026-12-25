@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import { findLearnerId } from "@/auth";
 import { ContentError, ContentSourceError, getLatestVault, type ForeignPush, type Lesson } from "@/content";
+import { dayIn } from "@/days";
 import { getEnv } from "@/env";
 import { getNoteFiles } from "@/notes";
 import { getProgress, getReview } from "@/progress";
@@ -168,7 +169,8 @@ async function runOnce(learnerId: string, holder: string): Promise<void> {
       const questions = await getAllQuestions(learnerId, readLessons);
       const lessons = await readLessons([...progress.keys(), ...questions.map(({ lessonId }) => lessonId)]);
       const doneLessons = new Set([...progress].flatMap(([id, { status }]) => (status === "done" ? id : [])));
-      const review = await getReview(learnerId, [...lessons.values()]);
+      // Which day it is does not matter here: what is only due is not weak.
+      const { items: review } = await getReview(learnerId, [...lessons.values()], { today: dayIn(undefined)(new Date()), timeZone: undefined });
       const said = (await getState(learnerId, "due", exchange))?.files?.get("due.json");
       const vault = await openVault();
       const hasBrokenRoadmap = vault?.hasBrokenRoadmap ?? false;

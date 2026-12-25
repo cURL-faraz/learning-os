@@ -203,6 +203,13 @@ describe("writing", () => {
     expect(due()).toMatchObject({ weak: ["queues"], parked: [], taught: [] });
   });
 
+  test("a question that was right and is due again makes nothing weak", async () => {
+    await start();
+    await (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId, questionId: "queue-order", nodeIds: ["queues"], response: ["The one who came first"], result: "got-it", answeredAt: new Date("2026-01-01") });
+    await run();
+    expect(due()).toMatchObject({ weak: [] });
+  });
+
   test("a push by someone else in between loses nothing on either side", async () => {
     await start();
     let pushes = 0;

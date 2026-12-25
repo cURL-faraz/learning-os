@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
-import { beforeAll, beforeEach, expect, test } from "vitest";
+import { beforeAll, beforeEach, expect, test, vi } from "vitest";
 import type { Results } from "@/attempts";
 import type { Lesson, Part } from "@/content";
+import type { LearnerDay } from "@/days";
 import { exerciseAttempt, getDb, learner, lessonProgress, openedSolution, questionAnswer, skippedExercise } from "@/db";
 import { saveMarks } from "@/marks";
 import { planSession } from "@/planner";
@@ -15,6 +16,7 @@ import {
   getLessonProgress,
   getProgress,
   getReview,
+  getSchedules,
   recordAnswer,
   recordAttempt,
   recordSkip,
@@ -70,7 +72,9 @@ const answer = async (now: Lesson, questionId: string, response: string[], selfR
   (await recordAnswer(me, now, { questionId, response, ...(selfRating && { selfRating }) })).questions.get(questionId)?.answer?.result;
 /** What is left to review, by id. */
 const toReview = async (...lessons: Lesson[]) =>
-  (await getReview(me, lessons)).map((item) => (item.kind === "question" ? item.question.id : item.exercise.id));
+  (await getReview(me, lessons, thisDay())).items.map((item) => (item.kind === "question" ? item.question.id : item.exercise.id));
+const utc = (today: string): LearnerDay => ({ today, timeZone: undefined });
+const thisDay = () => utc(new Date().toISOString().slice(0, 10));
 /** The learner is at this step of the lesson as it is now. */
 const recordStep = (learnerId: string, now: Lesson, index: number, isSeen = true) =>
   recordStepAt(learnerId, now, { index, title: now.steps[index]?.title ?? "", isSeen });
@@ -180,7 +184,7 @@ test("to review are the questions without Got it, and the exercises skipped or o
   await recordAttempt(me, hard, "passed", { passed: true, durationMs: 1 });
   await recordSolutionOpened(me, hard, "passed");
   expect(await toReview(quiz, hard)).toEqual(["one", "why", "opened", "skipped"]);
-  expect(await getReview(me, [hard])).toMatchObject([
+  expect((await getReview(me, [hard], thisDay())).items).toMatchObject([
     { kind: "exercise", step: 1, wasSkipped: false },
     { kind: "exercise", step: 2, wasSkipped: true },
   ]);
@@ -192,6 +196,65 @@ test("to review are the questions without Got it, and the exercises skipped or o
   // Only the latest answer counts.
   await answer(quiz, "one", ["A"]);
   expect(await toReview(quiz, hard)).toEqual(["one"]);
+});
+
+/** An answer from some day in the past, straight in the database. */
+const answered = async (questionId: string, at: string, result: "got-it" | "partly" | "not-yet" = "got-it", response: unknown = ["mine"]) => {
+  await (await getDb()).insert(questionAnswer).values({ learnerId: me, lessonId: "l", questionId, nodeIds: [], response, result, answeredAt: new Date(at) });
+};
+const why = (id: string): Part => ({ kind: "question", question: { id, kind: "short", prompt: "p", answer: "model", explanation: "e", nodes: [] } });
+
+test("a question that was Got it comes back on its day, and says it is there because it is due", async () => {
+  const quiz = lesson(["a"], [why("q")]);
+  await answered("q", "2026-03-01T12:00:00Z");
+  expect(await getReview(me, [quiz], utc("2026-03-02"))).toEqual({ items: [], nextDue: "2026-03-03" });
+  expect(await getReview(me, [quiz], utc("2026-03-03"))).toMatchObject({ items: [{ kind: "question", question: { id: "q" }, why: "due" }], nextDue: null });
+  // Where it is a day later already.
+  expect((await getReview(me, [quiz], { today: "2026-03-03", timeZone: "Pacific/Kiritimati" })).items).toEqual([]);
+  // Got it today is not due today; not Got it stays, whatever its day.
+  await answer(quiz, "q", ["mine"], "got-it");
+  expect(await toReview(quiz)).toEqual([]);
+  await answer(quiz, "q", ["mine"], "partly");
+  expect((await getReview(me, [quiz], thisDay())).items).toMatchObject([{ why: "not-got-it" }]);
+});
+
+test("first what was not Got it, then what is most likely forgotten, then exercises", async () => {
+  const quiz = lesson(["a", "b"], [why("fresher"), why("missed"), why("older"), why("later"), exercise("task")]);
+  await answered("fresher", "2026-03-20T12:00:00Z");
+  await answered("missed", "2026-03-24T12:00:00Z", "not-yet");
+  await answered("older", "2026-03-01T12:00:00Z");
+  for (const day of ["2026-03-01", "2026-03-03", "2026-03-20"]) await answered("later", `${day}T12:00:00Z`);
+  await recordSkip(me, quiz, "task");
+  const { items, nextDue } = await getReview(me, [quiz], utc("2026-03-25"));
+  expect(items.map((item) => (item.kind === "question" ? item.question.id : item.exercise.id))).toEqual(["missed", "older", "fresher", "task"]);
+  expect(nextDue).toMatch(/^2026-0[4-9]/);
+});
+
+test("a due question whose lesson is gone or was edited breaks nothing", async () => {
+  await answered("gone", "2026-03-01T12:00:00Z");
+  await answered("one", "2026-03-01T12:00:00Z", "got-it", ["an option that is gone"]);
+  await answered("many", "2026-03-01T12:00:00Z", "got-it", { not: "an answer" });
+  const { items, nextDue } = await getReview(me, [lesson(["a"], [single, multiple])], utc("2026-04-01"));
+  // They were right, so they come back when due, as they are now.
+  expect(items).toMatchObject([{ question: { id: "one" }, why: "due" }, { question: { id: "many" }, why: "due" }]);
+  expect(nextDue).toBeNull();
+  expect(await getReview(me, [], utc("2026-04-01"))).toEqual({ items: [], nextDue: null });
+  // The schedule itself knows every question that was ever answered, in a lesson or not.
+  expect([...(await getSchedules(me, utc("2026-04-01"))).keys()].sort()).toEqual(["gone", "many", "one"]);
+  expect([...(await getSchedules(me, utc("2026-04-01"), ["one", "never"])).keys()]).toEqual(["one"]);
+});
+
+test("some thousand answers are read with one query", async () => {
+  const db = await getDb();
+  await db.insert(questionAnswer).values(
+    Array.from({ length: 3000 }, (_, index) => ({ learnerId: me, lessonId: "l", questionId: `q${index % 300}`, nodeIds: [], response: ["mine"], result: "got-it" as const, answeredAt: new Date(Date.UTC(2026, 0, 1, index)) })),
+  );
+  const select = vi.spyOn(db, "select");
+  const start = performance.now();
+  expect((await getSchedules(me, utc("2028-06-01"))).size).toBe(300);
+  // It takes about 30, most of it in the database. The rest is room for a busy machine.
+  expect(performance.now() - start).toBeLessThan(1000);
+  expect(select).toHaveBeenCalledTimes(1);
 });
 
 test("of two answers at once, the one saved last is the latest", async () => {

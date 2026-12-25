@@ -44,9 +44,9 @@ export function visibleText(text: string): string {
 
 const unique = (items: readonly string[]) => [...new Set(items)].sort();
 
-/** The one rule for "weak": the nodes of everything on the Review screen. An exercise counts for its lesson's nodes. */
+/** The one rule for "weak": the nodes of everything to review, but for questions that are only due. An exercise counts for its lesson's nodes. */
 const weakNodes = (review: readonly ReviewItem[], nodesOf: (lesson: string) => string[]) =>
-  unique(review.flatMap((item) => (item.kind === "question" ? item.question.nodes : nodesOf(item.lesson.id))));
+  unique(review.flatMap((item) => (item.kind === "exercise" ? nodesOf(item.lesson.id) : item.why === "due" ? [] : item.question.nodes)));
 
 export function makeDue({ roadmaps, lessons, doneLessons, review, questions, broken, hasBrokenRoadmap, previous }: DueInput): Due {
   const nodes = roadmaps.flatMap(({ layers }) => layers.flatMap((layer) => layer.nodes));

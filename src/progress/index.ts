@@ -19,7 +19,7 @@ export {
   type QuestionProgress,
 } from "./lessons";
 export { getAttempts, getPassingCode } from "./attempts";
-export { getReview, type ReviewItem } from "./review";
+export { getReview, getSchedules, type Review, type ReviewItem } from "./review";
 export { LessonChangedError, type Answer } from "./answers";
 export type { Place, ShownStep } from "./place";
 export { chooseDepth, chooseTime, getChoices, timeChoices, type Choices, type Depth, type TimeChoice } from "./choices";
