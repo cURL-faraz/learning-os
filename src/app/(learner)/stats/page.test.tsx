@@ -18,7 +18,8 @@ const roadmap = JSON.stringify({
   id: "r", title: "Sample path",
   layers: [{ id: "l1", title: "First layer", nodes: [node("a", "a"), node("b", "b")] }, { id: "l2", title: "Second layer", nodes: [node("c")] }],
 });
-const lesson = (id: string) => `---\nid: ${id}\ntitle: Lesson ${id}\nsummary: S\ntimeBox: 10\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n## One\n\n\`\`\`los:question\nid: ${id}1\nkind: single\nprompt: P\noptions: [this, that]\nanswer: this\nexplanation: E\nnodes: [${id}]\n\`\`\`\n`;
+const block = (id: string, topic = id.charAt(0)) => `\`\`\`los:question\nid: ${id}\nkind: single\nprompt: Prompt ${id}.\noptions: [this, that]\nanswer: this\nexplanation: E\nnodes: [${topic}]\n\`\`\`\n`;
+const lesson = (id: string, body = block(`${id}1`)) => `---\nid: ${id}\ntitle: Lesson ${id}\nsummary: S\ntimeBox: 10\ndifficulty: 1\noutcome: O\nsources: []\n---\n\n## One\n\n${body}`;
 const vault = { "Roadmaps/r.yaml": roadmap, "Lessons/a/lesson.md": lesson("a"), "Lessons/b/lesson.md": lesson("b") };
 
 const start = async (files: Record<string, string> = vault) => { await logIn({ VAULT_FOLDER: await writeVault(files) }); };
@@ -58,23 +59,84 @@ test("the weakest topic comes first, with its numbers, and leads to its question
   await done("a", "b");
   await answered("b1 G 9", "b2 P 9", "b3 N 9", "a1 N 9", "a2 N 9", "a3 G 9", "a4 P 9");
   const { text, html } = await show();
-  expect(text).toContain("“Topic a” is worth another look.");
-  expect(text).toMatch(/Weak Topic a 1 Got it, 1 Partly and 2 Not yet in the last 4 answers.*Getting there Topic b 1 Got it, 1 Partly and 1 Not yet in the last 3 answers/);
-  expect(addresses(html)[0]).toBe("/review#lesson-a-0");
+  expect(text).toContain("“Lesson a” is worth another look.");
+  expect(text).toMatch(/Weak Lesson a 1 Got it, 1 Partly and 2 Not yet in the last 4 answers.*Getting there Lesson b 1 Got it, 1 Partly and 1 Not yet in the last 3 answers/);
+  expect(addresses(html)[0]).toBe("/review?topic=a#question-a1");
 });
 
-test("a weak topic without anything to review leads to its lesson", async () => {
+test("a weak topic without a question to review leads to its lesson", async () => {
   await start();
   await done("a");
-  await answered("a1 N 0", "a1 G 0", "a2 N 0", "a3 N 0");
+  await answered("a2 N 1", "a3 N 1", "a4 N 1");
   expect(addresses((await show()).html)[0]).toBe("/lessons/a");
+});
+
+const two = { ...vault, "Lessons/a/lesson.md": lesson("a", ["a1", "a2", "a3"].map((id) => block(id)).join("\n")), "Lessons/b/lesson.md": lesson("b", ["b1", "b2", "b3"].map((id) => block(id)).join("\n")) };
+const weak = ["a1 N 9", "a2 N 9", "a3 N 9", "b1 N 8", "b2 N 8", "b3 P 8"];
+
+test("a topic whose questions were answered today makes place for the next one, then it is enough", async () => {
+  await start(two);
+  await done("a", "b");
+  await answered(...weak);
+  expect((await show()).text).toContain("“Lesson a” is worth another look.");
+  await answered("a1 N", "a2 N");
+  expect((await show()).text).toContain("“Lesson a” is worth another look.");
+  await answered("a3 G");
+  const next = await show();
+  expect(next.text).toContain("“Lesson b” is worth another look.");
+  // It is still weak, and its row no longer sends the learner back to the same questions.
+  expect(next.html).toContain('href="/lessons/a"');
+  expect(next.html).not.toContain("topic=a");
+  await answered("b1 G", "b2 G", "b3 G");
+  const enough = await show();
+  expect(enough.text).toContain("That is enough review for today.");
+  expect(addresses(enough.html)[0]).toBe("/");
+});
+
+test("when today's portion is done it is enough, also while questions of a weak topic wait", async () => {
+  const ids = Array.from({ length: 12 }, (_, index) => `a${index + 1}`);
+  await start({ ...vault, "Lessons/a/lesson.md": lesson("a", ids.map((id) => block(id)).join("\n")) });
+  await done("a");
+  await answered(...ids.map((id) => `${id} N 9`), ...ids.slice(0, 9).map((id) => `${id} N`));
+  expect((await show()).text).toContain("“Lesson a” is worth another look.");
+  await answered("a10 N");
+  const { text, html } = await show();
+  expect(text).toContain("That is enough review for today. What is left can wait.");
+  expect(addresses(html)[0]).toBe("/");
+});
+
+test("one question that is due is one, and more are some", async () => {
+  await start(two);
+  await done("a", "b");
+  await answered("a1 G 9");
+  expect((await show()).text).toContain("One question is ready to be answered again.");
+  await answered("a2 G 9");
+  expect((await show()).text).toContain("Some questions are ready to be answered again.");
+});
+
+test("an exercise and a parked question that wait on Review are said, each in its own words", async () => {
+  const exercise = "```los:exercise\nid: e1\ntitle: T\nprompt: P\nstarter: a = 1\ntests:\n  - name: t\n    code: assert a\nsolution: a = 2\n```\n";
+  await start({ ...vault, "Lessons/a/lesson.md": lesson("a", exercise) });
+  await done("a");
+  await answered("a1 G 9", "a2 G 9", "a3 G 9", "a1 G 1");
+  expect((await show()).text).toContain("No topic is weak now.");
+  const { getDb, parkedQuestion, skippedExercise } = await import("@/db");
+  const db = await getDb();
+  await db.insert(parkedQuestion).values({ id: crypto.randomUUID(), learnerId: "me", lessonId: "a", ref: "abc", stepTitle: "One", quote: "", before: "", after: "", question: "Q" });
+  let shown = await show();
+  expect(shown.text).toContain("A parked question is on Review.");
+  expect(addresses(shown.html)[0]).toBe("/review");
+  await db.insert(skippedExercise).values({ learnerId: "me", lessonId: "a", exerciseId: "e1" });
+  shown = await show();
+  expect(shown.text).toContain("An exercise is waiting on Review.");
+  expect(addresses(shown.html)[0]).toBe("/review");
 });
 
 test("answers to questions of a quiz count like any others, for their topic and for what still holds", async () => {
   await start();
-  await answered("a1 G 3", "a-2027-01-05-1 G 3", "a-2027-01-05-1 G 1", "a-2027-01-05-2 N 1", "a-2027-01-05-3 G 1");
+  await answered("a1 G 3", "a-2027-01-05-1 G 3", "a-2027-01-05-1 G 1", "a-2027-01-05-1 N 1", "a-2027-01-05-2 N 1", "a-2027-01-05-3 G 1");
   const { text } = await show();
-  expect(text).toMatch(/Strong Topic a 4 Got it and 1 Not yet in the last 5 answers/);
+  expect(text).toMatch(/Strong Lesson a 4 Got it and 1 Not yet in the last 5 answers/);
   expect(text).toContain("1 of 1 answer was Got it");
 });
 
@@ -83,7 +145,7 @@ test("right answers that never came back say what is missing", async () => {
   await done("a");
   await answered("a1 G", "a2 G", "a3 G");
   const { text } = await show();
-  expect(text).toMatch(/Getting there Topic a 3 Got it in the last 3 answers\. Strong also needs a Got it on a later day\./);
+  expect(text).toMatch(/Getting there Lesson a 3 Got it in the last 3 answers\. Strong also needs a Got it on a later day\./);
   expect(text).toMatch(/No question has come back yet\. The first comes back on /);
 });
 
@@ -91,7 +153,7 @@ test("with too few answers it says how many it takes", async () => {
   await start();
   await done("a");
   await answered("a1 G");
-  expect((await show()).text).toMatch(/1 topic is too early to say.*Topic a 1 answer so far/);
+  expect((await show()).text).toMatch(/1 topic is too early to say.*Lesson a 1 answer so far/);
 });
 
 test("each layer has the lessons done, as on the roadmap", async () => {
@@ -123,7 +185,7 @@ test("a lesson that left the vault leaves its topic, its layer and the rest stan
   expect(text).toContain("“Topic a” is worth another look, but its lesson can’t be opened now.");
   expect(addresses(html)).toEqual(["/roadmap#vault"]);
   expect(text).toMatch(/Weak Topic a 3 Not yet in the last 3 answers\. Its lesson can’t be opened now\./);
-  expect(text).toContain("Strong Topic b");
+  expect(text).toContain("Strong Lesson b");
   expect(text).toContain("First layer 1 of 2");
 });
 

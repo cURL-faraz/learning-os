@@ -11,11 +11,15 @@ import { StudyTimer } from "../study-time/study-timer";
 import { whenIs } from "../time-zone";
 import { getToday } from "../today";
 import { ReviewList, type ReviewLesson } from "./review-list";
+import { topicFirst } from "./topic";
 
 export const metadata: Metadata = { title: "Review" };
 
-/** Questions to answer again, exercises to go back to and parked questions. It never says how an earlier answer went. */
-export default async function ReviewPage() {
+/**
+ * Questions to answer again, exercises to go back to and parked questions. It never says how an earlier
+ * answer went. With a `topic`, the id of a node, the first portion is the questions about it.
+ */
+export default async function ReviewPage({ searchParams }: { searchParams?: Promise<{ topic?: string | string[] }> } = {}) {
   const { id } = await requireLearner();
   const review = await getToReview(id);
   if (review === null) {
@@ -28,10 +32,13 @@ export default async function ReviewPage() {
     );
   }
   const today = await getToday();
-  const { items, nextDue } = review;
+  const { nextDue } = review;
+  const { topic } = (await searchParams) ?? {};
+  const { items, about } = typeof topic === "string" ? topicFirst(topic, review.items) : { items: review.items, about: [] };
   const { minutes } = await getChoices(id, today);
+  const portion = (some: readonly ReviewItem[]) => planReview(some.flatMap((item) => (item.kind === "question" ? item.question.kind : [])), minutes).questions;
   // As many as Today proposes, so that both say the same. Who comes for more once that is done gets a new portion.
-  const first = planToday(review, minutes).questions || planReview(items.flatMap((item) => (item.kind === "question" ? item.question.kind : [])), minutes).questions;
+  const first = about.length ? portion(about) : planToday(review, minutes).questions || portion(items);
   const titles = new Map<string, string>();
   const questions = await getAllQuestions(id, async (ids) => {
     const lessons = await readLessonsIfPossible(ids);

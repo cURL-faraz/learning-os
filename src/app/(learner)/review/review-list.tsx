@@ -10,8 +10,8 @@ import { saveAnswer, type AnswerInput } from "../lessons/[id]/actions";
 import type { QuestionView } from "../lessons/[id]/lesson-view";
 import { openQuestion, QuestionCard, type QuestionState } from "../lessons/[id]/question-card";
 import { useDrafts } from "../parked/drafts";
-import { sectionId } from "./section-id";
 import { takeIn } from "./take-in";
+import { questionElementId } from "./topic";
 
 export interface ReviewLesson {
   id: string;
@@ -101,8 +101,8 @@ export function ReviewList(props: {
       {Array.from({ length: portions }, (_, index) => (
         <div key={index}>
           {portionOfLessons(lessons, index).map((lesson, place) => (
-            <section key={lesson.id} aria-labelledby={sectionId(lesson.id, index)} className="mt-12">
-              <h2 ref={index === portions - 1 && place === 0 ? newest : undefined} tabIndex={-1} id={sectionId(lesson.id, index)} dir="auto" className="text-2xl font-semibold tracking-tight">{lesson.title}</h2>
+            <section key={lesson.id} aria-labelledby={`lesson-${lesson.id}-${index}`} className="mt-12">
+              <h2 ref={index === portions - 1 && place === 0 ? newest : undefined} tabIndex={-1} id={`lesson-${lesson.id}-${index}`} dir="auto" className="text-2xl font-semibold tracking-tight">{lesson.title}</h2>
               <div className="mt-6 grid gap-8">
                 {lesson.exercises.map(({ id, title, step, wasSkipped }) => (
                   <div key={id} className="border-line flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t pt-6">
@@ -120,7 +120,7 @@ export function ReviewList(props: {
                   </div>
                 ))}
                 {lesson.questions.map((question) => (
-                  <div key={question.id}>
+                  <div key={question.id} id={questionElementId(question.id)}>
                     <QuestionCard
                       lessonId={lesson.id}
                       question={question}

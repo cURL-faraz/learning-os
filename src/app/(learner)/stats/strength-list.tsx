@@ -18,7 +18,7 @@ export function StrengthList({ topics }: { topics: readonly Topic[] }) {
       <h2 id="strength" className="text-2xl font-semibold tracking-tight">Strength by topic</h2>
       <p className="text-muted mt-2 max-w-[56ch]">
         {hasSaid
-          ? "From the last answers to a topic’s questions: 10 at most, and 2 for each question. Partly counts as half."
+          ? "Each question counts once a day, with its first answer. A topic takes its last 10 of these, and at most 2 from one question. Partly counts as half."
           : "After 3 answers about a topic you see here how well it holds."}
       </p>
       {levels.map((level) => {

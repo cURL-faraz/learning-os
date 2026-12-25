@@ -34,7 +34,7 @@ export function WeekChart({ weeks, since }: { weeks: readonly Week[]; since: str
         </>
       )}
       <p className="text-muted mt-3 max-w-[56ch] text-base">
-        Minutes in which you did something in a lesson, a quiz, Review or an interview.{" "}
+        A minute counts until two minutes after you last did something in a lesson, a quiz, Review or an interview.{" "}
         {since === null ? "They count from now on." : `Counted since ${shownDay(since)}.`}
       </p>
     </section>
