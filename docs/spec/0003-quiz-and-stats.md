@@ -58,7 +58,9 @@ Each day has at most one short quiz, checked before it is shown. Questions come 
 
 **What I still know:** of these answers given on a later day than an earlier answer to the same question, the share that was Got it.
 
-**The one thing that helps most** is the weakest topic with something to do today. A topic that was answered today and has no question waiting is done for the day. When today's portion is done, Stats says that it is enough for today, as Today does.
+**The one thing that helps most** is the weakest topic with something to do today. A topic that was answered today and has no question waiting is done for the day. When today's portion is done, Stats says that it is enough for today, as Today does. A quiz that waits comes after what is to review, then an interview that is not finished, then exercises.
+
+**The way in from Today.** Once a lesson is done, Today always has one way to `/quiz`: the main thing when the quiz is that, else one quiet row. It says what is true then: a quiz waits or is half done, an interview is not finished, the app can make a quiz, or only "Quiz and mock interview". There is never a second row about them.
 
 **Study time** is counted in the open page of a lesson, quiz, review or interview while it is visible and the learner did something in the last two minutes. It is kept per local day and kind. The screen says since when it counts. No streaks, no targets, no comparison, no red for a day without study.
 

@@ -1,7 +1,7 @@
 import { ContentError, ContentSourceError, getContentStatus, getLesson, getRoadmaps, type Lesson, type Roadmap } from "@/content";
 import { planReview, type PlannerInput, type ReviewPlan } from "@/planner";
 import { getChoices, getProgress, getReview, type Choices, type LessonRecord, type Review } from "@/progress";
-import { getQuizQuestions } from "@/quiz";
+import { getOpenInterview, getQuizQuestions, getTodaysQuiz, type Interview, type Quiz } from "@/quiz";
 import { getLearnerDay, getToday } from "./today";
 
 export interface LearningState {
@@ -58,6 +58,18 @@ export async function getToReview(learnerId: string): Promise<Review | null> {
     });
     return getReview(learnerId, [...lessons.values()], await getLearnerDay(), fromQuizzes);
   });
+}
+
+/** What waits outside of lessons and Review. */
+export interface Waiting {
+  quiz: Quiz | null;
+  interview: Interview | null;
+}
+
+/** For Today and Stats alike. Null before the first lesson is done. */
+export async function getWaiting(learnerId: string): Promise<Waiting | null> {
+  const isAnyDone = [...(await getProgress(learnerId, [])).values()].some(({ status }) => status === "done");
+  return isAnyDone ? { quiz: await getTodaysQuiz(learnerId, await getToday()), interview: await getOpenInterview(learnerId) } : null;
 }
 
 /** What is left of today's portion, for Today and Review alike. What was answered today waits for another day. */

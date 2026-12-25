@@ -207,3 +207,84 @@ test("with all lessons done there is one main thing: the review, then the quiz t
   expect(today).toMatch(/Quiz 3 questions Take the quiz/);
   expect(today).not.toContain("A quiz is waiting");
 });
+
+/** The words after everything else on Today, and where its links about quizzes and interviews lead. */
+async function showWayIn() {
+  const { default: Page } = await import("./page");
+  const html = renderToStaticMarkup(await Page());
+  const ways = [...html.matchAll(/href="(\/(?:quiz|interview)[^"]*)"/g)].map(([, href]) => href);
+  return { today: textOf(html), ways, rows: (html.match(/aria-labelledby="(?:quiz|way-in)"/g) ?? []).length };
+}
+/** One of 10 minutes that began so many minutes ago, with its one question not answered. */
+async function addInterview(minutesAgo = 0): Promise<string> {
+  const { getDb, interview } = await import("@/db");
+  const questions = [{ lessonId: "a", question: { id: "q0", kind: "single", prompt: "Prompt 0.", options: ["this", "that"], answer: "this", explanation: "E", nodes: [] } }];
+  const [row] = await (await getDb()).insert(interview).values({ learnerId: "me", minutes: 10, beganAt: new Date(Date.now() - minutesAgo * 60_000), questions }).returning({ id: interview.id });
+  return row?.id ?? "";
+}
+const hasPlain = (today: string) => today.includes("Quiz and mock interview");
+
+test("Today always has one way to the quiz, with words that are true, and none before the first lesson is done", async () => {
+  await start(2, 0, { hasNext: true, minutes: 25 });
+  // Too few questions for a quiz.
+  let shown = await showWayIn();
+  expect(shown.today).toContain("Quiz and mock interview");
+  expect(shown.today).not.toMatch(/The app can|Take the quiz/);
+  expect(shown.ways).toEqual(["/quiz"]);
+  // Enough of them.
+  await start(3, 5, { hasNext: true, minutes: 25 });
+  shown = await showWayIn();
+  expect(shown.today).toContain("Quiz and mock interview The app can make a quiz of 3 questions Go to the quiz");
+  expect(shown.ways).toEqual(["/quiz"]);
+  // One waits.
+  await addQuiz(3);
+  shown = await showWayIn();
+  expect(shown.today).toContain("Quiz 3 questions Take the quiz");
+  expect(shown).toMatchObject({ ways: ["/quiz"], rows: 1 });
+  expect(hasPlain(shown.today)).toBe(false);
+  // An interview, too: both in one row.
+  const { getDb, interview, lessonProgress, quiz } = await import("@/db");
+  const db = await getDb();
+  const id = await addInterview();
+  shown = await showWayIn();
+  expect(shown.today).toContain("Quiz and mock interview Your mock interview is running Go on Take the quiz");
+  expect(shown).toMatchObject({ ways: [`/interview/${id}`, "/quiz"], rows: 1 });
+  await db.delete(quiz);
+  shown = await showWayIn();
+  expect(shown.today).toContain("Your mock interview is running Go on Go to the quiz");
+  expect(shown).toMatchObject({ ways: [`/interview/${id}`, "/quiz"], rows: 1 });
+  // Nothing is done yet.
+  await db.delete(interview);
+  await db.update(lessonProgress).set({ doneAt: null });
+  expect((await showWayIn()).ways).toEqual([]);
+});
+
+test("when the quiz is the main thing, no row says it again, and an interview still has its own", async () => {
+  await start(3, 0);
+  await addQuiz(3);
+  let shown = await showWayIn();
+  expect(shown.today).toContain("A quiz is waiting");
+  expect(shown).toMatchObject({ ways: ["/quiz"], rows: 1 });
+  expect(hasPlain(shown.today)).toBe(false);
+  await addInterview(11);
+  shown = await showWayIn();
+  expect(shown.today).toContain("Mock interview Time is up. You can finish the answer you were at Finish it");
+  expect(shown.ways).toHaveLength(2);
+});
+
+test("with an interview that is not finished, Today does not say that all is done", async () => {
+  const { answer } = await start(1, 5);
+  await answer("q0", "not-yet", new Date());
+  expect(await show("today")).toContain(calm);
+  await addInterview();
+  const today = await show("today");
+  expect(today).not.toContain(calm);
+  expect(today).toContain("Enough review for today");
+});
+
+test("a done lesson that is gone from the vault still leaves the way to the quiz", async () => {
+  await start(1, 0, { hasNext: true, minutes: 25 });
+  const { getDb, lessonProgress } = await import("@/db");
+  await (await getDb()).update(lessonProgress).set({ lessonId: "gone" });
+  expect((await showWayIn()).ways).toEqual(["/quiz"]);
+});

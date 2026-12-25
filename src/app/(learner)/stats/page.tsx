@@ -9,7 +9,8 @@ import { heldOf, minutesByWeek, strengthsOf } from "@/stats";
 import { getStudyTime } from "@/studytime";
 import { PathAhead, PrimaryLink } from "@/ui";
 import { count, inDigits } from "@/words";
-import { getLearningState, getToReview, planToday, type NoRoadmap } from "../learning-state";
+import { describeOpen } from "../interview/interview-row";
+import { getLearningState, getToReview, getWaiting, planToday, type NoRoadmap, type Waiting } from "../learning-state";
 import { whenIs } from "../time-zone";
 import { getLearnerDay } from "../today";
 import { Folded } from "./folded";
@@ -23,20 +24,20 @@ export const metadata: Metadata = { title: "Stats" };
 export default async function StatsPage() {
   const { id } = await requireLearner();
   const { today, timeZone } = await getLearnerDay();
-  const [state, toReview, parked, answers, days] = await Promise.all([getLearningState(id), getToReview(id), countQuestions(id), getAnswerHistory(id), getStudyTime(id)]);
+  const [state, toReview, elsewhere, parked, answers, days] = await Promise.all([getLearningState(id), getToReview(id), getWaiting(id), countQuestions(id), getAnswerHistory(id), getStudyTime(id)]);
   const isReady = state.kind === "ready";
   if (!answers.length && !days.length && (isReady ? !state.progress.size : isEmpty[state.kind])) return <Nothing />;
 
   const topics = isReady ? topicsOf(state.input.roadmaps, strengthsOf(answers, { today, timeZone }), state.lessons, toReview) : [];
   const review = toReview ?? { items: [], nextDue: null, reviewedToday: [] };
-  const waiting: Waiting = {
+  const onReview: OnReview = {
     questions: review.items.filter((item) => item.kind === "question" && !item.isAnsweredToday).length,
     answeredToday: review.items.filter((item) => item.kind === "question" && item.isAnsweredToday).length,
     exercises: review.items.filter(({ kind }) => kind === "exercise").length,
     parked: parked.open + parked.answered,
     isPortionDone: isReady && planToday(review, state.choices.minutes).questions === 0,
   };
-  const { text, href, name } = isReady ? whatHelps(topics, waiting) : withoutRoadmap[state.kind];
+  const { text, href, name } = isReady ? whatHelps(topics, onReview, elsewhere) : withoutRoadmap[state.kind];
   return (
     <>
       <h1>Stats</h1>
@@ -45,7 +46,7 @@ export default async function StatsPage() {
       <div className="border-line mt-12 grid grid-cols-1 items-start gap-x-16 gap-y-14 border-t pt-10 md:grid-cols-[1.3fr_1fr]">
         {isReady && <StrengthList topics={topics} />}
         <div className="grid grid-cols-1 gap-y-14">
-          <Held {...heldOf(answers, timeZone)} next={nextWords(waiting, review.nextDue, today)} />
+          <Held {...heldOf(answers, timeZone)} next={nextWords(onReview, review.nextDue, today)} />
           {isReady && <Layers input={state.input} />}
           <WeekChart weeks={minutesByWeek(days, today)} since={days[0]?.day ?? null} />
         </div>
@@ -61,7 +62,7 @@ interface Help {
 }
 
 /** What there is on Review, as Today counts it. */
-interface Waiting {
+interface OnReview {
   /** Not answered today. */
   questions: number;
   /** To review again, but on another day. */
@@ -75,13 +76,23 @@ const goToReview = { href: "/review", name: "Go to Review" };
 const goToToday = { href: "/", name: "Go to Today" };
 const enough = { ...goToToday, text: "That is enough review for today. What is left can wait." };
 
+/** A quiz goes before an interview, as on Today. */
+function helpElsewhere({ quiz, interview }: Waiting): Help | null {
+  if (quiz) return quiz.questions.some(({ answer }) => answer) ? { href: "/quiz", name: "Go on", text: "You are in the middle of a quiz." } : { href: "/quiz", name: "Take the quiz", text: "A quiz is waiting." };
+  if (!interview) return null;
+  const { sentence, action } = describeOpen(interview);
+  return { href: `/interview/${interview.id}`, name: action, text: `${sentence}.` };
+}
+
 /** Never says that nothing waits: Today may know of more, such as words that are only in the browser. */
-function whatHelps(topics: readonly Topic[], { questions, answeredToday, exercises, parked, isPortionDone }: Waiting): Help {
-  if (questions > 0 && isPortionDone) return enough;
+function whatHelps(topics: readonly Topic[], { questions, answeredToday, exercises, parked, isPortionDone }: OnReview, elsewhere: Waiting | null): Help {
+  const other = elsewhere && helpElsewhere(elsewhere);
+  if (questions > 0 && isPortionDone) return other ?? enough;
   const weak = topics.filter(({ level }) => level === "weak");
   const next = weak.find(({ help, isDoneToday }) => help && !isDoneToday);
   if (next?.help) return { text: `“${next.title}” is worth another look.`, ...next.help };
   if (questions > 0) return { ...goToReview, text: questions === 1 ? "One question is ready to be answered again." : "Some questions are ready to be answered again." };
+  if (other) return other;
   if (exercises > 0) return { ...goToReview, text: exercises === 1 ? "An exercise is waiting on Review." : "Some exercises are waiting on Review." };
   const closed = weak.find(({ help }) => !help);
   if (closed) return { ...fix, text: `“${closed.title}” is worth another look, but its lesson can’t be opened now.` };
@@ -114,7 +125,7 @@ function Nothing() {
   );
 }
 
-function nextWords({ questions, answeredToday }: Waiting, nextDue: string | null, today: string): string {
+function nextWords({ questions, answeredToday }: OnReview, nextDue: string | null, today: string): string {
   if (questions > 0) return questions === 1 ? "The first is ready on Review." : "The first are ready on Review.";
   if (answeredToday > 0) return "The first comes back tomorrow.";
   return nextDue === null ? "" : `The first comes back ${whenIs(nextDue, today)}.`;

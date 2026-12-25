@@ -6,6 +6,8 @@ import { browserCookies } from "../../../../tests/support/next-headers";
 import { writeVault } from "../../../../tests/support/vault";
 
 vi.mock("next/headers", () => import("../../../../tests/support/next-headers"));
+vi.mock("next/font/local", () => ({ default: () => ({ className: "hand" }) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 
 beforeEach(() => {
   delete (globalThis as { learningOsVault?: unknown }).learningOsVault;
@@ -211,4 +213,118 @@ test("no streaks, targets, comparison, praise or blame", async () => {
   await done("a", "b");
   await answered("a1 N 9", "a2 N 9", "a3 N 9", "a1 N 1", "b1 G 9", "b2 G 9", "b3 G 9", "b1 G 1");
   expect((await show()).text).not.toMatch(/streak|goal|target|average|better|worse|great|well done|only|missed|should|fail|wrong|behind|late\b|%/i);
+});
+
+const at = { kind: "single", options: ["this", "that"], answer: "this", explanation: "E" };
+/** A quiz from the exchange for today with three questions about lesson a, answered so far with these results, and on these days ago. */
+async function addQuiz(given = "", daysAgo = 0, nodes = ["a"]): Promise<string> {
+  const { getDb, questionAnswer, quiz } = await import("@/db");
+  const db = await getDb();
+  const day = addDays(today, -daysAgo);
+  const questions = [1, 2, 3].map((n) => ({ lessonId: "a", question: { ...at, id: `${day}-${n}`, prompt: `Quiz prompt ${n}.`, nodes } }));
+  const answeredAt = new Date(Date.parse(`${day}T00:00:00Z`));
+  const [row] = await db.insert(quiz).values({ learnerId: "me", origin: "exchange", day, title: "Sample", questions, openedAt: given ? answeredAt : null, finishedAt: given.length === 3 ? answeredAt : null }).returning({ id: quiz.id });
+  if (given) await db.insert(questionAnswer).values(Array.from(given).map((result, index) => ({ learnerId: "me", quizId: row?.id ?? "", lessonId: "a", questionId: `${day}-${index + 1}`, nodeIds: nodes, response: [result === "G" ? "this" : "that"], result: results[result as "G"], answeredAt })));
+  return row?.id ?? "";
+}
+const learnerDay = { today, timeZone: "UTC" };
+const mainText = (text: string) => /Stats (.*?) (?:Go to|Go on|Take|Open|See|Compare|Finish)/.exec(text)?.[1];
+
+test("each answer from a quiz, one from the bank, an interview and Review counts, and each only once", async () => {
+  await start(two);
+  await done("a");
+  const { answerAgain, answerQuiz, getQuiz, giveAnswer, judgeGiven, makeQuiz, startInterview } = await import("@/quiz");
+  const { readLessons } = await import("../learning-state");
+  const take = async (id: string, ...picks: string[]) => {
+    const taken = await getQuiz("me", id);
+    for (const [index, { question }] of (taken?.questions ?? []).entries()) await answerQuiz("me", id, { revision: 1, questionId: question.id, response: [picks[index] ?? "this"] });
+  };
+  await take((await makeQuiz("me", readLessons, learnerDay)) ?? "", "that");
+  expect((await show()).text).toContain("2 Got it and 1 Not yet in the last 3 answers.");
+  await take(await addQuiz(), "that", "that");
+  await done("b");
+  const interviewId = (await startInterview("me", 10, readLessons, learnerDay)) ?? "";
+  for (const questionId of ["b1", "b2", "b3"]) await giveAnswer("me", interviewId, { questionId, response: ["this"], isEnd: false });
+  // Given, but not compared yet.
+  expect((await show()).text).not.toContain("Lesson b 3");
+  for (const questionId of ["b1", "b2", "b3", "b3"]) await judgeGiven("me", interviewId, { questionId });
+  // The first answer to each on this day stays the one that counts, wherever the second is given.
+  for (const questionId of [`${today}-1`, `${today}-2`]) expect(await answerAgain("me", { questionId, response: ["this"] })).toMatchObject({ answer: { result: "got-it" } });
+  const { getDb, questionAnswer } = await import("@/db");
+  await (await getDb()).insert(questionAnswer).values({ learnerId: "me", lessonId: "a", questionId: "a1", nodeIds: ["a"], response: ["this"], result: "got-it", answeredAt: new Date() });
+  const { text } = await show();
+  expect(text).toMatch(/Lesson a 3 Got it and 3 Not yet in the last 6 answers/);
+  expect(text).toMatch(/Lesson b 3 Got it in the last 3 answers/);
+  expect(text).toContain("No question has come back yet.");
+});
+
+test("a question that comes back counts with its first answer that day: in a quiz, then on Review", async () => {
+  await start();
+  await done("a");
+  await addQuiz("GGG", 9);
+  const { answerAgain } = await import("@/quiz");
+  const { getDb, questionAnswer } = await import("@/db");
+  // The same question once more in a quiz from the bank, and not known.
+  const questionId = `${addDays(today, -9)}-1`;
+  await (await getDb()).insert(questionAnswer).values({ learnerId: "me", lessonId: "a", questionId, nodeIds: ["a"], response: ["that"], result: "not-yet", answeredAt: new Date(`${today}T00:00:00Z`) });
+  await answerAgain("me", { questionId, response: ["this"] });
+  const { text } = await show();
+  expect(text).toContain("0 of 1 answer was Got it");
+  expect(text).toMatch(/Lesson a 3 Got it and 1 Not yet in the last 4 answers/);
+});
+
+test("a weak topic leads to its questions from a quiz, and Review has the place", async () => {
+  await start();
+  await done("a");
+  await addQuiz("NNN", 5);
+  const { html, text } = await show();
+  expect(text).toContain("“Lesson a” is worth another look.");
+  const [address = ""] = addresses(html);
+  const [, topic, anchor] = /^\/review\?topic=(\w+)#(question-[\d-]+)$/.exec(address) ?? [];
+  const { default: Review } = await import("../review/page");
+  const review = renderToStaticMarkup(await Review({ searchParams: Promise.resolve({ topic: topic ?? "" }) }));
+  expect(review).toContain(`id="${anchor ?? "none"}"`);
+  expect(review).toContain("Quiz prompt 1.");
+});
+
+test("a quiz about nodes that no roadmap has makes no topic, and still counts for what holds", async () => {
+  await start();
+  await addQuiz("NNN", 9, ["gone"]);
+  const { getDb, questionAnswer } = await import("@/db");
+  await (await getDb()).insert(questionAnswer).values({ learnerId: "me", lessonId: "a", questionId: `${addDays(today, -9)}-1`, nodeIds: ["gone"], response: ["this"], result: "got-it", answeredAt: new Date(`${addDays(today, -1)}T00:00:00Z`) });
+  const { text } = await show();
+  expect(text).not.toMatch(/gone|Weak|undefined|“”/);
+  expect(text).toContain("After 3 answers about a topic you see here how well it holds.");
+  expect(text).toContain("1 of 1 answer was Got it");
+});
+
+test("what waits in a quiz or an interview is said as on Today, after what is to review", async () => {
+  await start(two);
+  await done("a", "b");
+  await answered("a1 G 9");
+  await addQuiz();
+  expect((await show()).text).toContain("One question is ready to be answered again.");
+  await answered("a1 G");
+  let shown = await show();
+  expect(mainText(shown.text)).toBe("A quiz is waiting.");
+  expect(addresses(shown.html)[0]).toBe("/quiz");
+  // Today's portion is done, and what was not right waits for another day. The quiz does not.
+  await answered("a2 N");
+  expect(mainText((await show()).text)).toBe("A quiz is waiting.");
+  const { getDb, interview, quiz } = await import("@/db");
+  const db = await getDb();
+  await db.delete(quiz);
+  await addQuiz("G");
+  expect(mainText((await show()).text)).toBe("You are in the middle of a quiz.");
+  await db.delete(quiz);
+  const { startInterview, giveAnswer } = await import("@/quiz");
+  const { readLessons } = await import("../learning-state");
+  const id = (await startInterview("me", 10, readLessons, learnerDay)) ?? "";
+  shown = await show();
+  expect(mainText(shown.text)).toBe("Your mock interview is running.");
+  expect(addresses(shown.html)[0]).toBe(`/interview/${id}`);
+  await db.update(interview).set({ beganAt: new Date(Date.now() - 11 * 60_000) });
+  expect(mainText((await show()).text)).toBe("Time is up in your mock interview.");
+  await giveAnswer("me", id, { questionId: "a3", response: ["this"], isEnd: true });
+  expect(mainText((await show()).text)).toBe("Your mock interview has an answer to compare.");
 });
